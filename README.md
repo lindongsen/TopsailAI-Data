@@ -1,0 +1,143 @@
+[繁體中文](README.zh-TW.md)
+
+# TopsailAI Data
+
+Keep everything you write down in one place, and still find it a year later.
+
+## Who it is for
+
+| You are | You want | Data gives you |
+|---|---|---|
+| A person who writes things down all day | One habit instead of five apps | One place for notes and files, with the same actions for both |
+| Someone who saves reference material | To find a document again without remembering where it went | Search by label, by words, or by when you saved it |
+| A person who keeps a work journal | To look back over months of entries | A list you can narrow by time, and a description on every entry |
+| Anyone who has ever deleted the wrong thing | To undo a mistake | Setting something aside is reversible, and clearing it out is a separate step |
+
+## The problem
+
+Notes pile up in different places. A thought goes into a chat with yourself, a
+document goes into a folder, a screenshot goes onto the desktop, and a link goes
+into a bookmark you will never open again. Each of those places works fine on the
+day you use it. The trouble starts months later, when you remember that you wrote
+something down and cannot remember where.
+
+The usual answers each cost more than the problem.
+
+- **Keep everything in one big folder.** Now you have a folder with four hundred
+  files in it and no idea which one you want. The name of a file is the only thing
+  you can search, and you did not name it well at the time.
+- **Use a notes app.** It holds your notes, but not the documents and pictures
+  that go with them, so you end up with two places again. Getting everything back
+  out later depends on that app still existing.
+- **Rely on memory.** It is the cheapest option and the one that fails first.
+
+You wanted to find one thing you wrote down. You ended up with another place to
+search.
+
+## What Data does
+
+Data keeps every item with a short description attached, and keeps that
+description apart from the contents.
+
+- **One place for notes and files alike.** A note you typed and a document you
+  brought in are the same kind of item. They get the same name, the same
+  description, the same labels, the same place in your structure, and the same
+  actions.
+- **The description is kept apart from the contents.** You can search, sort,
+  relabel and reorganise without opening a single file. Finding something does
+  not mean reading everything first.
+- **Nothing disappears in one step.** Setting an item aside keeps its contents
+  and can be undone. Clearing it out for good is a separate, deliberate action,
+  and it can be previewed before anything is removed.
+- **It stays yours.** What you save is ordinary files in an ordinary folder on
+  your own disk. You can open them without this tool, copy them, back them up,
+  and read them in ten years.
+
+## Three ways people use it
+
+**Capturing something during the day.** A thought, a quote, a decision you just
+made. You write it down, give it a line saying what it is, and put a label on it.
+The whole thing takes a few seconds, which is short enough that you actually do
+it.
+
+**Finding something from months ago.** You remember writing down how a particular
+problem was solved. You search for a word you think was in it, or you narrow the
+list to the months you were working on that project, and the entry comes back
+with the description you wrote at the time.
+
+**Tidying up without fear.** A project is over and you want the space back. You
+set the old items aside first, which is reversible. Later you ask what would be
+cleared out, look at the list, and only then let it go.
+
+## The journey
+
+```mermaid
+flowchart LR
+    A["Something worth keeping"] --> B["Write it down or bring the file in"]
+    B --> C["Add a line saying what it is"]
+    C --> D["Put a label on it"]
+    D --> E["Months later, search for it"]
+    E --> F["It comes back with your own description"]
+    F --> G["Read it, or move it somewhere new"]
+```
+
+## What makes it different
+
+- **The description is not the contents.** Most tools make you open a file to
+  find out what it was. Here the description is a first-class part of the item,
+  so you can work with a hundred items without opening any of them.
+- **Setting aside is not deleting.** The two are separate actions with separate
+  consequences, so the reversible one is the easy one to reach for.
+- **Your files stay ordinary files.** Nothing is packed into a format only this
+  tool understands. If you stop using it, you still have everything.
+- **One habit covers both.** Notes and documents behave the same way, so you do
+  not have to remember which rule applies to which kind of thing.
+
+## What you can do today
+
+- Write a note, or bring in a file you already have.
+- Give an item a name, a description, labels, and a place in your structure.
+- Find items by label, by words in the description, or by when you saved them.
+- Read an item, or read just part of a large one.
+- Move an item, change its labels, correct its description.
+- Set an item aside, and bring it back later.
+- Ask what would be cleared out, look at the answer, then clear it out.
+- Take an item out whole as a single archive, and put one back.
+
+## How nothing is lost by accident
+
+Three separate safeguards stand between a mistake and a lost file.
+
+| Safeguard | What it means for you |
+|---|---|
+| Setting aside keeps the contents | The file is still there while the item is set aside, so bringing it back costs nothing |
+| Clearing out is a separate step | Nothing is removed as a side effect of tidying up; you have to ask for it |
+| A preview comes first | You see the list of what would go before anything goes |
+
+An item that has been set aside also keeps its description for a while after its
+contents are gone, so you can still see what it was and when it went.
+
+## Supported platforms
+
+Linux, macOS and Windows. The rules about which names are allowed, how deep your
+structure may go, and how a path is resolved work the same way on all three, so
+the difference between platforms is a set of file naming rules rather than a
+second implementation.
+
+## Status
+
+Available, and local only. Everything described above works today against
+storage on your own computer, and is tested at every level, including
+deliberately hostile cases.
+
+Keeping the descriptions in a shared service, and the contents in cloud storage,
+are both designed but not released. They describe intended behaviour and are not
+a promise of the current build. Because the description and the contents are
+already kept apart, adding either one does not change how you use the tool.
+
+## License
+
+MIT. See LICENSE. Questions and reports are welcome through the repository's
+issue tracker.
+
+Developers: see src/topsailai_data/docs/DESIGN.md.

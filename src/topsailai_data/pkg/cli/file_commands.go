@@ -1,0 +1,725 @@
+// Package cli implements the file and folder command group.
+//
+// The "file" command group exposes the same capabilities as the TopsailAI file
+// tool so an agent can read, inspect, and edit files through the CLI. Every
+// command delegates to the filetool package; this file only parses arguments,
+// applies boundary configuration, and formats output.
+//
+// Every subcommand requires --object <id> and operates on the actual data of
+// that data object, so a caller can read and edit files inside an object
+// without a get-edit-put round trip. Paths are relative to the object folder.
+// Reads and writes go through the manager, which means the advisory object
+// lock, atomic replacement, and usage statistics apply exactly as they do for
+// the get and put commands. There is no operating-system mode: a file command
+// without --object is rejected.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/topsailai/topsailai_data/pkg/filetool"
+	"github.com/topsailai/topsailai_data/pkg/manager"
+	"github.com/topsailai/topsailai_data/pkg/models"
+	"github.com/topsailai/topsailai_data/pkg/objectfs"
+	"golang.org/x/term"
+	"gopkg.in/yaml.v3"
+)
+
+// fileOptions builds filetool options from boundary configuration.
+//
+// The configuration is read once at the CLI boundary and passed down as an
+// explicit value, so the library never reads process-wide environment
+// variables.
+func fileOptions(mgr *manager.Manager) filetool.Options {
+	opts := filetool.DefaultOptions()
+	if mgr == nil {
+		return opts
+	}
+	cfg := mgr.Config()
+	if cfg == nil {
+		return opts
+	}
+	if cfg.FileMaxBytes > 0 {
+		opts.TruncateLimit = cfg.FileMaxBytes
+	}
+	if len(cfg.FileNoTruncateExtensions) > 0 {
+		opts.NoTruncateExtensions = cfg.FileNoTruncateExtensions
+	}
+	return opts
+}
+
+// objectFS returns the object-backed file system named by --object.
+//
+// The flag is mandatory: an empty id is rejected so a file command can never
+// silently fall back to operating-system paths. A missing manager is rejected
+// for the same reason.
+func objectFS(ctx context.Context, mgr *manager.Manager, objectID string) (filetool.FS, error) {
+	if objectID == "" {
+		return nil, fmt.Errorf("--object <id> is required")
+	}
+	if mgr == nil {
+		return nil, fmt.Errorf("--object requires a configured manager")
+	}
+	return objectfs.New(ctx, mgr, models.ObjectID(objectID))
+}
+
+// runFile dispatches the "file" command group to its subcommand.
+func runFile(ctx context.Context, mgr *manager.Manager, args []string) error {
+	if len(args) == 0 {
+		printFileUsage(os.Stdout)
+		return nil
+	}
+
+	name := args[0]
+	for _, sub := range fileSubcommands() {
+		if sub.Name == name {
+			for _, a := range args[1:] {
+				if a == "-h" || a == "--help" {
+					fmt.Fprintf(os.Stdout, "Usage: topsailai-data file %s\n", sub.Usage)
+					return nil
+				}
+			}
+			return sub.Run(ctx, mgr, args[1:])
+		}
+	}
+	return fmt.Errorf("unknown file subcommand %q", name)
+}
+
+// fileSubcommands returns the registered "file" subcommands.
+func fileSubcommands() []Command {
+	return []Command{
+		{Name: "read", Usage: "read <file_path> --object <id> [--seek n] [--size n]", Run: runFileRead},
+		{Name: "read-lines", Usage: "read-lines <file_path> --object <id> [--start n] [--end n]", Run: runFileReadLines},
+		{Name: "read-around", Usage: "read-around <file_path> <line_number> --object <id> [--context n]", Run: runFileReadAround},
+		{Name: "read-context", Usage: "read-context <file_path> <pattern> --object <id> [--context n] [--case-sensitive]", Run: runFileReadContext},
+		{Name: "read-files", Usage: "read-files <file_path...> --object <id> [--format yaml|json]", Run: runFileReadFiles},
+		{Name: "write", Usage: "write <file_path> --object <id> [--content <text>|--from <path|->] [--seek n] [--insert]", Run: runFileWrite},
+		{Name: "append", Usage: "append <file_path> --object <id> [--content <text>|--from <path|->]", Run: runFileAppend},
+		{Name: "exists", Usage: "exists <name=path...> --object <id> [--format yaml|json]", Run: runFileExists},
+		{Name: "mkdirs", Usage: "mkdirs <dir...> --object <id>", Run: runFileMkdirs},
+		{Name: "list-dirs", Usage: "list-dirs <dir...> --object <id> [--format yaml|json]", Run: runFileListDirs},
+		{Name: "size", Usage: "size <file_path> --object <id>", Run: runFileSize},
+		{Name: "overwrite-lines", Usage: "overwrite-lines <file_path> <start_num> --object <id> [--end n] [--content <text>|--from <path|->]", Run: runFileOverwriteLines},
+		{Name: "insert", Usage: "insert <file_path> <line_num> --object <id> [--content <text>|--from <path|->] [--before]", Run: runFileInsert},
+		{Name: "delete", Usage: "delete <file_path> --object <id>", Run: runFileDelete},
+	}
+}
+
+// printFileUsage writes the "file" command group usage.
+func printFileUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: topsailai-data file <subcommand> [arguments]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	for _, sub := range fileSubcommands() {
+		fmt.Fprintf(w, "  %-16s %s\n", sub.Name, sub.Usage)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Notes:")
+	fmt.Fprintln(w, "  read truncates content whose extension is not whitelisted; the limit is")
+	fmt.Fprintln(w, "  TOPSAILAI_DATA_FILE_MAX_BYTES (default 30000).")
+	fmt.Fprintln(w, "  --end 0 reads only --start; --end -1 reads through the end of the file.")
+	fmt.Fprintln(w, "  overwrite-lines and insert print a unified diff of the change.")
+	fmt.Fprintln(w, "  write, append, overwrite-lines, and insert read redirected stdin when")
+	fmt.Fprintln(w, "  neither --content nor --from is given.")
+	fmt.Fprintln(w, "  --object <id> is required. Every command runs against the actual data of")
+	fmt.Fprintln(w, "  that data object; paths are relative to the object folder, writes take the")
+	fmt.Fprintln(w, "  object lock, and reads and writes update the object usage statistics.")
+	fmt.Fprintln(w, "  mkdirs writes an AGENTS.md marker into every folder it creates, because")
+	fmt.Fprintln(w, "  object storage has no empty folder; an existing folder is left untouched.")
+}
+
+// runFileRead implements "file read".
+func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file read")
+	seek := fs.Int64("seek", 0, "byte offset to start reading; negative counts from the end")
+	size := fs.Int64("size", -1, "maximum bytes to read; -1 reads to the end")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file read: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file read: %w", err)
+	}
+
+	content, err := filetool.ReadFile(remaining[0], filetool.ReadFileOptions{
+		Seek:    *seek,
+		Size:    *size,
+		FS:      target,
+		Options: fileOptions(mgr),
+	})
+	if err != nil {
+		return fmt.Errorf("file read: %w", err)
+	}
+	fmt.Fprint(os.Stdout, content)
+	return nil
+}
+
+// runFileReadLines implements "file read-lines".
+func runFileReadLines(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file read-lines")
+	start := fs.Int("start", 1, "1-based first line to read")
+	end := fs.Int("end", 0, "1-based last line; 0 reads only --start, -1 reads to the end")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file read-lines: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file read-lines: %w", err)
+	}
+
+	content, err := filetool.ReadFileLines(remaining[0], filetool.ReadFileLinesOptions{
+		StartNum: *start,
+		EndNum:   *end,
+		FS:       target,
+	})
+	if err != nil {
+		return fmt.Errorf("file read-lines: %w", err)
+	}
+	fmt.Fprint(os.Stdout, content)
+	return nil
+}
+
+// runFileReadAround implements "file read-around".
+func runFileReadAround(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file read-around")
+	contextNum := fs.Int("context", 10, "lines of context before and after the target")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 2, 2); err != nil {
+		return fmt.Errorf("file read-around: %w", err)
+	}
+
+	lineNumber, err := parseIntArg(remaining[1], "line_number")
+	if err != nil {
+		return fmt.Errorf("file read-around: %w", err)
+	}
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file read-around: %w", err)
+	}
+
+	content, err := filetool.ReadFileAroundLine(remaining[0], filetool.ReadFileAroundLineOptions{
+		LineNumber: lineNumber,
+		ContextNum: *contextNum,
+		FS:         target,
+	})
+	if err != nil {
+		return fmt.Errorf("file read-around: %w", err)
+	}
+	fmt.Fprint(os.Stdout, content)
+	return nil
+}
+
+// runFileReadContext implements "file read-context".
+func runFileReadContext(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file read-context")
+	contextNum := fs.Int("context", 10, "lines of context before and after each match")
+	caseSensitive := fs.Bool("case-sensitive", false, "match case-sensitively")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 2, 2); err != nil {
+		return fmt.Errorf("file read-context: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file read-context: %w", err)
+	}
+
+	content, err := filetool.ReadFileWithContext(remaining[0], filetool.ReadFileWithContextOptions{
+		Pattern:       remaining[1],
+		ContextNum:    *contextNum,
+		CaseSensitive: *caseSensitive,
+		FS:            target,
+	})
+	if err != nil {
+		return fmt.Errorf("file read-context: %w", err)
+	}
+	fmt.Fprint(os.Stdout, content)
+	return nil
+}
+
+// runFileReadFiles implements "file read-files".
+func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file read-files")
+	format := fs.String("format", "yaml", "output format: yaml or json")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, -1); err != nil {
+		return fmt.Errorf("file read-files: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file read-files: %w", err)
+	}
+
+	result, err := filetool.ReadFiles(remaining, filetool.ReadFileOptions{
+		Size:    -1,
+		FS:      target,
+		Options: fileOptions(mgr),
+	})
+	if err != nil {
+		return fmt.Errorf("file read-files: %w", err)
+	}
+	return printStructured(*format, result)
+}
+
+// runFileWrite implements "file write".
+func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file write")
+	content := fs.String("content", "", "content to write")
+	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
+	seek := fs.Int64("seek", 0, "byte offset where writing starts; negative counts from the end")
+	insert := fs.Bool("insert", false, "insert content instead of overwriting")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file write: %w", err)
+	}
+
+	// A whole-file replacement needs no existing content, so a streamed source
+	// can be copied directly instead of being buffered in memory. A seek or an
+	// insert needs the existing content, so those keep the string path.
+	if *seek == 0 && !*insert {
+		stream, streamed, err := openContent(*content, fs.Changed("content"), *from)
+		if err != nil {
+			return fmt.Errorf("file write: %w", err)
+		}
+		target, err := objectFS(ctx, mgr, *objectID)
+		if err != nil {
+			if streamed {
+				_ = stream.Close()
+			}
+			return fmt.Errorf("file write: %w", err)
+		}
+		if streamed {
+			defer stream.Close()
+			if err := filetool.WriteFileFrom(remaining[0], stream, target); err != nil {
+				return fmt.Errorf("file write: %w", err)
+			}
+			fmt.Fprintln(os.Stdout, "OK")
+			return nil
+		}
+		if err := filetool.WriteFile(remaining[0], *content, filetool.WriteFileOptions{FS: target}); err != nil {
+			return fmt.Errorf("file write: %w", err)
+		}
+		fmt.Fprintln(os.Stdout, "OK")
+		return nil
+	}
+
+	text, err := resolveContent(*content, fs.Changed("content"), *from)
+	if err != nil {
+		return fmt.Errorf("file write: %w", err)
+	}
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file write: %w", err)
+	}
+	if err := filetool.WriteFile(remaining[0], text, filetool.WriteFileOptions{
+		Seek:   *seek,
+		Insert: *insert,
+		FS:     target,
+	}); err != nil {
+		return fmt.Errorf("file write: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, "OK")
+	return nil
+}
+
+// runFileAppend implements "file append".
+func runFileAppend(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file append")
+	content := fs.String("content", "", "content to append")
+	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file append: %w", err)
+	}
+
+	stream, streamed, err := openContent(*content, fs.Changed("content"), *from)
+	if err != nil {
+		return fmt.Errorf("file append: %w", err)
+	}
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		if streamed {
+			_ = stream.Close()
+		}
+		return fmt.Errorf("file append: %w", err)
+	}
+	if streamed {
+		defer stream.Close()
+		if err := filetool.AppendFrom(remaining[0], stream, target); err != nil {
+			return fmt.Errorf("file append: %w", err)
+		}
+		fmt.Fprintln(os.Stdout, "OK")
+		return nil
+	}
+	if err := filetool.AppendFileWithFS(remaining[0], *content, target); err != nil {
+		return fmt.Errorf("file append: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, "OK")
+	return nil
+}
+
+// runFileExists implements "file exists".
+func runFileExists(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file exists")
+	format := fs.String("format", "yaml", "output format: yaml or json")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, -1); err != nil {
+		return fmt.Errorf("file exists: %w", err)
+	}
+
+	checks := make(map[string]string, len(remaining))
+	for _, pair := range remaining {
+		name, path, ok := strings.Cut(pair, "=")
+		if !ok || name == "" || path == "" {
+			return fmt.Errorf("file exists: expected name=path, got %q", pair)
+		}
+		checks[name] = path
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file exists: %w", err)
+	}
+
+	result, err := filetool.CheckFilesExistingWithFS(checks, target)
+	if err != nil {
+		return fmt.Errorf("file exists: %w", err)
+	}
+	return printStructured(*format, result)
+}
+
+// runFileMkdirs implements "file mkdirs".
+//
+// Object storage has no empty folder, so each created level receives an
+// AGENTS.md marker file. That makes the new folder immediately discoverable
+// through list-dirs and exists instead of leaving a silent no-op.
+func runFileMkdirs(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file mkdirs")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, -1); err != nil {
+		return fmt.Errorf("file mkdirs: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file mkdirs: %w", err)
+	}
+
+	if err := filetool.MakeDirsWithFS(remaining, target); err != nil {
+		return fmt.Errorf("file mkdirs: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, "OK")
+	return nil
+}
+
+// runFileListDirs implements "file list-dirs".
+func runFileListDirs(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file list-dirs")
+	format := fs.String("format", "yaml", "output format: yaml or json")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, -1); err != nil {
+		return fmt.Errorf("file list-dirs: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file list-dirs: %w", err)
+	}
+
+	result, err := filetool.ListDirsWithFS(remaining, target)
+	if err != nil {
+		return fmt.Errorf("file list-dirs: %w", err)
+	}
+	return printStructured(*format, result)
+}
+
+// runFileSize implements "file size".
+func runFileSize(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file size")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file size: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file size: %w", err)
+	}
+
+	size, err := filetool.FileSizeWithFS(remaining[0], target)
+	if err != nil {
+		return fmt.Errorf("file size: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, size)
+	return nil
+}
+
+// runFileOverwriteLines implements "file overwrite-lines".
+func runFileOverwriteLines(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file overwrite-lines")
+	end := fs.Int("end", 0, "1-based last line; 0 replaces only start_num, -1 replaces to the end")
+	content := fs.String("content", "", "replacement content")
+	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 2, 2); err != nil {
+		return fmt.Errorf("file overwrite-lines: %w", err)
+	}
+
+	startNum, err := parseIntArg(remaining[1], "start_num")
+	if err != nil {
+		return fmt.Errorf("file overwrite-lines: %w", err)
+	}
+	text, err := resolveContent(*content, fs.Changed("content"), *from)
+	if err != nil {
+		return fmt.Errorf("file overwrite-lines: %w", err)
+	}
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file overwrite-lines: %w", err)
+	}
+
+	diff, err := filetool.OverwriteLines(remaining[0], filetool.OverwriteLinesOptions{
+		StartNum: startNum,
+		EndNum:   *end,
+		Content:  text,
+		FS:       target,
+	})
+	if err != nil {
+		return fmt.Errorf("file overwrite-lines: %w", err)
+	}
+	fmt.Fprint(os.Stdout, diff)
+	return nil
+}
+
+// runFileInsert implements "file insert".
+func runFileInsert(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file insert")
+	content := fs.String("content", "", "content to insert")
+	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
+	before := fs.Bool("before", false, "insert before the line instead of after")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 2, 2); err != nil {
+		return fmt.Errorf("file insert: %w", err)
+	}
+
+	lineNum, err := parseIntArg(remaining[1], "line_num")
+	if err != nil {
+		return fmt.Errorf("file insert: %w", err)
+	}
+	text, err := resolveContent(*content, fs.Changed("content"), *from)
+	if err != nil {
+		return fmt.Errorf("file insert: %w", err)
+	}
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file insert: %w", err)
+	}
+
+	diff, err := filetool.InsertContent(remaining[0], filetool.InsertContentOptions{
+		LineNum: lineNum,
+		Before:  *before,
+		Content: text,
+		FS:      target,
+	})
+	if err != nil {
+		return fmt.Errorf("file insert: %w", err)
+	}
+	fmt.Fprint(os.Stdout, diff)
+	return nil
+}
+
+// runFileDelete implements "file delete".
+//
+// It removes one file inside the object. The object root and the mandatory
+// object Markdown are refused by the layers below, so a caller cannot leave a
+// metadata record whose payload is no longer a valid object. A folder is
+// refused as well, because there is no recursive delete.
+func runFileDelete(ctx context.Context, mgr *manager.Manager, args []string) error {
+	fs := newFlagSet("file delete")
+	objectID := fs.String("object", "", "data object that holds the file (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file delete: %w", err)
+	}
+
+	target, err := objectFS(ctx, mgr, *objectID)
+	if err != nil {
+		return fmt.Errorf("file delete: %w", err)
+	}
+
+	if err := filetool.DeleteFileWithFS(remaining[0], target); err != nil {
+		return fmt.Errorf("file delete: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, "OK")
+	return nil
+}
+
+// resolveContent returns the content for a write command.
+//
+// Precedence: an explicit --content value wins, then --from <path>, then
+// --from -, and finally redirected stdin. Reading stdin when neither flag is
+// set matches the convention already used by create and put, so a caller can
+// pipe content instead of repeating it on the command line. When stdin is an
+// interactive terminal the content stays empty, which is a valid request for
+// deleting a line range.
+//
+// contentSet reports whether --content was passed explicitly, so that
+// an explicit empty --content still means "empty content" rather than "read stdin".
+func resolveContent(content string, contentSet bool, from string) (string, error) {
+	if from == "" {
+		if contentSet || stdinIsTerminal() {
+			return content, nil
+		}
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return "", err
+		}
+		return string(data), nil
+	}
+	if from == "-" {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return "", err
+		}
+		return string(data), nil
+	}
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// openContent returns a stream for the content of a write command.
+//
+// It reports streamed=false when the content is already an in-memory string,
+// which happens for an explicit --content value or when stdin is an interactive
+// terminal. In that case the caller keeps the string path. Otherwise the source
+// is returned as a stream so a large file or a large piped input is copied
+// instead of being buffered in memory.
+//
+// The precedence matches resolveContent: an explicit --content value wins, then
+// --from <path>, then --from -, and finally redirected stdin.
+func openContent(content string, contentSet bool, from string) (io.ReadCloser, bool, error) {
+	if from == "" {
+		if contentSet || stdinIsTerminal() {
+			return nil, false, nil
+		}
+		return io.NopCloser(os.Stdin), true, nil
+	}
+	if from == "-" {
+		return io.NopCloser(os.Stdin), true, nil
+	}
+	fd, err := os.Open(from)
+	if err != nil {
+		return nil, false, err
+	}
+	return fd, true, nil
+}
+
+// stdinIsTerminal reports whether stdin is an interactive terminal. When stdin
+// is not a terminal the caller has redirected or piped input, so a write
+// command may read its content from it.
+func stdinIsTerminal() bool {
+	if os.Stdin == nil {
+		return false
+	}
+	return term.IsTerminal(int(os.Stdin.Fd()))
+}
+
+// parseIntArg parses a required integer argument.
+func parseIntArg(value, name string) (int, error) {
+	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: must be an integer", name, value)
+	}
+	return parsed, nil
+}
+
+// printStructured writes a value as YAML or JSON.
+func printStructured(format string, value any) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "yaml":
+		out, err := yaml.Marshal(value)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(os.Stdout, string(out))
+		return nil
+	case "json":
+		out, err := json.MarshalIndent(value, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stdout, string(out))
+		return nil
+	default:
+		return fmt.Errorf("invalid --format %q: must be yaml or json", format)
+	}
+}

@@ -1,0 +1,191 @@
+package filetool
+
+import (
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/pmezard/go-difflib/difflib"
+)
+
+// WriteFileOptions controls how content is written.
+type WriteFileOptions struct {
+	// Seek is the byte offset where writing starts. Negative values count from
+	// the end of the existing content. Defaults to 0.
+	Seek int64
+
+	// Insert inserts content at Seek instead of overwriting existing bytes.
+	Insert bool
+
+	// FS is the file system to write to. A nil value uses the operating
+	// system file system.
+	FS FS
+}
+
+// WriteFile writes content to a file, creating parent folders as needed.
+//
+// With Seek 0 and Insert false the whole file is replaced. A positive Seek is
+// clamped to the existing content length. A negative Seek counts from the end;
+// in insert mode the position is one past the counted offset so appending with
+// Seek -1 works. In overwrite mode bytes from the position onward are replaced
+// and the file is extended when the new content is longer.
+func WriteFile(path string, content string, opts WriteFileOptions) error {
+	if path == "" {
+		return invalidParameter("file_path", path, "must be a non-empty string")
+	}
+
+	if opts.Insert {
+		return insertAt(path, content, opts.Seek, opts.FS)
+	}
+	return overwriteAt(path, content, opts.Seek, opts.FS)
+}
+
+// insertAt inserts content at the requested position without removing bytes.
+//
+// The read and the write happen inside one lock-protected update, so a
+// cooperating process cannot interleave its own write and silently discard this
+// one.
+func insertAt(path, content string, seek int64, fs FS) error {
+	if seek == -1 {
+		return appendText(path, content, fs)
+	}
+	return writeAt(path, content, seek, true, fs)
+}
+
+// overwriteAt replaces bytes starting at the requested position.
+//
+// The read and the write happen inside one lock-protected update, so a
+// cooperating process cannot interleave its own write and silently discard this
+// one.
+func overwriteAt(path, content string, seek int64, fs FS) error {
+	if seek == 0 {
+		return writeText(path, content, fs)
+	}
+	return writeAt(path, content, seek, false, fs)
+}
+
+// resolvePosition64 converts a seek value into a byte position without
+// narrowing large file sizes to int.
+func resolvePosition64(seek, length int64, insert bool) int64 {
+	if seek < 0 {
+		position := length + seek
+		if insert {
+			position++
+		}
+		if position < 0 {
+			return 0
+		}
+		if position > length {
+			return length
+		}
+		return position
+	}
+	if seek > length {
+		return length
+	}
+	return seek
+}
+
+// writeAt streams a positional write after creating missing parent folders.
+func writeAt(path, content string, seek int64, insert bool, fs FS) error {
+	target := resolveFS(fs)
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := target.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return target.WriteAt(path, strings.NewReader(content), seek, insert, 0o644)
+}
+// writeText writes content to a file, creating parent folders as needed.
+func writeText(path, content string, fs FS) error {
+	target := resolveFS(fs)
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := target.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return target.WriteFile(path, []byte(content), 0o644)
+}
+
+// AppendFile appends content to a file, creating parent folders as needed.
+func AppendFile(path, content string) error {
+	return AppendFileWithFS(path, content, nil)
+}
+
+// AppendFileWithFS appends content to a file through the given file system.
+//
+// A nil file system uses the operating system file system.
+func AppendFileWithFS(path, content string, fs FS) error {
+	if path == "" {
+		return invalidParameter("file_path", path, "must be a non-empty string")
+	}
+	return appendText(path, content, fs)
+}
+
+// appendText appends content to a file, creating parent folders as needed.
+func appendText(path, content string, fs FS) error {
+	target := resolveFS(fs)
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := target.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return target.AppendFile(path, []byte(content), 0o644)
+}
+
+// WriteFileFrom replaces a file from a stream, creating parent folders as
+// needed.
+//
+// It exists so a large source is copied instead of being buffered in memory.
+// The whole write happens under one lock-protected custody scope.
+func WriteFileFrom(path string, r io.Reader, fs FS) error {
+	if path == "" {
+		return invalidParameter("file_path", path, "must be a non-empty string")
+	}
+	target := resolveFS(fs)
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := target.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return target.WriteFileFrom(path, r, 0o644)
+}
+
+// AppendFrom appends a stream to a file, creating parent folders as needed.
+//
+// It exists so a large source is copied instead of being buffered in memory.
+// The whole append happens under one lock-protected custody scope.
+func AppendFrom(path string, r io.Reader, fs FS) error {
+	if path == "" {
+		return invalidParameter("file_path", path, "must be a non-empty string")
+	}
+	target := resolveFS(fs)
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := target.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return target.AppendFrom(path, r, 0o644)
+}
+
+// unifiedDiff renders a unified diff between two texts.
+//
+// The diff is produced from in-memory snapshots so the caller can compare the
+// previous content with the new content without temporary files.
+func unifiedDiff(before, after, fromName, toName string) string {
+	diff := difflib.UnifiedDiff{
+		A:        difflib.SplitLines(before),
+		B:        difflib.SplitLines(after),
+		FromFile: fromName,
+		ToFile:   toName,
+		Context:  3,
+	}
+	text, err := difflib.GetUnifiedDiffString(diff)
+	if err != nil {
+		return "\n---\nNothing Changed"
+	}
+	if text == "" {
+		return "\n---\nNothing Changed"
+	}
+	return text
+}

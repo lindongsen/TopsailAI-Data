@@ -1,0 +1,75 @@
+# Project Options for AI
+# Follows the common project structure convention: the workspace is the project
+# folder itself, so source code lives directly under this directory.
+
+workspace: "."
+ProjectFolder: "."
+ProjectRootFolder: "../.."
+ProjectCode: "data"
+name: "TopsailAI Data"
+description: >-
+  Local-first store for notes, documents and files. Every item keeps its
+  descriptive information apart from its payload, so the same command finds,
+  reads, moves, tags and retires items whether the payload sits on disk today
+  and in a database or object store tomorrow.
+programming_language: go
+
+docs: # Collaborative documents between components; keep them updated and aligned.
+  - docs/DESIGN.md
+
+references:
+  - docs/DESIGN.md
+
+workspace_project_structure: |
+  - cmd/ # Executable entry points, one package main per binary
+    - topsailai-data/ # The command line program
+
+  - pkg/ # Library packages
+    - adapters/ # Storage interfaces and their implementations
+      - local/ # File system implementation of both interfaces
+    - cli/ # Command parsing, dispatch and output formatting
+    - config/ # Configuration loading and defaults
+    - errors/ # Shared error values and exit codes
+    - filetool/ # File and folder operations inside an object
+    - manager/ # Orchestration between metadata and payload storage
+    - models/ # Object, identity, tag and status types
+    - objectfs/ # Object folder layout and path resolution
+    - version/ # Build metadata injected by the linker
+
+  - docs/ # DocsFolder, Store documents
+    - DESIGN.md # Architecture, data model, adapter interfaces, lifecycle, command surface
+
+  - issues/ # IssuesFolder, Store various issue files, Put the processing results of the issue into the corresponding subfolders
+    - done/ # the issues have fixed
+    - undo/ # the issues can be ignored
+    - issue-xxx.md
+
+  - tests/ # TestsFolder, Store testing code files
+    - bdd/ # Behavior Driven Development (Gherkin) scenarios for user-visible behavior
+    - manual-live/ # Reproducible manual procedures and their recorded results
+
+  - skills/ # Operator and user facing skills
+    - topsailai-data/ # How to drive the command line program
+    - tests/ # Findings recorded while testing the skill
+
+  - ".topsailai/" # Agent launcher configuration
+    - settings.yaml # Driver, injected context sources, environment variables
+
+  - bin/ # Build output, git-ignored
+  - .tmp/ # Temporary artifacts, git-ignored
+
+Notes: |
+  - All code modifications must be recorded in issues (exclude test code).
+  - Go unit tests are placed in the same package as the source code, as *_test.go.
+  - Metadata and payload storage are separate concerns behind separate interfaces.
+    The manager never learns which backend serves either one.
+  - The local adapter is the only implementation today. A database metadata
+    adapter and an object store payload adapter are designed but not released.
+  - Deletion is soft first: an item becomes `deleted`, keeps its payload, and is
+    later finalized to `ceased` before the payload is removed. `gc` performs the
+    finalization and never runs destructively without `--dry-run` first.
+  - Build artifacts go to bin/ and temporary files go to .tmp/; both are ignored.
+  - If the storage layout or the adapter contract changes, update docs/DESIGN.md.
+  - If a test case is added or changed, update tests/.
+  - Windows is a supported platform. A path rule that only holds on POSIX is a
+    defect, not a limitation.

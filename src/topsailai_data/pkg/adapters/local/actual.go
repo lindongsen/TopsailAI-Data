@@ -1,0 +1,1107 @@
+// Package local implements the local filesystem adapter for topsailai_data.
+package local
+
+import (
+	"archive/tar"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/topsailai/topsailai_data/pkg/adapters"
+	"github.com/topsailai/topsailai_data/pkg/errors"
+)
+
+const (
+	writeTempPrefix = ".topsailai-data-write-"
+	writeTempMaxAge = 24 * time.Hour
+)
+
+// actualDataAdapter implements pkg/adapters.ActualDataAdapter using the local
+// filesystem. DataRef is canonical and relative to the object tree.
+type actualDataAdapter struct {
+	root string
+}
+
+// NewActualDataAdapter creates a local actual-data adapter rooted at root.
+func NewActualDataAdapter(root string) *actualDataAdapter {
+	return &actualDataAdapter{root: root}
+}
+
+// Init prepares the adapter root directory.
+func (a *actualDataAdapter) Init(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	layout, err := NewStoreLayout(a.root)
+	if err != nil {
+		return err
+	}
+	return layout.Init()
+}
+
+// Exists reports whether the object directory contains any actual data files.
+// Only reserved replacement files are ignored; ordinary dotfiles count as data.
+func (a *actualDataAdapter) Exists(ctx context.Context, ref string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return false, err
+	}
+	entries, err := os.ReadDir(ref)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read object dir %q: %w", ref, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return true, nil
+		}
+		name := entry.Name()
+		if isMetadataMarker(name) {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// WriteArchive replaces the actual data of an object with the contents of a
+// tar archive stream. Existing actual-data files are removed first; reserved
+// replacement files and the mandatory object Markdown are preserved. After
+// extraction, the mandatory Markdown must exist as a regular file. The
+// returned ref remains relative to the object tree.
+func (a *actualDataAdapter) WriteArchive(ctx context.Context, ref string, r io.Reader) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	resultRef := ref
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return "", err
+	}
+	if err := rejectArchiveSourceOverlap(ref, r); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(ref, 0o755); err != nil {
+		return "", fmt.Errorf("create object directory %q: %w", ref, err)
+	}
+	if _, err := resolvePayloadFile(ref, filepath.Base(ref)+".md"); err != nil {
+		return "", err
+	}
+	if err := a.clearActualData(ref); err != nil {
+		return "", err
+	}
+	if err := a.untar(ref, r); err != nil {
+		return "", err
+	}
+	markerName := filepath.Base(ref) + ".md"
+	markerInfo, err := os.Stat(filepath.Join(ref, markerName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%w: archive must leave %s", errors.ErrMissingMarkdown, markerName)
+		}
+		return "", fmt.Errorf("stat mandatory Markdown %q: %w", markerName, err)
+	}
+	if !markerInfo.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: archive must leave regular file %s", errors.ErrMissingMarkdown, markerName)
+	}
+	return resultRef, nil
+}
+
+// rejectArchiveSourceOverlap rejects file-backed archive sources that are part
+// of the object directory being cleared or replaced.
+func rejectArchiveSourceOverlap(ref string, r io.Reader) error {
+	source, ok := r.(interface {
+		Stat() (os.FileInfo, error)
+		Name() string
+	})
+	if !ok {
+		return nil
+	}
+	sourceInfo, err := source.Stat()
+	if err != nil {
+		return fmt.Errorf("stat archive source: %w", err)
+	}
+	refInfo, refErr := os.Stat(ref)
+	if refErr != nil && !os.IsNotExist(refErr) {
+		return fmt.Errorf("stat object directory %q: %w", ref, refErr)
+	}
+	cleanSource, sourcePathErr := filepath.Abs(filepath.Clean(source.Name()))
+	cleanRef, refPathErr := filepath.Abs(filepath.Clean(ref))
+	if sourcePathErr == nil && refPathErr == nil {
+		rel, relErr := filepath.Rel(cleanRef, cleanSource)
+		if relErr == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))) {
+			return fmt.Errorf("%w: archive source overlaps object data", errors.ErrSourceDestinationSameFile)
+		}
+	}
+	if refErr == nil && os.SameFile(sourceInfo, refInfo) {
+		return fmt.Errorf("%w: archive source overlaps object data", errors.ErrSourceDestinationSameFile)
+	}
+	if !sourceInfo.Mode().IsRegular() {
+		return fmt.Errorf("%w: archive source must be a regular file", errors.ErrInvalidArgument)
+	}
+	if refErr != nil {
+		return nil
+	}
+	err = filepath.WalkDir(ref, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == ref || entry.IsDir() {
+			return nil
+		}
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return nil
+			}
+			return statErr
+		}
+		if os.SameFile(sourceInfo, info) {
+			return fmt.Errorf("%w: archive source overlaps object data", errors.ErrSourceDestinationSameFile)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReadArchive returns a tar archive stream of the object's actual data.
+// Metadata marker files are excluded from the archive.
+func (a *actualDataAdapter) ReadArchive(ctx context.Context, ref string) (io.ReadCloser, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return nil, err
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		err := a.tarDir(ref, pw)
+		_ = pw.CloseWithError(err)
+	}()
+	return pr, nil
+}
+
+// WriteFile writes a single file into the object's actual data. Parent
+// directories are created as needed. The file path must be relative and must
+// not traverse outside the object directory. The returned ref remains relative
+// to the object tree.
+func (a *actualDataAdapter) WriteFile(ctx context.Context, ref string, filename string, r io.Reader) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	resultRef := ref
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return "", err
+	}
+	if err := validateActualFilename(filename); err != nil {
+		return "", err
+	}
+	fullPath := filepath.Join(ref, filename)
+	if source, ok := r.(interface{ Stat() (os.FileInfo, error) }); ok {
+		sourceInfo, err := source.Stat()
+		if err != nil {
+			return "", fmt.Errorf("stat source for %q: %w", fullPath, err)
+		}
+		destinationInfo, err := os.Stat(fullPath)
+		if err == nil && os.SameFile(sourceInfo, destinationInfo) {
+			return "", fmt.Errorf("%w: %q", errors.ErrSourceDestinationSameFile, fullPath)
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return "", fmt.Errorf("stat destination %q: %w", fullPath, err)
+		}
+	}
+	fullPath, err = resolvePayloadFile(ref, filename)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		return "", fmt.Errorf("create parent directories for %q: %w", fullPath, err)
+	}
+
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(fullPath); err == nil {
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat destination %q: %w", fullPath, err)
+	}
+	if err := cleanupStaleWriteTemps(filepath.Dir(fullPath), time.Now()); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(fullPath), writeTempPrefix)
+	if err != nil {
+		return "", fmt.Errorf("create temporary file for %q: %w", fullPath, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		_ = tmp.Close()
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(mode); err != nil {
+		return "", fmt.Errorf("set temporary file mode for %q: %w", fullPath, err)
+	}
+	if _, err := io.Copy(tmp, r); err != nil {
+		return "", fmt.Errorf("write file %q: %w", fullPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close temporary file for %q: %w", fullPath, err)
+	}
+	if err := os.Rename(tmpPath, fullPath); err != nil {
+		return "", fmt.Errorf("replace file %q: %w", fullPath, err)
+	}
+	cleanup = false
+	return resultRef, nil
+}
+
+// AppendFile appends to a single file in the object's actual data without
+// rewriting the existing content. Parent directories are created as needed and
+// a missing file is created. Appending in place keeps memory use constant, so a
+// large existing file is never read back into memory.
+//
+// The caller must retain object custody for the whole append so a cooperating
+// process cannot interleave its own write.
+func (a *actualDataAdapter) AppendFile(ctx context.Context, ref string, filename string, r io.Reader) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	resultRef := ref
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return "", err
+	}
+	if err := validateActualFilename(filename); err != nil {
+		return "", err
+	}
+	fullPath, err := resolvePayloadFile(ref, filename)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		return "", fmt.Errorf("create parent directories for %q: %w", fullPath, err)
+	}
+
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(fullPath); err == nil {
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat destination %q: %w", fullPath, err)
+	}
+	if err := cleanupStaleWriteTemps(filepath.Dir(fullPath), time.Now()); err != nil {
+		return "", err
+	}
+
+	f, err := os.OpenFile(fullPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, mode)
+	if err != nil {
+		return "", fmt.Errorf("open file %q for append: %w", fullPath, err)
+	}
+	defer f.Close()
+	if _, err := io.Copy(f, r); err != nil {
+		return "", fmt.Errorf("append to file %q: %w", fullPath, err)
+	}
+	if err := f.Sync(); err != nil {
+		return "", fmt.Errorf("sync appended file %q: %w", fullPath, err)
+	}
+	return resultRef, nil
+}
+
+// WriteFileAt inserts or overwrites a stream at a byte offset without loading
+// the existing file into memory. The replacement is assembled in a temporary
+// file and published by rename, so a failed source read preserves the old file.
+func (a *actualDataAdapter) WriteFileAt(ctx context.Context, ref string, filename string, r io.Reader, seek int64, insert bool) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	resultRef := ref
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return "", err
+	}
+	if err := validateActualFilename(filename); err != nil {
+		return "", err
+	}
+	fullPath, err := resolvePayloadFile(ref, filename)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		return "", fmt.Errorf("create parent directories for %q: %w", fullPath, err)
+	}
+
+	old, err := os.Open(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if _, err := a.WriteFile(ctx, resultRef, filename, r); err != nil {
+				return "", err
+			}
+			return resultRef, nil
+		}
+		return "", fmt.Errorf("open file %q for positional write: %w", fullPath, err)
+	}
+	defer old.Close()
+	oldInfo, err := old.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat file %q for positional write: %w", fullPath, err)
+	}
+	if source, ok := r.(interface{ Stat() (os.FileInfo, error) }); ok {
+		sourceInfo, err := source.Stat()
+		if err != nil {
+			return "", fmt.Errorf("stat source for %q: %w", fullPath, err)
+		}
+		if os.SameFile(sourceInfo, oldInfo) {
+			return "", fmt.Errorf("%w: %q", errors.ErrSourceDestinationSameFile, fullPath)
+		}
+	}
+
+	position := resolveWritePosition(seek, oldInfo.Size(), insert)
+	if err := cleanupStaleWriteTemps(filepath.Dir(fullPath), time.Now()); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(fullPath), writeTempPrefix)
+	if err != nil {
+		return "", fmt.Errorf("create temporary file for %q: %w", fullPath, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		_ = tmp.Close()
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(oldInfo.Mode().Perm()); err != nil {
+		return "", fmt.Errorf("set temporary file mode for %q: %w", fullPath, err)
+	}
+	if _, err := io.CopyN(tmp, old, position); err != nil {
+		return "", fmt.Errorf("copy prefix for %q: %w", fullPath, err)
+	}
+	written, err := io.Copy(tmp, r)
+	if err != nil {
+		return "", fmt.Errorf("write replacement for %q: %w", fullPath, err)
+	}
+	suffixOffset := position
+	if !insert {
+		suffixOffset += written
+	}
+	if suffixOffset < oldInfo.Size() {
+		if _, err := old.Seek(suffixOffset, io.SeekStart); err != nil {
+			return "", fmt.Errorf("seek suffix for %q: %w", fullPath, err)
+		}
+		if _, err := io.Copy(tmp, old); err != nil {
+			return "", fmt.Errorf("copy suffix for %q: %w", fullPath, err)
+		}
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", fmt.Errorf("sync temporary file for %q: %w", fullPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close temporary file for %q: %w", fullPath, err)
+	}
+	if err := os.Rename(tmpPath, fullPath); err != nil {
+		return "", fmt.Errorf("replace file %q: %w", fullPath, err)
+	}
+	cleanup = false
+	return resultRef, nil
+}
+
+// ReplaceFileRange replaces one byte range without loading the existing file.
+func (a *actualDataAdapter) ReplaceFileRange(ctx context.Context, ref string, filename string, r io.Reader, start int64, end int64) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	resultRef := ref
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return "", err
+	}
+	if err := validateActualFilename(filename); err != nil {
+		return "", err
+	}
+	fullPath, err := resolvePayloadFile(ref, filename)
+	if err != nil {
+		return "", err
+	}
+	old, err := os.Open(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, filename)
+		}
+		return "", fmt.Errorf("open file %q for range replacement: %w", fullPath, err)
+	}
+	defer old.Close()
+	info, err := old.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat file %q for range replacement: %w", fullPath, err)
+	}
+	if start < 0 || end < start || end > info.Size() {
+		return "", fmt.Errorf("invalid replacement range [%d,%d) for file size %d", start, end, info.Size())
+	}
+	if err := cleanupStaleWriteTemps(filepath.Dir(fullPath), time.Now()); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(fullPath), writeTempPrefix)
+	if err != nil {
+		return "", fmt.Errorf("create temporary file for %q: %w", fullPath, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		_ = tmp.Close()
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+		return "", fmt.Errorf("set temporary file mode for %q: %w", fullPath, err)
+	}
+	if _, err := io.CopyN(tmp, old, start); err != nil {
+		return "", fmt.Errorf("copy prefix for %q: %w", fullPath, err)
+	}
+	if _, err := io.Copy(tmp, r); err != nil {
+		return "", fmt.Errorf("write replacement for %q: %w", fullPath, err)
+	}
+	if _, err := old.Seek(end, io.SeekStart); err != nil {
+		return "", fmt.Errorf("seek suffix for %q: %w", fullPath, err)
+	}
+	if _, err := io.Copy(tmp, old); err != nil {
+		return "", fmt.Errorf("copy suffix for %q: %w", fullPath, err)
+	}
+	if err := old.Close(); err != nil {
+		return "", fmt.Errorf("close source file for %q: %w", fullPath, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", fmt.Errorf("sync temporary file for %q: %w", fullPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close temporary file for %q: %w", fullPath, err)
+	}
+	if err := os.Rename(tmpPath, fullPath); err != nil {
+		return "", fmt.Errorf("replace file %q: %w", fullPath, err)
+	}
+	cleanup = false
+	return resultRef, nil
+}
+
+// resolveWritePosition converts a byte seek to a clamped position.
+func resolveWritePosition(seek, size int64, insert bool) int64 {
+	if seek < 0 {
+		position := size + seek
+		if insert {
+			position++
+		}
+		if position < 0 {
+			return 0
+		}
+		if position > size {
+			return size
+		}
+		return position
+	}
+	if seek > size {
+		return size
+	}
+	return seek
+}
+
+// ReadFile returns a stream that reads a single file from the object's actual
+// data.
+func (a *actualDataAdapter) ReadFile(ctx context.Context, ref string, filename string) (io.ReadCloser, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateActualFilename(filename); err != nil {
+		return nil, err
+	}
+	fullPath, err := resolvePayloadFile(ref, filename)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, filename)
+		}
+		return nil, fmt.Errorf("open file %q: %w", fullPath, err)
+	}
+	return f, nil
+}
+
+// StatFile reports whether one path exists inside the object's actual data.
+//
+// It answers from a single lstat of the resolved payload path, so an existence
+// check costs one file-system lookup instead of a full archive enumeration. A
+// folder is reported as a directory; a regular file reports its byte length.
+// A missing path returns errors.ErrObjectNotFound.
+func (a *actualDataAdapter) StatFile(ctx context.Context, ref string, filename string) (adapters.FileInfo, error) {
+	if ctx.Err() != nil {
+		return adapters.FileInfo{}, ctx.Err()
+	}
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return adapters.FileInfo{}, err
+	}
+	if err := validateActualFilename(filename); err != nil {
+		return adapters.FileInfo{}, err
+	}
+	fullPath, err := resolvePayloadFile(ref, filename)
+	if err != nil {
+		return adapters.FileInfo{}, err
+	}
+	info, err := os.Lstat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return adapters.FileInfo{}, fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, filename)
+		}
+		return adapters.FileInfo{}, fmt.Errorf("stat file %q: %w", fullPath, err)
+	}
+	if info.IsDir() {
+		return adapters.FileInfo{IsDir: true}, nil
+	}
+	return adapters.FileInfo{Size: info.Size()}, nil
+}
+
+// ListFiles returns payload file names without opening or reading file bodies.
+func (a *actualDataAdapter) ListFiles(ctx context.Context, ref string) ([]string, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	dir, err := a.resolveRef(ref)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	err = filepath.WalkDir(dir, func(fullPath string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if fullPath == dir {
+			return nil
+		}
+		if isMetadataMarker(entry.Name()) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("get info for %q: %w", fullPath, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, fullPath)
+		if err != nil {
+			return fmt.Errorf("relate path %q to object directory: %w", fullPath, err)
+		}
+		paths = append(paths, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list payload files in %q: %w", dir, err)
+	}
+	return paths, nil
+}
+
+// DeleteFile removes one regular file from the object's actual data.
+//
+// The mandatory object Markdown at the object root is refused, because its
+// presence marks the folder as an object boundary; removing it would leave a
+// metadata record whose payload is no longer a valid object. A folder is
+// refused as well, so this operation never removes more than one file. Parent
+// folders that become empty are removed up to, but never including, the object
+// folder.
+//
+// The caller must retain object custody for the whole removal so a cooperating
+// process cannot interleave its own write.
+func (a *actualDataAdapter) DeleteFile(ctx context.Context, ref string, filename string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return err
+	}
+	if err := validateActualFilename(filename); err != nil {
+		return err
+	}
+	if err := rejectBoundaryMarkdown(ref, filename); err != nil {
+		return err
+	}
+	fullPath, err := resolvePayloadFile(ref, filename)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, filename)
+		}
+		return fmt.Errorf("stat file %q: %w", fullPath, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%w: %q is a folder, only files can be deleted", errors.ErrInvalidArgument, filename)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: %q is not a regular file", errors.ErrInvalidArgument, filename)
+	}
+	if err := os.Remove(fullPath); err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, filename)
+		}
+		return fmt.Errorf("remove file %q: %w", fullPath, err)
+	}
+	slog.Info("removed payload file", "path", fullPath, "ref", ref, "file", filename)
+	// RemoveEmptyParents removes the parent of the path it is given, so the
+	// deleted file path is passed to also clean the immediate parent folder.
+	// It stops before the object folder, which always keeps its boundary file.
+	if err := RemoveEmptyParents(fullPath, ref); err != nil {
+		return fmt.Errorf("clean empty payload parents: %w", err)
+	}
+	return nil
+}
+
+// rejectBoundaryMarkdown refuses removal of the mandatory object Markdown that
+// marks the payload boundary. Only the file at the object root is protected; a
+// nested file with the same name is ordinary actual data.
+func rejectBoundaryMarkdown(ref string, filename string) error {
+	clean := filepath.ToSlash(filepath.Clean(filename))
+	if strings.Contains(clean, "/") {
+		return nil
+	}
+	if clean == filepath.Base(ref)+".md" {
+		return fmt.Errorf("%w: %q marks the object boundary and cannot be deleted", errors.ErrInvalidArgument, filename)
+	}
+	return nil
+}
+
+// Move copies the object directory from oldRef to newRef. For the local adapter
+// newRef is the new relative object directory reference. The returned ref is newRef
+// on success. The caller is responsible for deleting the old directory and for
+// cleaning up any empty parent directories.
+func (a *actualDataAdapter) Move(ctx context.Context, oldRef string, newRef string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	resultRef := newRef
+	oldRef, err := a.resolveRef(oldRef)
+	if err != nil {
+		return "", err
+	}
+	newRef, err = a.resolveRef(newRef)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(oldRef); err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%w: source path %q", errors.ErrObjectNotFound, oldRef)
+		}
+		return "", fmt.Errorf("stat source path %q: %w", oldRef, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(newRef), 0o755); err != nil {
+		return "", fmt.Errorf("create parent directory for %q: %w", newRef, err)
+	}
+	if _, err := os.Stat(newRef); err == nil {
+		return "", fmt.Errorf("%w: target path %q already exists", errors.ErrObjectExists, newRef)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat target path %q: %w", newRef, err)
+	}
+	if filepath.Base(oldRef) != filepath.Base(newRef) {
+		return "", fmt.Errorf("move cannot rename object: %w", errors.ErrInvalidArgument)
+	}
+	marker := filepath.Base(oldRef) + ".md"
+	markerPath, err := resolvePayloadFile(oldRef, marker)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(markerPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("move requires regular Markdown boundary: %w", errors.ErrMissingMarkdown)
+	}
+	if err := os.Mkdir(newRef, 0o755); err != nil {
+		return "", fmt.Errorf("reserve move target: %w", err)
+	}
+	if err := copyFile(markerPath, filepath.Join(newRef, marker), info.Mode().Perm()); err != nil {
+		return "", fmt.Errorf("establish move boundary: %w", err)
+	}
+	if err := copyDir(oldRef, newRef); err != nil {
+		return "", fmt.Errorf("copy object directory from %q to %q: %w", oldRef, newRef, err)
+	}
+	return resultRef, nil
+}
+
+// copyDir recursively copies regular payload entries without following aliases.
+func copyDir(src, dst string) error {
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("stat source %q: %w", src, err)
+	}
+	if !srcInfo.IsDir() {
+		return fmt.Errorf("source %q is not a directory", src)
+	}
+	if err := os.MkdirAll(dst, srcInfo.Mode().Perm()); err != nil {
+		return fmt.Errorf("create destination %q: %w", dst, err)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return fmt.Errorf("read source directory %q: %w", src, err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), writeTempPrefix) {
+			continue
+		}
+		srcPath := filepath.Join(src, entry.Name())
+		dstPath := filepath.Join(dst, entry.Name())
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("get info for %q: %w", srcPath, err)
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return fmt.Errorf("unsafe copy source %q: %w", srcPath, errors.ErrInvalidPath)
+		}
+		if entry.IsDir() {
+			if err := copyDir(srcPath, dstPath); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := copyFile(srcPath, dstPath, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyFile copies src to dst, creating parent directories as needed.
+func copyFile(src, dst string, perm os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("create parent directories for %q: %w", dst, err)
+	}
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open source file %q: %w", src, err)
+	}
+	defer srcFile.Close()
+	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return fmt.Errorf("create destination file %q: %w", dst, err)
+	}
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		_ = dstFile.Close()
+		return fmt.Errorf("copy %q to %q: %w", src, dst, err)
+	}
+	if err := dstFile.Close(); err != nil {
+		return fmt.Errorf("close destination file %q: %w", dst, err)
+	}
+	return nil
+}
+
+// RemoveEmptyParents walks upward from dir and removes each parent directory
+// if it is empty, stopping when it reaches root or a non-empty directory.
+// The root directory itself is never removed.
+func RemoveEmptyParents(dir, root string) error {
+	root = filepath.Clean(root)
+	current := filepath.Clean(dir)
+	for {
+		parent := filepath.Dir(current)
+		if parent == current || parent == root {
+			return nil
+		}
+		entries, err := os.ReadDir(parent)
+		if err != nil {
+			if os.IsNotExist(err) {
+				current = parent
+				continue
+			}
+			return fmt.Errorf("read directory %q: %w", parent, err)
+		}
+		if len(entries) > 0 {
+			return nil
+		}
+		if err := os.Remove(parent); err != nil {
+			if os.IsNotExist(err) {
+				current = parent
+				continue
+			}
+			return fmt.Errorf("remove empty directory %q: %w", parent, err)
+		}
+		slog.Info("removed empty payload parent", "path", parent)
+		current = parent
+	}
+}
+
+// resolveRef converts a canonical reference to its confined payload directory.
+func (a *actualDataAdapter) resolveRef(ref string) (string, error) {
+	layout, err := NewStoreLayout(a.root)
+	if err != nil {
+		return "", err
+	}
+	return layout.ResolveObjectRef(ref)
+}
+
+// Delete removes the complete payload, including its mandatory Markdown boundary.
+// The caller must retain namespace and object custody until metadata is updated.
+func (a *actualDataAdapter) Delete(ctx context.Context, ref string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dir, err := a.resolveRef(ref)
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove object payload %q: %w", dir, err)
+	}
+	slog.Info("removed object payload", "path", dir, "ref", ref)
+	if err := RemoveEmptyParents(dir, filepath.Join(a.root, "object")); err != nil {
+		return fmt.Errorf("clean empty payload parents: %w", err)
+	}
+	return nil
+}
+
+// clearActualData removes all entries inside dir that are not metadata markers.
+// The mandatory object marker file ({folder-name}.md) in the root directory is
+// preserved because the metadata scanner uses it to identify object folders.
+func (a *actualDataAdapter) clearActualData(dir string) error {
+	if err := cleanupStaleWriteTempsRecursive(dir, time.Now()); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read directory %q: %w", dir, err)
+	}
+	markerName := filepath.Base(dir) + ".md"
+	for _, entry := range entries {
+		if isMetadataMarker(entry.Name()) {
+			continue
+		}
+		if entry.Name() == markerName {
+			continue
+		}
+		fullPath := filepath.Join(dir, entry.Name())
+		if err := os.RemoveAll(fullPath); err != nil {
+			return fmt.Errorf("remove %q: %w", fullPath, err)
+		}
+	}
+	return nil
+}
+
+// cleanupStaleWriteTemps removes only expired temporary files created by this adapter.
+// cleanupStaleWriteTempsRecursive removes expired adapter temporary files
+// throughout an object directory without following symbolic-link directories.
+func cleanupStaleWriteTempsRecursive(root string, now time.Time) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == root || entry.IsDir() {
+			return nil
+		}
+		if !strings.HasPrefix(entry.Name(), writeTempPrefix) {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("stat temporary file %q: %w", path, err)
+		}
+		if now.Sub(info.ModTime()) < writeTempMaxAge {
+			return nil
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale temporary file %q: %w", path, err)
+		}
+		return nil
+	})
+}
+
+func cleanupStaleWriteTemps(dir string, now time.Time) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read temporary files in %q: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), writeTempPrefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("stat temporary file %q: %w", entry.Name(), err)
+		}
+		if now.Sub(info.ModTime()) < writeTempMaxAge {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale temporary file %q: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// Close releases resources held by the adapter. For the local adapter this is
+// a no-op.
+func (a *actualDataAdapter) Close() error {
+	return nil
+}
+
+// isMetadataMarker identifies only reserved internal replacement files.
+func isMetadataMarker(name string) bool {
+	return strings.HasPrefix(name, writeTempPrefix)
+}
+
+// validateActualFilename checks that filename is a safe relative path inside
+// an object directory.
+func validateActualFilename(filename string) error {
+	if filename == "" || filename == "." || strings.ContainsAny(filename, `\:`) {
+		return fmt.Errorf("%w: empty filename", errors.ErrInvalidArgument)
+	}
+	if filepath.IsAbs(filename) {
+		return fmt.Errorf("%w: filename must be relative", errors.ErrInvalidArgument)
+	}
+	clean := filepath.ToSlash(filepath.Clean(filename))
+	if strings.HasPrefix(clean, "..") || strings.Contains(clean, "../") {
+		return fmt.Errorf("%w: filename traverses outside object directory", errors.ErrInvalidPath)
+	}
+	if isMetadataMarker(filepath.Base(filename)) {
+		return fmt.Errorf("%w: filename %q is a reserved metadata marker", errors.ErrInvalidName, filename)
+	}
+	return nil
+}
+
+// tarDir writes a tar archive of dir to w, excluding metadata marker files.
+func (a *actualDataAdapter) tarDir(dir string, w io.Writer) error {
+	tw := tar.NewWriter(w)
+	defer tw.Close()
+
+	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == dir {
+			return nil
+		}
+		if isMetadataMarker(d.Name()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return fmt.Errorf("relate path %q to object directory: %w", path, err)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return fmt.Errorf("get info for %q: %w", path, err)
+		}
+
+		hdr, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			return fmt.Errorf("create tar header for %q: %w", path, err)
+		}
+		hdr.Name = filepath.ToSlash(rel)
+		if err := tw.WriteHeader(hdr); err != nil {
+			return fmt.Errorf("write tar header for %q: %w", path, err)
+		}
+		if !d.IsDir() && info.Mode().IsRegular() {
+			f, err := os.Open(path)
+			if err != nil {
+				return fmt.Errorf("open file %q: %w", path, err)
+			}
+			if _, err := io.Copy(tw, f); err != nil {
+				_ = f.Close()
+				return fmt.Errorf("copy file %q to tar: %w", path, err)
+			}
+			if err := f.Close(); err != nil {
+				return fmt.Errorf("close file %q: %w", path, err)
+			}
+		}
+		return nil
+	})
+}
+
+// untar extracts a tar archive stream into dir.
+func (a *actualDataAdapter) untar(dir string, r io.Reader) error {
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read tar header: %w", err)
+		}
+		if filepath.IsAbs(hdr.Name) {
+			return fmt.Errorf("%w: tar entry %q is absolute", errors.ErrInvalidPath, hdr.Name)
+		}
+		clean := filepath.ToSlash(filepath.Clean(hdr.Name))
+		if strings.HasPrefix(clean, "..") || strings.Contains(clean, "../") {
+			return fmt.Errorf("%w: tar entry %q traverses outside object directory", errors.ErrInvalidPath, hdr.Name)
+		}
+		if isMetadataMarker(filepath.Base(hdr.Name)) {
+			continue
+		}
+
+		if clean == "." && hdr.Typeflag == tar.TypeDir {
+			continue
+		}
+		target, err := resolvePayloadFile(dir, hdr.Name)
+		if err != nil {
+			return err
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return fmt.Errorf("create directory %q: %w", target, err)
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return fmt.Errorf("create parent directories for %q: %w", target, err)
+			}
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777)
+			if err != nil {
+				return fmt.Errorf("create file %q: %w", target, err)
+			}
+			if _, err := io.Copy(f, tr); err != nil {
+				_ = f.Close()
+				return fmt.Errorf("write file %q: %w", target, err)
+			}
+			if err := f.Close(); err != nil {
+				return fmt.Errorf("close file %q: %w", target, err)
+			}
+		default:
+			return fmt.Errorf("unsupported tar entry type %d for %q", hdr.Typeflag, hdr.Name)
+		}
+	}
+	return nil
+}
