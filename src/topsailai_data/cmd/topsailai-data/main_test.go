@@ -29,7 +29,6 @@ func TestMain(m *testing.M) {
 
 	binaryPath = filepath.Join(tmpDir, "topsailai-data")
 	cmd := exec.Command("go", "build", "-o", binaryPath, ".")
-	cmd.Dir = "/TopsailAI/src/topsailai_data/cmd/topsailai-data"
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build binary: %v\n%s\n", err, out)
 		os.Exit(1)
