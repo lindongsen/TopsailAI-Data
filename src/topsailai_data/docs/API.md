@@ -488,6 +488,36 @@ Response:
 }
 ```
 
+## Client Sync Limitations
+
+The `push`, `pull`, and `sync` CLI commands synchronize only the mandatory
+`<id>.md` marker file of an object. They do not transfer the object's full
+payload directory tree.
+
+Concretely:
+
+- `push <id>` reads the local object's `<id>.md` file and sends it to the
+  server as the object's actual data. Any other files or subdirectories that
+  exist inside the local object folder are **not** sent.
+- `pull <id>` writes the server's `<id>.md` content into the local object.
+  It does not recreate remote subdirectories or additional files.
+- `sync <id>` applies the same marker-file-only rule in both directions.
+
+This is a deliberate design decision, not a defect. The marker file is the
+object's identity and primary content carrier; transferring the complete
+payload tree would require archive-level endpoints and conflict-resolution
+semantics that are out of scope for the current sync commands.
+
+If you need to move a full payload tree between stores, use the archive
+endpoints directly:
+
+```
+GET  /api/v1/objects/{id}/archive   # export the whole payload as tar
+PUT  /api/v1/objects/{id}/archive   # replace the whole payload from tar
+```
+
+or the local equivalents `get-archive` and `put-archive`.
+
 ## Rate Limiting
 
 The server does not implement rate limiting. Clients should implement their own rate limiting if needed.
