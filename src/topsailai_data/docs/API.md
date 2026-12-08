@@ -340,15 +340,32 @@ Response:
 #### Read File
 
 ```
-GET /api/v1/objects/{id}/files/{path}
+GET /api/v1/objects/{id}/data/{path}
 ```
 
 Response: Raw file content
 
+#### Stat File (HEAD)
+
+```
+HEAD /api/v1/objects/{id}/data/{path}
+```
+
+Reports the file's metadata without streaming the body. The response carries
+no body; the information is returned in response headers:
+
+| Header | Type | Description |
+|--------|------|-------------|
+| `X-File-Size` | integer (decimal string) | File size in bytes. |
+| `X-Is-Dir` | boolean (`true`/`false`) | Whether the path addresses a directory. |
+
+A missing file returns `404` with the standard error envelope. Other failures
+follow the error code mapping documented in the Error Codes section.
+
 #### Write File
 
 ```
-PUT /api/v1/objects/{id}/files/{path}
+PUT /api/v1/objects/{id}/data/{path}
 ```
 
 Request body: Raw file content
@@ -367,7 +384,7 @@ Response:
 #### Delete File
 
 ```
-DELETE /api/v1/objects/{id}/files/{path}
+DELETE /api/v1/objects/{id}/data/{path}
 ```
 
 Response:
@@ -407,6 +424,30 @@ Response:
   "timestamp": 1710000000000
 }
 ```
+
+#### List Files
+
+```
+GET /api/v1/objects/{id}/files
+```
+
+Lists the payload file names of an object. This backs the remote
+implementation of the `show` command's folder structure rendering.
+
+Response:
+```json
+{
+  "data": [
+    "notes/a.md",
+    "notes/b.md",
+    "object.md"
+  ],
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+A missing object returns `404` with the standard error envelope.
 
 ### Statistics
 
@@ -483,6 +524,56 @@ Response:
   "data": {
     "message": "gc completed"
   },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Cleanup Creating Object
+
+```
+POST /api/v1/objects/{id}/cleanup
+```
+
+Removes a `creating` object and its partial payload. This backs the remote
+implementation of the `gc --status creating` command. `DELETE` is also
+accepted as an equivalent spelling.
+
+Response:
+```json
+{
+  "data": {
+    "message": "creating object cleaned up"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+A missing object returns `404` with the standard error envelope.
+
+#### List Creating Objects
+
+```
+GET /api/v1/creating
+```
+
+Lists objects whose creation was interrupted, i.e. objects in the `creating`
+status. This backs the remote implementation of the `gc --status creating`
+command's candidate enumeration.
+
+Response:
+```json
+{
+  "data": [
+    {
+      "id": "half-made",
+      "name": "half-made",
+      "path": "2026/1208/1710/half-made",
+      "status": "creating",
+      "schema_version": 2
+    }
+  ],
   "request_id": "req_xxx",
   "timestamp": 1710000000000
 }
