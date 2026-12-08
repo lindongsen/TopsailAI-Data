@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/search", s.handleSearch)
 	mux.HandleFunc("/api/v1/gc", s.handleGC)
 	mux.HandleFunc("/api/v1/stats", s.handleStats)
+	mux.HandleFunc("/api/v1/creating", s.handleCreatingObjects)
 
 	return s.authMiddleware(mux)
 }
@@ -117,14 +119,53 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// errorResponse writes a JSON error response.
+// errorResponse writes a JSON error response with an explicit error code.
 func (s *Server) errorResponse(w http.ResponseWriter, status int, message string) {
+	s.errorResponseCode(w, status, http.StatusText(status), message)
+}
+
+// errorResponseCode writes a JSON error response with a stable machine-readable
+// error code, matching the error response format defined in the design plan.
+func (s *Server) errorResponseCode(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"code":    status,
+		"code":    code,
 		"message": message,
 	})
+}
+
+// errorResponseFor maps a sentinel error to its HTTP status and stable error
+// code. Unrecognized errors map to 500 internal_error.
+func (s *Server) errorResponseFor(w http.ResponseWriter, err error) {
+	status, code := mapErrorToStatus(err)
+	s.errorResponseCode(w, status, code, err.Error())
+}
+
+// mapErrorToStatus maps a sentinel error to an HTTP status code and a stable
+// machine-readable error code. The mapping follows the Error Code Mapping table
+// in the HTTP server design plan.
+func mapErrorToStatus(err error) (int, string) {
+	switch {
+	case errors.Is(err, apperrors.ErrObjectNotFound):
+		return http.StatusNotFound, "object_not_found"
+	case errors.Is(err, apperrors.ErrObjectExists):
+		return http.StatusConflict, "object_exists"
+	case errors.Is(err, apperrors.ErrObjectLocked):
+		return http.StatusConflict, "object_locked"
+	case errors.Is(err, apperrors.ErrObjectNotActive):
+		return http.StatusConflict, "object_not_active"
+	case errors.Is(err, apperrors.ErrInvalidName):
+		return http.StatusBadRequest, "invalid_name"
+	case errors.Is(err, apperrors.ErrInvalidTag):
+		return http.StatusBadRequest, "invalid_tag"
+	case errors.Is(err, apperrors.ErrMissingMarkdown):
+		return http.StatusBadRequest, "missing_markdown"
+	case errors.Is(err, apperrors.ErrMissingDescription):
+		return http.StatusBadRequest, "missing_description"
+	default:
+		return http.StatusInternalServerError, "internal_error"
+	}
 }
 
 // successResponse writes a JSON success response.
@@ -180,6 +221,10 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request) {
 			s.handleRestore(w, r, objectID)
 		case "move":
 			s.handleMove(w, r, objectID)
+		case "files":
+			s.handleListFiles(w, r, objectID)
+		case "cleanup":
+			s.handleCleanupCreating(w, r, objectID)
 		default:
 			s.errorResponse(w, http.StatusNotFound, "unknown action")
 		}
@@ -212,7 +257,7 @@ func (s *Server) handleListObjects(w http.ResponseWriter, r *http.Request) {
 
 	objects, err := s.backend.ListObjects(r.Context(), opts)
 	if err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -249,7 +294,7 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 			s.errorResponse(w, http.StatusConflict, err.Error())
 			return
 		}
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -260,7 +305,7 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	obj, err := s.backend.GetObject(r.Context(), id, false)
 	if err != nil {
-		s.errorResponse(w, http.StatusNotFound, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -282,7 +327,7 @@ func (s *Server) handleUpdateObject(w http.ResponseWriter, r *http.Request, id m
 		Description: &req.Description,
 	})
 	if err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -292,7 +337,7 @@ func (s *Server) handleUpdateObject(w http.ResponseWriter, r *http.Request, id m
 // handleSoftDelete soft-deletes an object.
 func (s *Server) handleSoftDelete(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	if err := s.backend.DeleteObject(r.Context(), id); err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -311,7 +356,7 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request, id models.Ob
 			return
 		}
 		if err := s.backend.AddTag(r.Context(), id, req.Tag); err != nil {
-			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			s.errorResponseFor(w, err)
 			return
 		}
 		s.successResponse(w, nil)
@@ -322,7 +367,7 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request, id models.Ob
 			return
 		}
 		if err := s.backend.RemoveTag(r.Context(), id, tag); err != nil {
-			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			s.errorResponseFor(w, err)
 			return
 		}
 		s.successResponse(w, nil)
@@ -336,24 +381,35 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 	filename := strings.TrimPrefix(r.URL.Path, "/api/v1/objects/"+string(id)+"/data/")
 
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		rc, err := s.backend.ReadActualFile(r.Context(), id, filename)
 		if err != nil {
-			s.errorResponse(w, http.StatusNotFound, err.Error())
+			s.errorResponseFor(w, err)
 			return
 		}
 		defer rc.Close()
 		w.Header().Set("Content-Type", "application/octet-stream")
+		if r.Method == http.MethodHead {
+			// A HEAD request reports the file size without streaming the body.
+			info, statErr := s.backend.StatActualFile(r.Context(), id, filename)
+			if statErr != nil {
+				s.errorResponseFor(w, statErr)
+				return
+			}
+			w.Header().Set("X-File-Size", strconv.FormatInt(info.Size, 10))
+			w.Header().Set("X-Is-Dir", strconv.FormatBool(info.IsDir))
+			return
+		}
 		io.Copy(w, rc)
 	case http.MethodPut:
 		if err := s.backend.WriteActualFile(r.Context(), id, filename, r.Body); err != nil {
-			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			s.errorResponseFor(w, err)
 			return
 		}
 		s.successResponse(w, nil)
 	case http.MethodDelete:
 		if err := s.backend.DeleteActualFile(r.Context(), id, filename); err != nil {
-			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			s.errorResponseFor(w, err)
 			return
 		}
 		s.successResponse(w, nil)
@@ -368,7 +424,7 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models
 	case http.MethodGet:
 		rc, err := s.backend.ReadActualArchive(r.Context(), id)
 		if err != nil {
-			s.errorResponse(w, http.StatusNotFound, err.Error())
+			s.errorResponseFor(w, err)
 			return
 		}
 		defer rc.Close()
@@ -376,7 +432,7 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models
 		io.Copy(w, rc)
 	case http.MethodPut:
 		if err := s.backend.UpdateActualData(r.Context(), id, r.Body); err != nil {
-			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			s.errorResponseFor(w, err)
 			return
 		}
 		s.successResponse(w, nil)
@@ -389,17 +445,52 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models
 func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	stat, err := s.backend.GetObjectStat(r.Context(), id)
 	if err != nil {
-		s.errorResponse(w, http.StatusNotFound, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
 	s.successResponse(w, stat)
 }
 
+// handleListFiles lists the payload file names of an object. It backs the
+// remote implementation of Backend.ListActualFiles, which the "show" command
+// uses to render the folder structure.
+func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.Method != http.MethodGet {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	files, err := s.backend.ListActualFiles(r.Context(), id)
+	if err != nil {
+		s.errorResponseFor(w, err)
+		return
+	}
+
+	s.successResponse(w, files)
+}
+
+// handleCleanupCreating removes a creating object and its partial payload. It
+// backs the remote implementation of Backend.CleanupCreatingObject, which the
+// "gc --status creating" command uses.
+func (s *Server) handleCleanupCreating(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	if err := s.backend.CleanupCreatingObject(r.Context(), id); err != nil {
+		s.errorResponseFor(w, err)
+		return
+	}
+
+	s.successResponse(w, nil)
+}
+
 // handleDelete handles delete operations.
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	if err := s.backend.DeleteObject(r.Context(), id); err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -409,7 +500,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, id models.
 // handleRestore handles restore operations.
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	if err := s.backend.RestoreObject(r.Context(), id, r.Body); err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -428,7 +519,7 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request, id models.Ob
 	}
 
 	if err := s.backend.MoveObject(r.Context(), id, req.Classify); err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -451,7 +542,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	objects, err := s.backend.SearchObjects(r.Context(), terms, opts)
 	if err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
@@ -467,11 +558,29 @@ func (s *Server) handleGC(w http.ResponseWriter, r *http.Request) {
 
 	force := r.URL.Query().Get("force") == "true"
 	if err := s.backend.GCObjects(r.Context(), force); err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 
 	s.successResponse(w, nil)
+}
+
+// handleCreatingObjects lists objects whose creation was interrupted. It backs
+// the remote implementation of Backend.ListCreatingObjects, which the
+// "gc --status creating" command uses to find cleanup candidates.
+func (s *Server) handleCreatingObjects(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	objects, err := s.backend.ListCreatingObjects(r.Context())
+	if err != nil {
+		s.errorResponseFor(w, err)
+		return
+	}
+
+	s.successResponse(w, objects)
 }
 
 // handleStats handles stats operations.
@@ -501,7 +610,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	stats, err := s.backend.TopObjectStats(r.Context(), opts)
 	if err != nil {
-		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		s.errorResponseFor(w, err)
 		return
 	}
 

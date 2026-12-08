@@ -28,7 +28,7 @@ func (m *mockBackend) CreateObject(ctx context.Context, name string, opts manage
 
 func (m *mockBackend) GetObject(ctx context.Context, id models.ObjectID, includeDeleted bool) (*models.Object, error) {
 	if id == "notfound" {
-		return nil, io.ErrUnexpectedEOF
+		return nil, apperrors.ErrObjectNotFound
 	}
 	return &models.Object{ID: id, Name: string(id)}, nil
 }
@@ -101,11 +101,17 @@ func (m *mockBackend) UpdateActualData(ctx context.Context, id models.ObjectID, 
 }
 
 func (m *mockBackend) StatActualFile(ctx context.Context, id models.ObjectID, filename string) (adapters.FileInfo, error) {
-	return adapters.FileInfo{}, nil
+	if filename == "missing.md" {
+		return adapters.FileInfo{}, apperrors.ErrObjectNotFound
+	}
+	return adapters.FileInfo{Size: 42, IsDir: false}, nil
 }
 
 func (m *mockBackend) ListActualFiles(ctx context.Context, id models.ObjectID) ([]string, error) {
-	return []string{}, nil
+	if id == "notfound" {
+		return nil, apperrors.ErrObjectNotFound
+	}
+	return []string{"demo.md", "notes/a.md"}, nil
 }
 
 func (m *mockBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error {
@@ -125,7 +131,9 @@ func (m *mockBackend) GCObjects(ctx context.Context, force bool) error {
 }
 
 func (m *mockBackend) ListCreatingObjects(ctx context.Context) ([]*models.Object, error) {
-	return []*models.Object{}, nil
+	return []*models.Object{
+		{ID: "half", Name: "half", Path: "2026/1208/1200/half", Status: models.ObjectStatusCreating},
+	}, nil
 }
 
 func (m *mockBackend) CleanupCreatingObject(ctx context.Context, id models.ObjectID) error {
@@ -228,8 +236,8 @@ func TestServer_NotFound(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if resp["code"] != float64(404) {
-		t.Errorf("expected code 404, got %v", resp["code"])
+	if resp["code"] != "object_not_found" {
+		t.Errorf("expected code object_not_found, got %v", resp["code"])
 	}
 }
 

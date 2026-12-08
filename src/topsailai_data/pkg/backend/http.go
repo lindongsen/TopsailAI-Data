@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,25 +53,26 @@ func (b *HTTPBackend) doRequest(ctx context.Context, method, path string, body i
 }
 
 // decodeResponse decodes a JSON response into the given target.
+//
+// The server reports a string error code such as "object_not_found" alongside
+// the HTTP status, so the code field is decoded as raw JSON to tolerate both
+// the string form used by errors and the numeric zero used by successes.
 func (b *HTTPBackend) decodeResponse(resp *http.Response, target interface{}) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		var errResp struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
+			Code    json.RawMessage `json:"code"`
+			Message string          `json:"message"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
 			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
 		}
-		if resp.StatusCode == http.StatusNotFound {
-			return fmt.Errorf("%w: %s", apperrors.ErrObjectNotFound, errResp.Message)
-		}
-		return fmt.Errorf("HTTP %d: %s", errResp.Code, errResp.Message)
+		return mapHTTPError(resp.StatusCode, decodeErrorCode(errResp.Code), errResp.Message)
 	}
 
 	var wrapper struct {
-		Code    int             `json:"code"`
+		Code    json.RawMessage `json:"code"`
 		Message string          `json:"message"`
 		Data    json.RawMessage `json:"data"`
 	}
@@ -78,14 +80,63 @@ func (b *HTTPBackend) decodeResponse(resp *http.Response, target interface{}) er
 		return err
 	}
 
-	if wrapper.Code != 0 {
-		return fmt.Errorf("API error %d: %s", wrapper.Code, wrapper.Message)
+	if code := decodeErrorCode(wrapper.Code); code != "" && code != "0" {
+		return fmt.Errorf("API error %s: %s", code, wrapper.Message)
 	}
 
 	if target != nil && len(wrapper.Data) > 0 {
 		return json.Unmarshal(wrapper.Data, target)
 	}
 	return nil
+}
+
+// decodeErrorCode normalizes a raw JSON code field to its string form. A
+// numeric code is rendered as its decimal text so "0" still means success.
+func decodeErrorCode(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var asString string
+	if err := json.Unmarshal(raw, &asString); err == nil {
+		return asString
+	}
+	var asNumber json.Number
+	if err := json.Unmarshal(raw, &asNumber); err == nil {
+		return asNumber.String()
+	}
+	return ""
+}
+
+// mapHTTPError converts an HTTP status and server error code into the matching
+// sentinel error so callers can inspect the cause with errors.Is.
+func mapHTTPError(status int, code, message string) error {
+	switch status {
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s", apperrors.ErrObjectNotFound, message)
+	case http.StatusConflict:
+		switch code {
+		case "object_exists":
+			return fmt.Errorf("%w: %s", apperrors.ErrObjectExists, message)
+		case "object_locked":
+			return fmt.Errorf("%w: %s", apperrors.ErrObjectLocked, message)
+		case "object_not_active":
+			return fmt.Errorf("%w: %s", apperrors.ErrObjectNotActive, message)
+		}
+		return fmt.Errorf("HTTP %d %s: %s", status, code, message)
+	case http.StatusBadRequest:
+		switch code {
+		case "invalid_name":
+			return fmt.Errorf("%w: %s", apperrors.ErrInvalidName, message)
+		case "invalid_tag":
+			return fmt.Errorf("%w: %s", apperrors.ErrInvalidTag, message)
+		case "missing_markdown":
+			return fmt.Errorf("%w: %s", apperrors.ErrMissingMarkdown, message)
+		case "missing_description":
+			return fmt.Errorf("%w: %s", apperrors.ErrMissingDescription, message)
+		}
+		return fmt.Errorf("HTTP %d %s: %s", status, code, message)
+	}
+	return fmt.Errorf("HTTP %d %s: %s", status, code, message)
 }
 
 // Metadata operations
@@ -472,13 +523,39 @@ func (b *HTTPBackend) UpdateActualData(ctx context.Context, id models.ObjectID, 
 }
 
 func (b *HTTPBackend) StatActualFile(ctx context.Context, id models.ObjectID, filename string) (adapters.FileInfo, error) {
-	// For now, return a placeholder; proper implementation would need a stat endpoint
-	return adapters.FileInfo{}, fmt.Errorf("not implemented")
+	path := fmt.Sprintf("/api/v1/objects/%s/data/%s", id, filename)
+	resp, err := b.doRequest(ctx, http.MethodHead, path, nil)
+	if err != nil {
+		return adapters.FileInfo{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return adapters.FileInfo{}, mapHTTPError(resp.StatusCode, "", resp.Status)
+	}
+
+	info := adapters.FileInfo{}
+	if size := resp.Header.Get("X-File-Size"); size != "" {
+		if parsed, err := strconv.ParseInt(size, 10, 64); err == nil {
+			info.Size = parsed
+		}
+	}
+	info.IsDir = resp.Header.Get("X-Is-Dir") == "true"
+	return info, nil
 }
 
 func (b *HTTPBackend) ListActualFiles(ctx context.Context, id models.ObjectID) ([]string, error) {
-	// For now, return a placeholder; proper implementation would need a list endpoint
-	return []string{}, fmt.Errorf("not implemented")
+	path := fmt.Sprintf("/api/v1/objects/%s/files", id)
+	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var files []string
+	if err := b.decodeResponse(resp, &files); err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 func (b *HTTPBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error {
@@ -537,8 +614,17 @@ func (b *HTTPBackend) GCObjects(ctx context.Context, force bool) error {
 // GC and lifecycle enumeration
 
 func (b *HTTPBackend) ListCreatingObjects(ctx context.Context) ([]*models.Object, error) {
-	// For now, return empty; proper implementation would need an endpoint
-	return []*models.Object{}, nil
+	path := "/api/v1/creating"
+	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var objects []*models.Object
+	if err := b.decodeResponse(resp, &objects); err != nil {
+		return nil, err
+	}
+	return objects, nil
 }
 
 func (b *HTTPBackend) ListDeletedObjects(ctx context.Context) ([]*models.Object, error) {
@@ -552,8 +638,12 @@ func (b *HTTPBackend) ListCeasedObjects(ctx context.Context) ([]*models.Object, 
 }
 
 func (b *HTTPBackend) CleanupCreatingObject(ctx context.Context, id models.ObjectID) error {
-	// For now, return not implemented; proper implementation would need an endpoint
-	return fmt.Errorf("CleanupCreatingObject not implemented for HTTP backend")
+	path := fmt.Sprintf("/api/v1/objects/%s/cleanup", id)
+	resp, err := b.doRequest(ctx, http.MethodPost, path, nil)
+	if err != nil {
+		return err
+	}
+	return b.decodeResponse(resp, nil)
 }
 
 func (b *HTTPBackend) Root() string {
