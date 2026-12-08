@@ -294,7 +294,9 @@ func syncTags(ctx context.Context, remote backend.Backend, id models.ObjectID, c
 	return nil
 }
 
-// pullObject pulls a remote object to the local store.
+// pullObject pulls a remote object to the local store. If the object does not
+// exist locally it is created; if it already exists the local copy is updated
+// in place (markdown content, description, and tags).
 func pullObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
 	// Get the object's markdown content
 	markdownReader, err := remote.ReadActualFile(ctx, obj.ID, string(obj.ID)+".md")
@@ -309,16 +311,35 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		return fmt.Errorf("pull: read markdown content: %w", err)
 	}
 
-	// Create the object locally
-	_, err = local.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
-		Description: obj.Description,
-		Tags:        obj.Tags,
-		Data:        tarBytes(string(obj.ID)+".md", markdown),
-	})
+	// Determine whether the object already exists locally.
+	localObj, err := local.GetObject(ctx, obj.ID, false)
 	if err != nil {
-		return fmt.Errorf("pull: create local object: %w", err)
+		if !isObjectNotFoundError(err) {
+			return fmt.Errorf("pull: get local object: %w", err)
+		}
+		// Object does not exist locally: create it with a tar archive.
+		_, err = local.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
+			Description: obj.Description,
+			Tags:        obj.Tags,
+			Data:        tarBytes(string(obj.ID)+".md", markdown),
+		})
+		if err != nil {
+			return fmt.Errorf("pull: create local object: %w", err)
+		}
+		return nil
 	}
 
+	// Object exists locally: update it in place.
+	if err := local.WriteActualFile(ctx, obj.ID, string(obj.ID)+".md", bytes.NewReader(markdown)); err != nil {
+		return fmt.Errorf("pull: write local markdown: %w", err)
+	}
+	desc := obj.Description
+	if _, err := local.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{Description: &desc}); err != nil {
+		return fmt.Errorf("pull: update local description: %w", err)
+	}
+	if err := syncTags(ctx, local, obj.ID, localObj.Tags, obj.Tags); err != nil {
+		return fmt.Errorf("pull: sync local tags: %w", err)
+	}
 	return nil
 }
 
