@@ -1197,9 +1197,15 @@ bin/topsailai-data serve --addr 127.0.0.1:8080 --token my-secret-token
 
 - `--addr` defaults to `TOPSAILAI_DATA_SERVER_ADDR` or `127.0.0.1:8080`.
 - `--token` sets the shared secret. Clients must send the same token via
-  `TOPSAILAI_DATA_SERVER_TOKEN`. Without a token the server rejects every
-  request with `401`.
+  `TOPSAILAI_DATA_SERVER_TOKEN`. When a token is set, every request except
+  the public health endpoint must carry it or the server answers `401`.
 - `--max-body` limits request body size in megabytes (default 32).
+
+> **Security warning:** the server is **fail-open** on authentication. If
+> `--token` is empty (and `TOPSAILAI_DATA_SERVER_TOKEN` is unset), the server
+> performs **no** authentication and answers every request. Never expose such
+> a server beyond localhost. Always set a token for any non-local deployment,
+> including containers.
 
 The full REST API is documented in `docs/API.md` of the project repository.
 You do not need to call it directly; the client commands below cover the
@@ -1260,6 +1266,46 @@ remote server) instead.
   `TOPSAILAI_DATA_SERVER_URL` is unset.
 - Wrong or missing token: the server answers `401` and the command fails.
 - Unknown object on the remote: `404`.
+
+### Container deployment
+
+The server can run in a container. The project ships a multi-stage
+`docker/Dockerfile` that builds a static binary and runs it as a non-root
+user on `alpine`, with `/data` as the store volume and a health check on the
+public `/api/v1/health` endpoint.
+
+Build and run from the project root:
+
+```
+make docker-build IMAGE_TAG=latest
+make docker-run IMAGE_TAG=latest DEPLOY_HOST=
+```
+
+Or with plain Docker:
+
+```
+docker build -f docker/Dockerfile -t topsailai-data:latest .
+docker run -d --name topsailai-data \
+  -p 8080:8080 \
+  -e TOPSAILAI_DATA_SERVER_TOKEN=<generated-secret> \
+  -v topsailai-data-store:/data \
+  topsailai-data:latest
+```
+
+Container-relevant facts:
+
+- The container listens on `0.0.0.0:8080` (set via `TOPSAILAI_DATA_SERVER_ADDR`
+  in the image), so publish the port with `-p`.
+- The store lives at `/data` inside the container; mount a named volume there
+  so objects survive container restarts.
+- **Always set `TOPSAILAI_DATA_SERVER_TOKEN`.** The server is fail-open on
+  authentication (see the security warning above); a container without a token
+  answers every request unauthenticated.
+- The health endpoint `GET /api/v1/health` is public and needs no token, so a
+  load balancer or orchestrator can probe it without credentials.
+- Clients reach the container exactly like any remote server: set
+  `TOPSAILAI_DATA_SERVER_URL` to the container's address and
+  `TOPSAILAI_DATA_SERVER_TOKEN` to the same secret.
 
 ## Notes and common pitfalls
 
