@@ -20,9 +20,9 @@ type stubBackend struct {
 func TestSelectBackend(t *testing.T) {
 	local := &stubBackend{name: "local"}
 	remote := &stubBackend{name: "remote"}
-	var gotURL, gotToken string
-	newRemote := func(url, token string) backend.Backend {
-		gotURL, gotToken = url, token
+	var gotURL, gotToken, gotUserID string
+	newRemote := func(url, token, userID string) backend.Backend {
+		gotURL, gotToken, gotUserID = url, token, userID
 		return remote
 	}
 
@@ -31,11 +31,12 @@ func TestSelectBackend(t *testing.T) {
 		args      []string
 		serverURL string
 		token     string
+		userID    string
 		want      *stubBackend
 	}{
 		{name: "no arguments keeps local", args: nil, serverURL: "http://127.0.0.1:8080", want: local},
 		{name: "unset url keeps local", args: []string{"list"}, want: local},
-		{name: "configured url selects remote", args: []string{"list"}, serverURL: "http://127.0.0.1:8080", token: "secret", want: remote},
+		{name: "configured url selects remote", args: []string{"list"}, serverURL: "http://127.0.0.1:8080", token: "secret", userID: "user-1", want: remote},
 		{name: "show selects remote", args: []string{"show", "demo"}, serverURL: "http://127.0.0.1:8080", want: remote},
 		{name: "gc selects remote", args: []string{"gc", "--status", "creating"}, serverURL: "http://127.0.0.1:8080", want: remote},
 		{name: "serve stays local", args: []string{"serve"}, serverURL: "http://127.0.0.1:8080", want: local},
@@ -46,9 +47,10 @@ func TestSelectBackend(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotURL, gotToken = "", ""
+			gotURL, gotToken, gotUserID = "", "", ""
 			t.Setenv("TOPSAILAI_DATA_SERVER_URL", tc.serverURL)
 			t.Setenv("TOPSAILAI_DATA_SERVER_TOKEN", tc.token)
+			t.Setenv("TOPSAILAI_DATA_SERVER_USER_ID", tc.userID)
 
 			got := selectBackend(tc.args, local, newRemote)
 			if got != tc.want {
@@ -60,6 +62,9 @@ func TestSelectBackend(t *testing.T) {
 				}
 				if gotToken != tc.token {
 					t.Fatalf("remote token = %q, want %q", gotToken, tc.token)
+				}
+				if gotUserID != tc.userID {
+					t.Fatalf("remote user id = %q, want %q", gotUserID, tc.userID)
 				}
 			}
 		})

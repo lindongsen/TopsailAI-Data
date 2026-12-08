@@ -160,11 +160,18 @@ func (m *mockBackend) Close() error {
 // behavior. Tests that verify admission itself configure their own token.
 const testToken = "secret"
 
-// authedReq builds a request that carries the admission token so it passes the
-// fail-closed admission middleware and reaches the endpoint under test.
+// testSpaceID is the x-external-user-id space selector used by tests that
+// exercise endpoint behavior. The space middleware requires a valid selector on
+// every data request, independently of the admission token.
+const testSpaceID = "test-user"
+
+// authedReq builds a request that carries the admission token and a valid space
+// selector so it passes the fail-closed admission middleware and the space
+// middleware and reaches the endpoint under test.
 func authedReq(method, target string, body io.Reader) *http.Request {
 	req := httptest.NewRequest(method, target, body)
 	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("X-External-User-Id", testSpaceID)
 	return req
 }
 
@@ -212,6 +219,7 @@ func TestServer_Authentication(t *testing.T) {
 			handler := srv.Handler()
 
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/objects", nil)
+			req.Header.Set("X-External-User-Id", testSpaceID)
 			if tt.authHeader != "" {
 				req.Header.Set("Authorization", tt.authHeader)
 			}

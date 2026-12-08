@@ -29,7 +29,7 @@ type dependencies struct {
 	loadConfig       func() (*config.Config, error)
 	newManager       func(*config.Config) (*manager.Manager, error)
 	newBackend       func(*manager.Manager) backend.Backend
-	newRemoteBackend func(string, string) backend.Backend
+	newRemoteBackend func(string, string, string) backend.Backend
 	runCLI           func(context.Context, backend.Backend, []string) error
 }
 
@@ -59,7 +59,7 @@ var localOnlyCommands = map[string]bool{
 // TOPSAILAI_DATA_SERVER_URL is set, commands operate on the remote server
 // through the HTTP backend; otherwise, and for local-only commands, the local
 // backend is used.
-func selectBackend(args []string, local backend.Backend, newRemote func(string, string) backend.Backend) backend.Backend {
+func selectBackend(args []string, local backend.Backend, newRemote func(string, string, string) backend.Backend) backend.Backend {
 	if len(args) == 0 || newRemote == nil || localOnlyCommands[args[0]] {
 		return local
 	}
@@ -67,7 +67,7 @@ func selectBackend(args []string, local backend.Backend, newRemote func(string, 
 	if serverURL == "" {
 		return local
 	}
-	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"))
+	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"), os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID"))
 }
 
 // run loads configuration, initializes the manager, and dispatches the CLI.

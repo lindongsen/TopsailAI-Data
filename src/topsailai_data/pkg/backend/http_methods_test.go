@@ -29,7 +29,7 @@ func TestHTTPBackend_ListActualFiles(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "test-token")
+	b := NewHTTPBackend(server.URL, "test-token", "")
 	files, err := b.ListActualFiles(context.Background(), "demo")
 	if err != nil {
 		t.Fatalf("ListActualFiles: %v", err)
@@ -59,7 +59,7 @@ func TestHTTPBackend_ListActualFilesNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "")
+	b := NewHTTPBackend(server.URL, "", "")
 	_, err := b.ListActualFiles(context.Background(), "nope")
 	if err == nil {
 		t.Fatal("expected error but got none")
@@ -83,7 +83,7 @@ func TestHTTPBackend_StatActualFile(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "")
+	b := NewHTTPBackend(server.URL, "", "")
 	info, err := b.StatActualFile(context.Background(), "demo", "notes/a.md")
 	if err != nil {
 		t.Fatalf("StatActualFile: %v", err)
@@ -110,7 +110,7 @@ func TestHTTPBackend_StatActualFileNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "")
+	b := NewHTTPBackend(server.URL, "", "")
 	_, err := b.StatActualFile(context.Background(), "demo", "missing.md")
 	if err == nil {
 		t.Fatal("expected error but got none")
@@ -138,7 +138,7 @@ func TestHTTPBackend_ListCreatingObjects(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "")
+	b := NewHTTPBackend(server.URL, "", "")
 	objects, err := b.ListCreatingObjects(context.Background())
 	if err != nil {
 		t.Fatalf("ListCreatingObjects: %v", err)
@@ -165,7 +165,7 @@ func TestHTTPBackend_CleanupCreatingObject(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "")
+	b := NewHTTPBackend(server.URL, "", "")
 	if err := b.CleanupCreatingObject(context.Background(), "half"); err != nil {
 		t.Fatalf("CleanupCreatingObject: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestHTTPBackend_ErrorCodeMapping(t *testing.T) {
 			}))
 			defer server.Close()
 
-			b := NewHTTPBackend(server.URL, "")
+			b := NewHTTPBackend(server.URL, "", "")
 			_, err := b.GetObject(context.Background(), "demo", false)
 			if err == nil {
 				t.Fatal("expected error but got none")
@@ -234,7 +234,7 @@ func TestHTTPBackend_NumericErrorCodeStillDecodes(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "")
+	b := NewHTTPBackend(server.URL, "", "")
 	_, err := b.GetObject(context.Background(), "demo", false)
 	if err == nil {
 		t.Fatal("expected error but got none")

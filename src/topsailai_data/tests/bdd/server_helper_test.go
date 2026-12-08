@@ -16,6 +16,12 @@ import (
 	"time"
 )
 
+// bddSpaceID is the default external user id used by BDD scenarios that talk to
+// the HTTP server. The server requires the X-External-User-Id header on every
+// data request, so the helper sends this value to place all scenario objects in
+// a single isolated space.
+const bddSpaceID = "bdd-user"
+
 // testServer represents a running topsailai-data HTTP server subprocess used by
 // BDD scenarios. Each scenario gets its own isolated server with a dedicated
 // data root and a dynamically allocated loopback port.
@@ -132,6 +138,7 @@ func runCLIWithServer(ctx context.Context, state *scenarioContext, args []string
 		env = append(env,
 			"TOPSAILAI_DATA_SERVER_URL="+state.server.url,
 			"TOPSAILAI_DATA_SERVER_TOKEN="+state.server.token,
+			"TOPSAILAI_DATA_SERVER_USER_ID="+bddSpaceID,
 		)
 	}
 	cmd := exec.Command(suiteBinary, args...)
@@ -168,6 +175,9 @@ func httpRequest(state *scenarioContext, method, path string, body []byte, auth 
 	}
 	if auth && state.server.token != "" {
 		req.Header.Set("Authorization", "Bearer "+state.server.token)
+	}
+	if auth {
+		req.Header.Set("X-External-User-Id", bddSpaceID)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

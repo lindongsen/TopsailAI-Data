@@ -59,8 +59,25 @@ func runServe(ctx context.Context, b backend.Backend, args []string) error {
 	cfg.Token = *token
 	cfg.MaxBodyBytes = int64(*maxBodyMB) * 1024 * 1024
 
+	// Build a per-space backend factory from the local store configuration.
+	// Each caller's x-external-user-id header selects an isolated store under
+	// {root}/spaces/{user-id}. The base configuration is reused so spaces share
+	// the adapter settings and file limits of the server's store. The resolved
+	// absolute root is used so spaces are placed consistently regardless of the
+	// process working directory.
+	baseCfg := *b.Config()
+	if root := b.Root(); root != "" {
+		baseCfg.Root = root
+	}
+	factory := backend.NewSpaceFactory(&baseCfg)
+	defer func() {
+		if err := factory.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "space factory shutdown error: %v\n", err)
+		}
+	}()
+
 	// Create server
-	srv := server.New(b, cfg)
+	srv := server.NewWithResolver(factory, cfg)
 	httpServer := &http.Server{
 		Addr:         cfg.Addr,
 		Handler:      srv.Handler(),

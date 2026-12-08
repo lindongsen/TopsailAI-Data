@@ -6,6 +6,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,11 +24,28 @@ import (
 
 // Server is the HTTP server for topsailai-data.
 type Server struct {
-	backend    backend.Backend
+	resolver   SpaceResolver
 	token      string
 	maxBody    int64
 	httpServer *http.Server
 }
+
+// SpaceResolver returns the backend that serves a caller's space. The server
+// resolves one backend per request from the x-external-user-id header, so each
+// caller is routed to its own isolated store.
+type SpaceResolver interface {
+	Resolve(spaceID string) (backend.Backend, error)
+	Close() error
+}
+
+// fixedResolver routes every request to a single backend. It keeps the simple
+// New(b, cfg) constructor working for tests and single-space deployments.
+type fixedResolver struct {
+	b backend.Backend
+}
+
+func (f fixedResolver) Resolve(string) (backend.Backend, error) { return f.b, nil }
+func (f fixedResolver) Close() error                            { return nil }
 
 // Config holds server configuration.
 type Config struct {
@@ -51,15 +69,21 @@ func DefaultConfig() *Config {
 	}
 }
 
-// New creates a new server with the given backend and configuration.
+// New creates a server that routes every request to the given backend.
 func New(b backend.Backend, cfg *Config) *Server {
+	return NewWithResolver(fixedResolver{b}, cfg)
+}
+
+// NewWithResolver creates a server that resolves a per-caller backend through
+// the given resolver.
+func NewWithResolver(resolver SpaceResolver, cfg *Config) *Server {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
 	return &Server{
-		backend: b,
-		token:   cfg.Token,
-		maxBody: cfg.MaxBodyBytes,
+		resolver: resolver,
+		token:    cfg.Token,
+		maxBody:  cfg.MaxBodyBytes,
 	}
 }
 
@@ -78,7 +102,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/stats", s.handleStats)
 	mux.HandleFunc("/api/v1/creating", s.handleCreatingObjects)
 
-	return s.authMiddleware(mux)
+	// Admission runs first as the global token gate, then space resolution
+	// routes each request to the caller's own isolated store.
+	return s.authMiddleware(s.spaceMiddleware(mux))
 }
 
 // handleHealth reports server liveness. It is public and requires no token.
@@ -128,6 +154,61 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// spaceMiddleware resolves the caller's space from the x-external-user-id
+// header and routes the request to that space's backend.
+//
+// The header is mandatory for every data request: a missing or invalid value is
+// rejected with 400 before any store is touched. The health endpoint is public
+// and space-exempt. The space selector is independent of the admission token;
+// a valid token does not substitute for a space, and a space does not grant
+// admission.
+func (s *Server) spaceMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		spaceID := r.Header.Get("X-External-User-Id")
+		if !backend.ValidateSpaceID(spaceID) {
+			s.errorResponse(w, http.StatusBadRequest, "a valid x-external-user-id header is required")
+			return
+		}
+
+		b, err := s.resolver.Resolve(spaceID)
+		if err != nil {
+			s.errorResponse(w, http.StatusInternalServerError, "resolve space: "+err.Error())
+			return
+		}
+
+		next.ServeHTTP(w, r.WithContext(withSpaceBackend(r.Context(), b)))
+	})
+}
+
+// spaceBackendKey is the context key under which the per-request space backend
+// is stored.
+type spaceBackendKey struct{}
+
+// withSpaceBackend stores the resolved backend in the request context.
+func withSpaceBackend(ctx context.Context, b backend.Backend) context.Context {
+	return context.WithValue(ctx, spaceBackendKey{}, b)
+}
+
+// spaceBackend returns the per-request backend resolved by spaceMiddleware.
+//
+// Every data route passes through spaceMiddleware, which always stores a
+// backend before the handler runs, so this lookup succeeds for all handlers
+// that use it. The health handler does not use a backend.
+func (s *Server) spaceBackend(r *http.Request) backend.Backend {
+	if b, ok := r.Context().Value(spaceBackendKey{}).(backend.Backend); ok {
+		return b
+	}
+	// Unreachable for data routes: spaceMiddleware always resolves a backend.
+	// Returning nil surfaces a wiring bug as a nil-pointer error rather than
+	// silently routing to the wrong store.
+	return nil
 }
 
 // errorResponse writes a JSON error response with an explicit error code.
@@ -266,7 +347,7 @@ func (s *Server) handleListObjects(w http.ResponseWriter, r *http.Request) {
 		opts.Tags = strings.Split(tags, ",")
 	}
 
-	objects, err := s.backend.ListObjects(r.Context(), opts)
+	objects, err := s.spaceBackend(r).ListObjects(r.Context(), opts)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return
@@ -299,7 +380,7 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 		opts.Data = bytes.NewReader(req.Data)
 	}
 
-	obj, err := s.backend.CreateObject(r.Context(), req.Name, opts)
+	obj, err := s.spaceBackend(r).CreateObject(r.Context(), req.Name, opts)
 	if err != nil {
 		if errors.Is(err, apperrors.ErrObjectExists) {
 			s.errorResponse(w, http.StatusConflict, err.Error())
@@ -314,7 +395,7 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 
 // handleGetObject gets a specific object.
 func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
-	obj, err := s.backend.GetObject(r.Context(), id, false)
+	obj, err := s.spaceBackend(r).GetObject(r.Context(), id, false)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return
@@ -334,7 +415,7 @@ func (s *Server) handleUpdateObject(w http.ResponseWriter, r *http.Request, id m
 		return
 	}
 
-	obj, err := s.backend.UpdateObject(r.Context(), id, manager.UpdateObjectOptions{
+	obj, err := s.spaceBackend(r).UpdateObject(r.Context(), id, manager.UpdateObjectOptions{
 		Description: &req.Description,
 	})
 	if err != nil {
@@ -347,7 +428,7 @@ func (s *Server) handleUpdateObject(w http.ResponseWriter, r *http.Request, id m
 
 // handleSoftDelete soft-deletes an object.
 func (s *Server) handleSoftDelete(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
-	if err := s.backend.DeleteObject(r.Context(), id); err != nil {
+	if err := s.spaceBackend(r).DeleteObject(r.Context(), id); err != nil {
 		s.errorResponseFor(w, err)
 		return
 	}
@@ -366,7 +447,7 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request, id models.Ob
 			s.errorResponse(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
-		if err := s.backend.AddTag(r.Context(), id, req.Tag); err != nil {
+		if err := s.spaceBackend(r).AddTag(r.Context(), id, req.Tag); err != nil {
 			s.errorResponseFor(w, err)
 			return
 		}
@@ -377,7 +458,7 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request, id models.Ob
 			s.errorResponse(w, http.StatusBadRequest, "tag required")
 			return
 		}
-		if err := s.backend.RemoveTag(r.Context(), id, tag); err != nil {
+		if err := s.spaceBackend(r).RemoveTag(r.Context(), id, tag); err != nil {
 			s.errorResponseFor(w, err)
 			return
 		}
@@ -393,7 +474,7 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		rc, err := s.backend.ReadActualFile(r.Context(), id, filename)
+		rc, err := s.spaceBackend(r).ReadActualFile(r.Context(), id, filename)
 		if err != nil {
 			s.errorResponseFor(w, err)
 			return
@@ -402,7 +483,7 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 		w.Header().Set("Content-Type", "application/octet-stream")
 		if r.Method == http.MethodHead {
 			// A HEAD request reports the file size without streaming the body.
-			info, statErr := s.backend.StatActualFile(r.Context(), id, filename)
+			info, statErr := s.spaceBackend(r).StatActualFile(r.Context(), id, filename)
 			if statErr != nil {
 				s.errorResponseFor(w, statErr)
 				return
@@ -413,13 +494,13 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 		}
 		io.Copy(w, rc)
 	case http.MethodPut:
-		if err := s.backend.WriteActualFile(r.Context(), id, filename, r.Body); err != nil {
+		if err := s.spaceBackend(r).WriteActualFile(r.Context(), id, filename, r.Body); err != nil {
 			s.errorResponseFor(w, err)
 			return
 		}
 		s.successResponse(w, nil)
 	case http.MethodDelete:
-		if err := s.backend.DeleteActualFile(r.Context(), id, filename); err != nil {
+		if err := s.spaceBackend(r).DeleteActualFile(r.Context(), id, filename); err != nil {
 			s.errorResponseFor(w, err)
 			return
 		}
@@ -433,7 +514,7 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	switch r.Method {
 	case http.MethodGet:
-		rc, err := s.backend.ReadActualArchive(r.Context(), id)
+		rc, err := s.spaceBackend(r).ReadActualArchive(r.Context(), id)
 		if err != nil {
 			s.errorResponseFor(w, err)
 			return
@@ -442,7 +523,7 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models
 		w.Header().Set("Content-Type", "application/x-tar")
 		io.Copy(w, rc)
 	case http.MethodPut:
-		if err := s.backend.UpdateActualData(r.Context(), id, r.Body); err != nil {
+		if err := s.spaceBackend(r).UpdateActualData(r.Context(), id, r.Body); err != nil {
 			s.errorResponseFor(w, err)
 			return
 		}
@@ -454,7 +535,7 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models
 
 // handleStat handles stat operations.
 func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
-	stat, err := s.backend.GetObjectStat(r.Context(), id)
+	stat, err := s.spaceBackend(r).GetObjectStat(r.Context(), id)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return
@@ -472,7 +553,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request, id mode
 		return
 	}
 
-	files, err := s.backend.ListActualFiles(r.Context(), id)
+	files, err := s.spaceBackend(r).ListActualFiles(r.Context(), id)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return
@@ -490,7 +571,7 @@ func (s *Server) handleCleanupCreating(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 
-	if err := s.backend.CleanupCreatingObject(r.Context(), id); err != nil {
+	if err := s.spaceBackend(r).CleanupCreatingObject(r.Context(), id); err != nil {
 		s.errorResponseFor(w, err)
 		return
 	}
@@ -500,7 +581,7 @@ func (s *Server) handleCleanupCreating(w http.ResponseWriter, r *http.Request, i
 
 // handleDelete handles delete operations.
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
-	if err := s.backend.DeleteObject(r.Context(), id); err != nil {
+	if err := s.spaceBackend(r).DeleteObject(r.Context(), id); err != nil {
 		s.errorResponseFor(w, err)
 		return
 	}
@@ -510,7 +591,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, id models.
 
 // handleRestore handles restore operations.
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
-	if err := s.backend.RestoreObject(r.Context(), id, r.Body); err != nil {
+	if err := s.spaceBackend(r).RestoreObject(r.Context(), id, r.Body); err != nil {
 		s.errorResponseFor(w, err)
 		return
 	}
@@ -529,7 +610,7 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request, id models.Ob
 		return
 	}
 
-	if err := s.backend.MoveObject(r.Context(), id, req.Classify); err != nil {
+	if err := s.spaceBackend(r).MoveObject(r.Context(), id, req.Classify); err != nil {
 		s.errorResponseFor(w, err)
 		return
 	}
@@ -551,7 +632,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		Limit:  parseIntOrDefault(r.URL.Query().Get("limit"), 1000),
 	}
 
-	objects, err := s.backend.SearchObjects(r.Context(), terms, opts)
+	objects, err := s.spaceBackend(r).SearchObjects(r.Context(), terms, opts)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return
@@ -568,7 +649,7 @@ func (s *Server) handleGC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	force := r.URL.Query().Get("force") == "true"
-	if err := s.backend.GCObjects(r.Context(), force); err != nil {
+	if err := s.spaceBackend(r).GCObjects(r.Context(), force); err != nil {
 		s.errorResponseFor(w, err)
 		return
 	}
@@ -585,7 +666,7 @@ func (s *Server) handleCreatingObjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	objects, err := s.backend.ListCreatingObjects(r.Context())
+	objects, err := s.spaceBackend(r).ListCreatingObjects(r.Context())
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return
@@ -619,7 +700,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		Limit: limit,
 	}
 
-	stats, err := s.backend.TopObjectStats(r.Context(), opts)
+	stats, err := s.spaceBackend(r).TopObjectStats(r.Context(), opts)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return

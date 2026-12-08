@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,9 +53,22 @@ func serverHasCreatingObject(ctx context.Context, name string) error {
 		return fmt.Errorf("no server running")
 	}
 
+	// Resolve the space once over HTTP so the server initializes the space root
+	// (writing its layout marker) before this step writes the creating record
+	// directly into it. Writing into a fresh-but-unmarked root would otherwise
+	// be refused by the local adapter's fresh-root check.
+	if status, _, err := httpRequest(state, http.MethodGet, "/api/v1/objects", nil, true); err != nil {
+		return fmt.Errorf("initialize space: %w", err)
+	} else if status != http.StatusOK {
+		return fmt.Errorf("initialize space: status %d", status)
+	}
 	digest := sha256.Sum256([]byte(name))
 	hash := hex.EncodeToString(digest[:])
-	leaf := filepath.Join(state.server.dataRoot, "meta", hash[:2], hash[2:4], hash[4:6], hash)
+	// With multi-space routing the server stores each space under
+	// {dataRoot}/spaces/{spaceID}, so the creating record must be written into
+	// the same space the gc command later runs in.
+	spaceRoot := filepath.Join(state.server.dataRoot, "spaces", bddSpaceID)
+	leaf := filepath.Join(spaceRoot, "meta", hash[:2], hash[2:4], hash[4:6], hash)
 	if err := os.MkdirAll(leaf, 0o755); err != nil {
 		return fmt.Errorf("create metadata leaf: %w", err)
 	}

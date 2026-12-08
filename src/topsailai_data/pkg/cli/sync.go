@@ -354,7 +354,8 @@ func getRemoteBackend() backend.Backend {
 	}
 
 	token := os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN")
-	return backend.NewHTTPBackend(serverURL, token)
+	userID := os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID")
+	return backend.NewHTTPBackend(serverURL, token, userID)
 }
 
 // isObjectNotFoundError checks if an error is an object not found error.

@@ -22,8 +22,8 @@ func TestHTTPBackend_GetObject(t *testing.T) {
 		wantPath       string
 	}{
 		{
-			name:         "successful get",
-			statusCode:   http.StatusOK,
+			name:       "successful get",
+			statusCode: http.StatusOK,
 			responseBody: map[string]interface{}{
 				"code":    0,
 				"message": "success",
@@ -39,8 +39,8 @@ func TestHTTPBackend_GetObject(t *testing.T) {
 			wantPath:       "/api/v1/objects/test-obj",
 		},
 		{
-			name:         "object not found",
-			statusCode:   http.StatusNotFound,
+			name:       "object not found",
+			statusCode: http.StatusNotFound,
 			responseBody: map[string]interface{}{
 				"code":    404,
 				"message": "object not found",
@@ -50,8 +50,8 @@ func TestHTTPBackend_GetObject(t *testing.T) {
 			wantPath:       "/api/v1/objects/test-obj",
 		},
 		{
-			name:         "with include_deleted",
-			statusCode:   http.StatusOK,
+			name:       "with include_deleted",
+			statusCode: http.StatusOK,
 			responseBody: map[string]interface{}{
 				"code":    0,
 				"message": "success",
@@ -80,7 +80,7 @@ func TestHTTPBackend_GetObject(t *testing.T) {
 			}))
 			defer server.Close()
 
-			b := NewHTTPBackend(server.URL, "test-token")
+			b := NewHTTPBackend(server.URL, "test-token", "")
 			obj, err := b.GetObject(context.Background(), "test-obj", tt.includeDeleted)
 
 			if tt.wantErr && err == nil {
@@ -125,7 +125,7 @@ func TestHTTPBackend_CreateObject(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "test-token")
+	b := NewHTTPBackend(server.URL, "test-token", "")
 	obj, err := b.CreateObject(context.Background(), "new-obj", manager.CreateObjectOptions{
 		Description: "test description",
 		Tags:        []string{"tag1", "tag2"},
@@ -196,7 +196,7 @@ func TestHTTPBackend_DeleteObject(t *testing.T) {
 			}))
 			defer server.Close()
 
-			b := NewHTTPBackend(server.URL, "test-token")
+			b := NewHTTPBackend(server.URL, "test-token", "")
 			err := b.DeleteObject(context.Background(), "test-obj")
 
 			if tt.wantErr && err == nil {
@@ -224,7 +224,7 @@ func TestHTTPBackend_Authentication(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "my-secret-token")
+	b := NewHTTPBackend(server.URL, "my-secret-token", "")
 	_, err := b.GetObject(context.Background(), "test-obj", false)
 
 	if err != nil {
@@ -237,27 +237,27 @@ func TestHTTPBackend_Authentication(t *testing.T) {
 
 func TestHTTPBackend_ErrorParsing(t *testing.T) {
 	tests := []struct {
-		name         string
-		statusCode   int
-		responseBody interface{}
+		name          string
+		statusCode    int
+		responseBody  interface{}
 		wantErrSubstr string
 	}{
 		{
-			name:         "404 error",
-			statusCode:   http.StatusNotFound,
-			responseBody: map[string]interface{}{"code": 404, "message": "object not found"},
+			name:          "404 error",
+			statusCode:    http.StatusNotFound,
+			responseBody:  map[string]interface{}{"code": 404, "message": "object not found"},
 			wantErrSubstr: "object not found",
 		},
 		{
-			name:         "409 conflict",
-			statusCode:   http.StatusConflict,
-			responseBody: map[string]interface{}{"code": 409, "message": "object is locked"},
+			name:          "409 conflict",
+			statusCode:    http.StatusConflict,
+			responseBody:  map[string]interface{}{"code": 409, "message": "object is locked"},
 			wantErrSubstr: "object is locked",
 		},
 		{
-			name:         "500 internal error",
-			statusCode:   http.StatusInternalServerError,
-			responseBody: map[string]interface{}{"code": 500, "message": "internal server error"},
+			name:          "500 internal error",
+			statusCode:    http.StatusInternalServerError,
+			responseBody:  map[string]interface{}{"code": 500, "message": "internal server error"},
 			wantErrSubstr: "internal server error",
 		},
 	}
@@ -271,7 +271,7 @@ func TestHTTPBackend_ErrorParsing(t *testing.T) {
 			}))
 			defer server.Close()
 
-			b := NewHTTPBackend(server.URL, "test-token")
+			b := NewHTTPBackend(server.URL, "test-token", "")
 			_, err := b.GetObject(context.Background(), "test-obj", false)
 
 			if err == nil {
@@ -305,7 +305,7 @@ func TestHTTPBackend_ListObjects(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "test-token")
+	b := NewHTTPBackend(server.URL, "test-token", "")
 	objects, err := b.ListObjects(context.Background(), models.ListOptions{
 		Offset: 10,
 		Limit:  20,
@@ -344,7 +344,7 @@ func TestHTTPBackend_SearchObjects(t *testing.T) {
 	}))
 	defer server.Close()
 
-	b := NewHTTPBackend(server.URL, "test-token")
+	b := NewHTTPBackend(server.URL, "test-token", "")
 	_, err := b.SearchObjects(context.Background(), []string{"term1", "term2"}, models.ListOptions{})
 
 	if err != nil {

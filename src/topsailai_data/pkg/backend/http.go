@@ -23,14 +23,18 @@ import (
 type HTTPBackend struct {
 	baseURL    string
 	token      string
+	userID     string
 	httpClient *http.Client
 }
 
-// NewHTTPBackend creates a new HTTPBackend for the given server URL.
-func NewHTTPBackend(baseURL, token string) Backend {
+// NewHTTPBackend creates a new HTTPBackend for the given server URL. The userID
+// is sent as the x-external-user-id header on every request and selects the
+// caller's space on the server; an empty userID sends no space header.
+func NewHTTPBackend(baseURL, token, userID string) Backend {
 	return &HTTPBackend{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		token:   token,
+		userID:  userID,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
@@ -47,6 +51,9 @@ func (b *HTTPBackend) doRequest(ctx context.Context, method, path string, body i
 
 	if b.token != "" {
 		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	if b.userID != "" {
+		req.Header.Set("X-External-User-Id", b.userID)
 	}
 
 	return b.httpClient.Do(req)
