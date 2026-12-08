@@ -20,6 +20,10 @@ type scenarioContext struct {
 	result           commandResult
 	recordedMetadata map[string]any
 	recordedStat     string
+	server           *testServer
+	disableServer    bool
+	lastStatus       int
+	serverToken      string
 }
 
 type commandResult struct {
@@ -57,6 +61,9 @@ func cleanupScenario(ctx context.Context, _ *godog.Scenario, _ error) (context.C
 	state, err := scenarioFrom(ctx)
 	if err != nil {
 		return ctx, err
+	}
+	if state.server != nil {
+		state.server.stop()
 	}
 	base := filepath.Join(projectRoot, ".tmp", "bdd", "scenarios") + string(os.PathSeparator)
 	if !strings.HasPrefix(state.root, base) {

@@ -5,6 +5,7 @@ Feature: HTTP Server
 
   Background:
     Given an isolated topsailai-data store
+    And the server has token "bdd-token"
     And I start the HTTP server on port 8080
 
   Scenario: Server starts successfully

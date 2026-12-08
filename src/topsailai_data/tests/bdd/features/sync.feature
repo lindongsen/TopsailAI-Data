@@ -5,8 +5,8 @@ Feature: Push, Pull, and Sync Commands
 
   Background:
     Given an isolated topsailai-data store
-    And I start the HTTP server on port 8080
     And the server has token "test-token"
+    And I start the HTTP server on port 8080
 
   Scenario: Push new object to remote
     Given I create object "push-test" from fixture "markdown/valid.md" with description "Push test object"
