@@ -1,0 +1,494 @@
+// Package server implements the HTTP server for topsailai-data.
+//
+// The server exposes the same capabilities as the CLI through a REST API,
+// allowing remote clients to manage objects over HTTP.
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/topsailai/topsailai_data/pkg/backend"
+	"github.com/topsailai/topsailai_data/pkg/manager"
+	"github.com/topsailai/topsailai_data/pkg/models"
+)
+
+// Server is the HTTP server for topsailai-data.
+type Server struct {
+	backend    backend.Backend
+	token      string
+	maxBody    int64
+	httpServer *http.Server
+}
+
+// Config holds server configuration.
+type Config struct {
+	Addr            string
+	Token           string
+	MaxBodyBytes    int64
+	ReadTimeout     time.Duration
+	WriteTimeout    time.Duration
+	IdleTimeout     time.Duration
+}
+
+// DefaultConfig returns default server configuration.
+func DefaultConfig() *Config {
+	return &Config{
+		Addr:         "127.0.0.1:8080",
+		Token:        "",
+		MaxBodyBytes: 100 * 1024 * 1024, // 100MB
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+}
+
+// New creates a new server with the given backend and configuration.
+func New(b backend.Backend, cfg *Config) *Server {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+	return &Server{
+		backend: b,
+		token:   cfg.Token,
+		maxBody: cfg.MaxBodyBytes,
+	}
+}
+
+// Handler returns the HTTP handler for the server.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// API v1 endpoints
+	mux.HandleFunc("/api/v1/objects", s.handleObjects)
+	mux.HandleFunc("/api/v1/objects/", s.handleObject)
+	mux.HandleFunc("/api/v1/search", s.handleSearch)
+	mux.HandleFunc("/api/v1/gc", s.handleGC)
+	mux.HandleFunc("/api/v1/stats", s.handleStats)
+
+	return s.authMiddleware(mux)
+}
+
+// authMiddleware validates the token and limits request body size.
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Check token if configured
+		if s.token != "" {
+			auth := r.Header.Get("Authorization")
+			if auth == "" {
+				s.errorResponse(w, http.StatusUnauthorized, "missing authorization header")
+				return
+			}
+			token := strings.TrimPrefix(auth, "Bearer ")
+			if token != s.token {
+				s.errorResponse(w, http.StatusUnauthorized, "invalid token")
+				return
+			}
+		}
+
+		// Limit request body size
+		if r.ContentLength > s.maxBody {
+			s.errorResponse(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// errorResponse writes a JSON error response.
+func (s *Server) errorResponse(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"code":    status,
+		"message": message,
+	})
+}
+
+// successResponse writes a JSON success response.
+func (s *Server) successResponse(w http.ResponseWriter, data interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"code":    0,
+		"message": "success",
+		"data":    data,
+	})
+}
+
+// handleObjects handles GET /api/v1/objects (list) and POST /api/v1/objects (create).
+func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.handleListObjects(w, r)
+	case http.MethodPost:
+		s.handleCreateObject(w, r)
+	default:
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+// handleObject handles operations on a specific object.
+func (s *Server) handleObject(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/objects/")
+
+	// Parse object ID and action
+	parts := strings.Split(path, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		s.errorResponse(w, http.StatusBadRequest, "object ID required")
+		return
+	}
+
+	objectID := models.ObjectID(parts[0])
+
+	// Handle sub-paths
+	if len(parts) > 1 {
+		action := parts[1]
+		switch action {
+		case "tags":
+			s.handleTags(w, r, objectID)
+		case "data":
+			s.handleActualData(w, r, objectID)
+		case "archive":
+			s.handleArchive(w, r, objectID)
+		case "stat":
+			s.handleStat(w, r, objectID)
+		case "delete":
+			s.handleDelete(w, r, objectID)
+		case "restore":
+			s.handleRestore(w, r, objectID)
+		case "move":
+			s.handleMove(w, r, objectID)
+		default:
+			s.errorResponse(w, http.StatusNotFound, "unknown action")
+		}
+		return
+	}
+
+	// Handle object root
+	switch r.Method {
+	case http.MethodGet:
+		s.handleGetObject(w, r, objectID)
+	case http.MethodPut:
+		s.handleUpdateObject(w, r, objectID)
+	case http.MethodDelete:
+		s.handleSoftDelete(w, r, objectID)
+	default:
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+// handleListObjects lists objects.
+func (s *Server) handleListObjects(w http.ResponseWriter, r *http.Request) {
+	opts := models.ListOptions{
+		Offset: parseIntOrDefault(r.URL.Query().Get("offset"), 0),
+		Limit:  parseIntOrDefault(r.URL.Query().Get("limit"), 1000),
+	}
+
+	if tags := r.URL.Query().Get("tags"); tags != "" {
+		opts.Tags = strings.Split(tags, ",")
+	}
+
+	objects, err := s.backend.ListObjects(r.Context(), opts)
+	if err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, objects)
+}
+
+// handleCreateObject creates a new object.
+func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Tags        []string `json:"tags"`
+		Classify    []string `json:"classify"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	obj, err := s.backend.CreateObject(r.Context(), req.Name, manager.CreateObjectOptions{
+		Description: req.Description,
+		Tags:        req.Tags,
+		Classify:    req.Classify,
+	})
+	if err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, obj)
+}
+
+// handleGetObject gets a specific object.
+func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	obj, err := s.backend.GetObject(r.Context(), id, false)
+	if err != nil {
+		s.errorResponse(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	s.successResponse(w, obj)
+}
+
+// handleUpdateObject updates an object.
+func (s *Server) handleUpdateObject(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	var req struct {
+		Description string `json:"description"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	obj, err := s.backend.UpdateObject(r.Context(), id, manager.UpdateObjectOptions{
+		Description: &req.Description,
+	})
+	if err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, obj)
+}
+
+// handleSoftDelete soft-deletes an object.
+func (s *Server) handleSoftDelete(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if err := s.backend.DeleteObject(r.Context(), id); err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, nil)
+}
+
+// handleTags handles tag operations.
+func (s *Server) handleTags(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	switch r.Method {
+	case http.MethodPost:
+		var req struct {
+			Tag string `json:"tag"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		if err := s.backend.AddTag(r.Context(), id, req.Tag); err != nil {
+			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.successResponse(w, nil)
+	case http.MethodDelete:
+		tag := r.URL.Query().Get("tag")
+		if tag == "" {
+			s.errorResponse(w, http.StatusBadRequest, "tag required")
+			return
+		}
+		if err := s.backend.RemoveTag(r.Context(), id, tag); err != nil {
+			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.successResponse(w, nil)
+	default:
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+// handleActualData handles actual data operations.
+func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	filename := strings.TrimPrefix(r.URL.Path, "/api/v1/objects/"+string(id)+"/data/")
+
+	switch r.Method {
+	case http.MethodGet:
+		rc, err := s.backend.ReadActualFile(r.Context(), id, filename)
+		if err != nil {
+			s.errorResponse(w, http.StatusNotFound, err.Error())
+			return
+		}
+		defer rc.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		io.Copy(w, rc)
+	case http.MethodPut:
+		if err := s.backend.WriteActualFile(r.Context(), id, filename, r.Body); err != nil {
+			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.successResponse(w, nil)
+	case http.MethodDelete:
+		if err := s.backend.DeleteActualFile(r.Context(), id, filename); err != nil {
+			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.successResponse(w, nil)
+	default:
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+// handleArchive handles archive operations.
+func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	switch r.Method {
+	case http.MethodGet:
+		rc, err := s.backend.ReadActualArchive(r.Context(), id)
+		if err != nil {
+			s.errorResponse(w, http.StatusNotFound, err.Error())
+			return
+		}
+		defer rc.Close()
+		w.Header().Set("Content-Type", "application/x-tar")
+		io.Copy(w, rc)
+	case http.MethodPut:
+		if err := s.backend.UpdateActualData(r.Context(), id, r.Body); err != nil {
+			s.errorResponse(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.successResponse(w, nil)
+	default:
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+// handleStat handles stat operations.
+func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	stat, err := s.backend.GetObjectStat(r.Context(), id)
+	if err != nil {
+		s.errorResponse(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	s.successResponse(w, stat)
+}
+
+// handleDelete handles delete operations.
+func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if err := s.backend.DeleteObject(r.Context(), id); err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, nil)
+}
+
+// handleRestore handles restore operations.
+func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if err := s.backend.RestoreObject(r.Context(), id, r.Body); err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, nil)
+}
+
+// handleMove handles move operations.
+func (s *Server) handleMove(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	var req struct {
+		Classify []string `json:"classify"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	if err := s.backend.MoveObject(r.Context(), id, req.Classify); err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, nil)
+}
+
+// handleSearch handles search operations.
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("q")
+	if query == "" {
+		s.errorResponse(w, http.StatusBadRequest, "query required")
+		return
+	}
+
+	terms := strings.Split(query, "|")
+	opts := models.ListOptions{
+		Offset: parseIntOrDefault(r.URL.Query().Get("offset"), 0),
+		Limit:  parseIntOrDefault(r.URL.Query().Get("limit"), 1000),
+	}
+
+	objects, err := s.backend.SearchObjects(r.Context(), terms, opts)
+	if err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, objects)
+}
+
+// handleGC handles GC operations.
+func (s *Server) handleGC(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	force := r.URL.Query().Get("force") == "true"
+	if err := s.backend.GCObjects(r.Context(), force); err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, nil)
+}
+
+// handleStats handles stats operations.
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	by := r.URL.Query().Get("by")
+	if by == "" {
+		by = "read"
+	}
+
+	order := r.URL.Query().Get("order")
+	if order == "" {
+		order = "desc"
+	}
+
+	limit := parseIntOrDefault(r.URL.Query().Get("limit"), 10)
+
+	opts := manager.TopStatsOptions{
+		By:    by,
+		Order: order,
+		Limit: limit,
+	}
+
+	stats, err := s.backend.TopObjectStats(r.Context(), opts)
+	if err != nil {
+		s.errorResponse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.successResponse(w, stats)
+}
+
+// parseIntOrDefault parses an integer or returns a default value.
+func parseIntOrDefault(s string, def int) int {
+	if s == "" {
+		return def
+	}
+	var n int
+	if _, err := fmt.Sscanf(s, "%d", &n); err != nil {
+		return def
+	}
+	return n
+}

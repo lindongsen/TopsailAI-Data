@@ -19,7 +19,7 @@ type LocalBackend struct {
 }
 
 // NewLocalBackend creates a new LocalBackend wrapping the given manager.
-func NewLocalBackend(mgr *manager.Manager) *LocalBackend {
+func NewLocalBackend(mgr *manager.Manager) Backend {
 	return &LocalBackend{mgr: mgr}
 }
 

@@ -109,6 +109,7 @@ func registeredCommands() []Command {
 		{Name: "put", Usage: "put <id> <dest-file> [--from <src-file|->]", Run: runPut},
 		{Name: "put-archive", Usage: "put-archive <id> <archive>", Run: runPutArchive},
 		{Name: "file", Usage: "file <subcommand> [arguments] (read, read-lines, read-around, read-context, read-files, write, append, exists, mkdirs, list-dirs, size, overwrite-lines, insert, delete)", Run: runFile},
+		{Name: "serve", Usage: "serve [--addr host:port] [--token <token>] [--max-body <MB>]", Run: runServe},
 	}
 }
 
