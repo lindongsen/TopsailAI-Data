@@ -86,7 +86,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.successResponse(w, map[string]string{"status": "ok"})
 }
 
-// authMiddleware validates the token and limits request body size.
+// authMiddleware enforces admission and limits request body size.
+//
+// Admission is fail-closed: when no token is configured the server admits no
+// one and rejects every data request. The health endpoint is the only public
+// exception. When a token is configured, each data request must present it as
+// a Bearer token. The admission token is a global gate and is unrelated to the
+// x-external-user-id space selector.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The health endpoint is public and never requires authentication.
@@ -95,18 +101,23 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Check token if configured
-		if s.token != "" {
-			auth := r.Header.Get("Authorization")
-			if auth == "" {
-				s.errorResponse(w, http.StatusUnauthorized, "missing authorization header")
-				return
-			}
-			token := strings.TrimPrefix(auth, "Bearer ")
-			if token != s.token {
-				s.errorResponse(w, http.StatusUnauthorized, "invalid token")
-				return
-			}
+		// Fail-closed admission: with no token configured the server is not
+		// admitting anyone. This is a deliberate default-deny, not an open mode.
+		if s.token == "" {
+			s.errorResponse(w, http.StatusUnauthorized, "server admission is not configured")
+			return
+		}
+
+		// A token is configured: the request must present it.
+		auth := r.Header.Get("Authorization")
+		if auth == "" {
+			s.errorResponse(w, http.StatusUnauthorized, "missing authorization header")
+			return
+		}
+		token := strings.TrimPrefix(auth, "Bearer ")
+		if token != s.token {
+			s.errorResponse(w, http.StatusUnauthorized, "invalid token")
+			return
 		}
 
 		// Limit request body size

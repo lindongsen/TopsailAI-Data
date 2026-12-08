@@ -60,10 +60,10 @@ func TestMapErrorToStatusWrapped(t *testing.T) {
 // TestServer_ErrorResponseBody verifies the JSON envelope carries the string
 // code and the message for a validation failure.
 func TestServer_ErrorResponseBody(t *testing.T) {
-	srv := New(&mockBackend{}, &Config{Addr: "127.0.0.1:0", MaxBodyBytes: 1024 * 1024})
+	srv := New(&mockBackend{}, &Config{Addr: "127.0.0.1:0", Token: testToken, MaxBodyBytes: 1024 * 1024})
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/notfound", nil)
+	req := authedReq(http.MethodGet, "/api/v1/objects/notfound", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 

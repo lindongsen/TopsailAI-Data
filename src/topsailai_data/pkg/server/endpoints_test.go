@@ -9,7 +9,7 @@ import (
 
 // newTestHandler builds a handler backed by the shared mock backend.
 func newTestHandler() http.Handler {
-	srv := New(&mockBackend{}, &Config{Addr: "127.0.0.1:0", MaxBodyBytes: 1024 * 1024})
+	srv := New(&mockBackend{}, &Config{Addr: "127.0.0.1:0", Token: testToken, MaxBodyBytes: 1024 * 1024})
 	return srv.Handler()
 }
 
@@ -18,7 +18,7 @@ func newTestHandler() http.Handler {
 func TestServer_ListActualFiles(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/demo/files", nil)
+	req := authedReq(http.MethodGet, "/api/v1/objects/demo/files", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -46,7 +46,7 @@ func TestServer_ListActualFiles(t *testing.T) {
 func TestServer_ListActualFilesNotFound(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/notfound/files", nil)
+	req := authedReq(http.MethodGet, "/api/v1/objects/notfound/files", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -68,7 +68,7 @@ func TestServer_ListActualFilesNotFound(t *testing.T) {
 func TestServer_StatActualFileHead(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodHead, "/api/v1/objects/demo/data/demo.md", nil)
+	req := authedReq(http.MethodHead, "/api/v1/objects/demo/data/demo.md", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -91,7 +91,7 @@ func TestServer_StatActualFileHead(t *testing.T) {
 func TestServer_StatActualFileHeadNotFound(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodHead, "/api/v1/objects/demo/data/missing.md", nil)
+	req := authedReq(http.MethodHead, "/api/v1/objects/demo/data/missing.md", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -105,7 +105,7 @@ func TestServer_StatActualFileHeadNotFound(t *testing.T) {
 func TestServer_ListCreatingObjects(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/creating", nil)
+	req := authedReq(http.MethodGet, "/api/v1/creating", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -135,7 +135,7 @@ func TestServer_ListCreatingObjects(t *testing.T) {
 func TestServer_CleanupCreatingObject(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/objects/half/cleanup", nil)
+	req := authedReq(http.MethodPost, "/api/v1/objects/half/cleanup", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -157,7 +157,7 @@ func TestServer_CleanupCreatingObject(t *testing.T) {
 func TestServer_CleanupCreatingObjectMethodNotAllowed(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/half/cleanup", nil)
+	req := authedReq(http.MethodGet, "/api/v1/objects/half/cleanup", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 

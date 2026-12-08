@@ -156,6 +156,18 @@ func (m *mockBackend) Close() error {
 	return nil
 }
 
+// testToken is the admission token used by tests that exercise endpoint
+// behavior. Tests that verify admission itself configure their own token.
+const testToken = "secret"
+
+// authedReq builds a request that carries the admission token so it passes the
+// fail-closed admission middleware and reaches the endpoint under test.
+func authedReq(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	return req
+}
+
 func TestServer_Authentication(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -167,7 +179,7 @@ func TestServer_Authentication(t *testing.T) {
 			name:           "no token configured",
 			token:          "",
 			authHeader:     "",
-			wantStatusCode: http.StatusOK,
+			wantStatusCode: http.StatusUnauthorized,
 		},
 		{
 			name:           "token configured but no auth header",
@@ -217,13 +229,13 @@ func TestServer_Authentication(t *testing.T) {
 func TestServer_NotFound(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/notfound", nil)
+	req := authedReq(http.MethodGet, "/api/v1/objects/notfound", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -244,13 +256,13 @@ func TestServer_NotFound(t *testing.T) {
 func TestServer_Conflict(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/objects/locked", nil)
+	req := authedReq(http.MethodDelete, "/api/v1/objects/locked", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -263,7 +275,7 @@ func TestServer_Conflict(t *testing.T) {
 func TestServer_BodySizeLimit(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 10, // Very small limit
 	}
 	srv := New(&mockBackend{}, cfg)
@@ -271,7 +283,7 @@ func TestServer_BodySizeLimit(t *testing.T) {
 
 	// Create a request with body larger than the limit
 	largeBody := strings.Repeat("x", 100)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/objects", strings.NewReader(largeBody))
+	req := authedReq(http.MethodPost, "/api/v1/objects", strings.NewReader(largeBody))
 	req.ContentLength = int64(len(largeBody))
 
 	w := httptest.NewRecorder()
@@ -285,13 +297,13 @@ func TestServer_BodySizeLimit(t *testing.T) {
 func TestServer_ListObjects(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects", nil)
+	req := authedReq(http.MethodGet, "/api/v1/objects", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -312,13 +324,13 @@ func TestServer_ListObjects(t *testing.T) {
 func TestServer_GetObject(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/test-obj", nil)
+	req := authedReq(http.MethodGet, "/api/v1/objects/test-obj", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -339,13 +351,13 @@ func TestServer_GetObject(t *testing.T) {
 func TestServer_Search(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/search?q=test", nil)
+	req := authedReq(http.MethodGet, "/api/v1/search?q=test", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -357,13 +369,13 @@ func TestServer_Search(t *testing.T) {
 func TestServer_SearchMissingQuery(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/search", nil)
+	req := authedReq(http.MethodGet, "/api/v1/search", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -375,13 +387,13 @@ func TestServer_SearchMissingQuery(t *testing.T) {
 func TestServer_MethodNotAllowed(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodPatch, "/api/v1/objects", nil)
+	req := authedReq(http.MethodPatch, "/api/v1/objects", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -393,14 +405,14 @@ func TestServer_MethodNotAllowed(t *testing.T) {
 func TestServer_ConflictOnCreate(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",
-		Token:        "",
+		Token:        testToken,
 		MaxBodyBytes: 1024 * 1024,
 	}
 	srv := New(&mockBackend{}, cfg)
 	handler := srv.Handler()
 
 	body := `{"name":"exists","description":"duplicate"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/objects", strings.NewReader(body))
+	req := authedReq(http.MethodPost, "/api/v1/objects", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
@@ -434,5 +446,45 @@ func TestServer_Health(t *testing.T) {
 	}
 	if resp["code"] != float64(0) {
 		t.Errorf("expected code 0, got %v", resp["code"])
+	}
+}
+
+// TestServer_FailClosedAdmission verifies that with no admission token
+// configured the server rejects every data request while keeping the health
+// endpoint public. This is the fail-closed default-deny behavior required by
+// the admission contract.
+func TestServer_FailClosedAdmission(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	// Health stays public even when admission is closed.
+	healthReq := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	healthW := httptest.NewRecorder()
+	handler.ServeHTTP(healthW, healthReq)
+	if healthW.Code != http.StatusOK {
+		t.Errorf("health: expected status 200, got %d", healthW.Code)
+	}
+
+	// A data request without any token is rejected.
+	dataReq := httptest.NewRequest(http.MethodGet, "/api/v1/objects", nil)
+	dataW := httptest.NewRecorder()
+	handler.ServeHTTP(dataW, dataReq)
+	if dataW.Code != http.StatusUnauthorized {
+		t.Errorf("data without token: expected status 401, got %d", dataW.Code)
+	}
+
+	// Even a request that presents a bearer token is rejected, because no
+	// admission token is configured to validate against.
+	authedDataReq := httptest.NewRequest(http.MethodGet, "/api/v1/objects", nil)
+	authedDataReq.Header.Set("Authorization", "Bearer anything")
+	authedDataW := httptest.NewRecorder()
+	handler.ServeHTTP(authedDataW, authedDataReq)
+	if authedDataW.Code != http.StatusUnauthorized {
+		t.Errorf("data with bearer but no configured token: expected status 401, got %d", authedDataW.Code)
 	}
 }
