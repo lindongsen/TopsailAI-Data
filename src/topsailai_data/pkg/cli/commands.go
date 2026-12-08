@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
-	"github.com/topsailai/topsailai_data/pkg/adapters/local"
+	"github.com/topsailai/topsailai_data/pkg/backend"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
@@ -25,7 +25,7 @@ import (
 )
 
 // runCreate implements the "create" command.
-func runCreate(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runCreate(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("create")
 	classify := fs.String("classify", "", "comma-separated classify directories after the time prefix")
 	tags := fs.String("tag", "", "comma-separated tags for the object")
@@ -75,7 +75,7 @@ func runCreate(ctx context.Context, mgr *manager.Manager, args []string) error {
 		opts.Data = tarBytes(name+".md", buf)
 	}
 
-	obj, err := mgr.CreateObject(ctx, name, opts)
+	obj, err := b.CreateObject(ctx, name, opts)
 	if err != nil {
 		return fmt.Errorf("create: %w", err)
 	}
@@ -112,17 +112,17 @@ func tarBytes(filename string, content []byte) io.Reader {
 }
 
 // runShow implements the "show" command.
-func runShow(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runShow(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(args, 1, 1); err != nil {
 		return fmt.Errorf("show: %w", err)
 	}
 	id := models.ObjectID(args[0])
-	obj, err := mgr.GetObject(ctx, id, true)
+	obj, err := b.GetObject(ctx, id, true)
 	if err != nil {
 		return fmt.Errorf("show: %w", err)
 	}
 	printObject(obj)
-	stat, statErr := readObjectStat(mgr, obj)
+	stat, statErr := readObjectStat(ctx, b, obj)
 	if statErr != nil {
 		return fmt.Errorf("show: read stat: %w", statErr)
 	}
@@ -136,29 +136,24 @@ func runShow(ctx context.Context, mgr *manager.Manager, args []string) error {
 
 	fmt.Println()
 	fmt.Println("--- Markdown ---")
-	if err := printObjectMarkdown(ctx, mgr, id); err != nil {
+	if err := printObjectMarkdown(ctx, b, id); err != nil {
 		fmt.Fprintf(os.Stderr, "show: read object.md: %v\n", err)
 	}
 
 	fmt.Println()
 	fmt.Println("--- folder structure ---")
-	layout, err := local.NewStoreLayout(mgr.Root())
+	files, err := b.ListActualFiles(ctx, id)
 	if err != nil {
-		return fmt.Errorf("show: resolve layout: %w", err)
+		fmt.Fprintf(os.Stderr, "show: list files: %v\n", err)
+		return nil
 	}
-	dir, err := layout.ResolveObjectRef(obj.DataRef)
-	if err != nil {
-		return fmt.Errorf("show: resolve payload: %w", err)
-	}
-	if err := printObjectTree(obj.Name, dir); err != nil {
-		fmt.Fprintf(os.Stderr, "show: read folder structure: %v\n", err)
-	}
+	printFileTree(obj.Name, files)
 	return nil
 }
 
-// printObjectMarkdown reads and prints the object\'s mandatory <id>.md file.
-func printObjectMarkdown(ctx context.Context, mgr *manager.Manager, id models.ObjectID) error {
-	rc, err := mgr.ReadActualFile(ctx, id, string(id)+".md")
+// printObjectMarkdown reads and prints the object's mandatory <id>.md file.
+func printObjectMarkdown(ctx context.Context, b backend.Backend, id models.ObjectID) error {
+	rc, err := b.ReadActualFile(ctx, id, string(id)+".md")
 	if err != nil {
 		return err
 	}
@@ -172,10 +167,107 @@ func printObjectMarkdown(ctx context.Context, mgr *manager.Manager, id models.Ob
 		return nil
 	}
 	fmt.Print(string(content))
-	if !bytes.HasSuffix(content, []byte("\\n")) {
+	if !bytes.HasSuffix(content, []byte("\n")) {
 		fmt.Println()
 	}
 	return nil
+}
+
+// treeNode represents a node in the file tree structure.
+type treeNode struct {
+	name     string
+	isDir    bool
+	children map[string]*treeNode
+}
+// printFileTree prints a tree-style listing of files from a flat list.
+// It builds a tree structure from the file paths and prints it with proper indentation.
+func printFileTree(objectName string, files []string) {
+	markerName := objectName + ".md"
+	
+	// Build tree structure from flat file list
+	root := &treeNode{
+		name:     objectName,
+		isDir:    true,
+		children: make(map[string]*treeNode),
+	}
+	
+	for _, file := range files {
+		// Skip the marker file for now, we'll add it first
+		if file == markerName {
+			continue
+		}
+		
+		// Split path into components
+		parts := strings.Split(file, "/")
+		current := root
+		
+		for i, part := range parts {
+			if part == "" {
+				continue
+			}
+			
+			isLast := i == len(parts)-1
+			
+			if child, exists := current.children[part]; exists {
+				current = child
+			} else {
+				child := &treeNode{
+					name:     part,
+					isDir:    !isLast,
+					children: make(map[string]*treeNode),
+				}
+				current.children[part] = child
+				current = child
+			}
+		}
+	}
+	
+	// Print tree
+	fmt.Println(objectName + "/")
+	
+	// Check if there are any additional files
+	if len(root.children) == 0 {
+		fmt.Printf("└── %s\n", markerName)
+		fmt.Println("no additional files")
+		return
+	}
+	
+	fmt.Printf("├── %s\n", markerName)
+	
+	// Print children recursively
+	printTreeChildren(root, "")
+}
+
+// printTreeChildren recursively prints tree children with proper indentation.
+func printTreeChildren(node *treeNode, prefix string) {
+	// Sort children by name
+	names := make([]string, 0, len(node.children))
+	for name := range node.children {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	
+	for i, name := range names {
+		child := node.children[name]
+		isLast := i == len(names)-1
+		
+		connector := "├── "
+		if isLast {
+			connector = "└── "
+		}
+		
+		fmt.Printf("%s%s%s\n", prefix, connector, name)
+		
+		if child.isDir && len(child.children) > 0 {
+			nextPrefix := prefix
+			if isLast {
+				nextPrefix += "    "
+			} else {
+				nextPrefix += "│   "
+			}
+			printTreeChildren(child, nextPrefix)
+		}
+	}
 }
 
 // printObjectTree prints a tree-style listing of the object directory,
@@ -253,15 +345,15 @@ func isMetadataMarkerName(name string) bool {
 }
 
 // runStat implements the "stat" command and its "top" subcommand.
-func runStat(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runStat(ctx context.Context, b backend.Backend, args []string) error {
 	if len(args) > 0 && args[0] == "top" {
-		return runStatTop(ctx, mgr, args[1:])
+		return runStatTop(ctx, b, args[1:])
 	}
-	return runStatOne(ctx, mgr, args)
+	return runStatOne(ctx, b, args)
 }
 
 // runStatOne prints stat metrics for one object.
-func runStatOne(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runStatOne(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("stat")
 	format := fs.String("format", "yaml", "output format: yaml or json")
 	if err := fs.Parse(args); err != nil {
@@ -273,11 +365,11 @@ func runStatOne(ctx context.Context, mgr *manager.Manager, args []string) error 
 	if err := validateListFormat(*format); err != nil {
 		return fmt.Errorf("stat: %w", err)
 	}
-	obj, err := mgr.GetObject(ctx, models.ObjectID(fs.Args()[0]), true)
+	obj, err := b.GetObject(ctx, models.ObjectID(fs.Args()[0]), true)
 	if err != nil {
 		return fmt.Errorf("stat: %w", err)
 	}
-	stat, err := readObjectStat(mgr, obj)
+	stat, err := readObjectStat(ctx, b, obj)
 	if err != nil {
 		return fmt.Errorf("stat: %w", err)
 	}
@@ -307,7 +399,7 @@ type statRankRow struct {
 }
 
 // runStatTop ranks objects by a selected stat metric.
-func runStatTop(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runStatTop(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("stat top")
 	by := fs.String("by", "read", "sort key: read, write, or last_read")
 	order := fs.String("order", "desc", "sort order: desc or asc")
@@ -336,7 +428,7 @@ func runStatTop(ctx context.Context, mgr *manager.Manager, args []string) error 
 		return fmt.Errorf("stat top: %w", err)
 	}
 
-	objects, err := mgr.ListObjects(ctx, models.ListOptions{IncludeDeleted: *status != "active"})
+	objects, err := b.ListObjects(ctx, models.ListOptions{IncludeDeleted: *status != "active"})
 	if err != nil {
 		return fmt.Errorf("stat top: %w", err)
 	}
@@ -345,7 +437,7 @@ func runStatTop(ctx context.Context, mgr *manager.Manager, args []string) error 
 		if *status != "all" && string(obj.Status) != *status {
 			continue
 		}
-		stat, err := readObjectStat(mgr, obj)
+		stat, err := readObjectStat(ctx, b, obj)
 		if err != nil {
 			return fmt.Errorf("stat top: read %s: %w", obj.ID, err)
 		}
@@ -428,19 +520,11 @@ func compareTimePointers(a, b *time.Time) int {
 }
 
 // readObjectStat resolves identity-addressed statistics independently of payload.
-func readObjectStat(mgr *manager.Manager, obj *models.Object) (*models.ObjectStat, error) {
+func readObjectStat(ctx context.Context, b backend.Backend, obj *models.Object) (*models.ObjectStat, error) {
 	if obj == nil {
 		return &models.ObjectStat{}, nil
 	}
-	layout, err := local.NewStoreLayout(mgr.Root())
-	if err != nil {
-		return nil, err
-	}
-	dir, err := layout.ObjectMetaPath(obj.ID)
-	if err != nil {
-		return nil, err
-	}
-	return local.ReadStat(dir)
+	return b.GetObjectStat(ctx, obj.ID)
 }
 
 // printStatHuman prints a human-readable stat section.
@@ -461,7 +545,7 @@ func formatStatTime(value *time.Time) string {
 }
 
 // runList implements the "list" command.
-func runList(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runList(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("list")
 	includeDeleted := fs.Bool("include-deleted", false, "include deleted and ceased objects")
 	offset := fs.Int("offset", 0, "number of results to skip")
@@ -487,17 +571,17 @@ func runList(ctx context.Context, mgr *manager.Manager, args []string) error {
 	}
 
 	opts := models.ListOptions{
-		IncludeDeleted: resolveIncludeDeleted(mgr, fs, *includeDeleted),
+		IncludeDeleted: resolveIncludeDeleted(b, fs, *includeDeleted),
 		Offset:         *offset,
 		Limit:          *limit,
 		Sort:           *sort,
 		Tags:           parseTagList(*tagList),
 	}
-	objects, err := mgr.ListObjects(ctx, opts)
+	objects, err := b.ListObjects(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("list: %w", err)
 	}
-	if err := printObjectList(mgr, objects, *format, *withStat); err != nil {
+	if err := printObjectList(ctx, b, objects, *format, *withStat); err != nil {
 		return fmt.Errorf("list: %w", err)
 	}
 	return nil
@@ -520,7 +604,7 @@ func parseTagList(s string) []string {
 }
 
 // runUpdate implements the "update" command.
-func runUpdate(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runUpdate(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("update")
 	description := fs.String("description", "", "new object description")
 	if err := fs.Parse(args); err != nil {
@@ -536,7 +620,7 @@ func runUpdate(ctx context.Context, mgr *manager.Manager, args []string) error {
 		opts.Description = description
 	}
 
-	obj, err := mgr.UpdateObject(ctx, id, opts)
+	obj, err := b.UpdateObject(ctx, id, opts)
 	if err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
@@ -557,7 +641,7 @@ func hasFlag(fs *pflag.FlagSet, name string) bool {
 }
 
 // runRecover implements the "recover" command.
-func runRecover(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runRecover(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("recover")
 	from := fs.String("from", "", "tar archive to restore as the object's actual data (use - for stdin)")
 	if err := fs.Parse(args); err != nil {
@@ -578,7 +662,7 @@ func runRecover(ctx context.Context, mgr *manager.Manager, args []string) error 
 		r = in
 	}
 
-	if err := mgr.RestoreObject(ctx, id, r); err != nil {
+	if err := b.RestoreObject(ctx, id, r); err != nil {
 		return fmt.Errorf("recover: %w", err)
 	}
 	fmt.Printf("recovered object %s\n", id)
@@ -586,7 +670,7 @@ func runRecover(ctx context.Context, mgr *manager.Manager, args []string) error 
 }
 
 // runGC implements the "gc" command.
-func runGC(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runGC(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("gc")
 	dryRun := fs.Bool("dry-run", false, "list candidates without deleting")
 	status := fs.String("status", "", "filter by status: creating, deleted, or ceased")
@@ -610,7 +694,7 @@ func runGC(ctx context.Context, mgr *manager.Manager, args []string) error {
 		if *dryRun {
 			fmt.Println("dry-run: would run GC for ceased objects")
 		} else {
-			if err := mgr.GCObjects(ctx, force); err != nil {
+			if err := b.GCObjects(ctx, force); err != nil {
 				return fmt.Errorf("gc: %w", err)
 			}
 			fmt.Println("gc completed for ceased objects")
@@ -618,7 +702,7 @@ func runGC(ctx context.Context, mgr *manager.Manager, args []string) error {
 	}
 
 	if filter == "" || filter == "creating" {
-		objects, err := mgr.ListCreatingObjects(ctx)
+		objects, err := b.ListCreatingObjects(ctx)
 		if err != nil {
 			return fmt.Errorf("gc: list creating: %w", err)
 		}
@@ -631,7 +715,7 @@ func runGC(ctx context.Context, mgr *manager.Manager, args []string) error {
 				fmt.Printf("dry-run: would clean up creating object %s at %s\n", obj.ID, obj.Path)
 				continue
 			}
-			if err := mgr.CleanupCreatingObject(ctx, obj.ID); err != nil {
+			if err := b.CleanupCreatingObject(ctx, obj.ID); err != nil {
 				return fmt.Errorf("gc: cleanup creating %s: %w", obj.ID, err)
 			}
 			fmt.Printf("cleaned up creating object %s\n", obj.ID)
@@ -639,7 +723,7 @@ func runGC(ctx context.Context, mgr *manager.Manager, args []string) error {
 	}
 
 	if filter == "" || filter == "deleted" {
-		objects, err := mgr.ListDeletedObjects(ctx)
+		objects, err := b.ListDeletedObjects(ctx)
 		if err != nil {
 			return fmt.Errorf("gc: list deleted: %w", err)
 		}
@@ -652,7 +736,7 @@ func runGC(ctx context.Context, mgr *manager.Manager, args []string) error {
 				fmt.Printf("dry-run: would finalize deleted object %s\n", obj.ID)
 				continue
 			}
-			if err := mgr.DeleteObject(ctx, obj.ID); err != nil {
+			if err := b.DeleteObject(ctx, obj.ID); err != nil {
 				fmt.Fprintf(os.Stderr, "gc: finalize %s: %v\n", obj.ID, err)
 				continue
 			}
@@ -664,7 +748,7 @@ func runGC(ctx context.Context, mgr *manager.Manager, args []string) error {
 }
 
 // runSearch implements the "search" command.
-func runSearch(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runSearch(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("search")
 	includeDeleted := fs.Bool("include-deleted", false, "include deleted and ceased objects")
 	offset := fs.Int("offset", 0, "number of results to skip")
@@ -693,8 +777,8 @@ func runSearch(ctx context.Context, mgr *manager.Manager, args []string) error {
 		return fmt.Errorf("search: %w", err)
 	}
 
-	objects, err := mgr.SearchObjects(ctx, terms, models.ListOptions{
-		IncludeDeleted: resolveIncludeDeleted(mgr, fs, *includeDeleted),
+	objects, err := b.SearchObjects(ctx, terms, models.ListOptions{
+		IncludeDeleted: resolveIncludeDeleted(b, fs, *includeDeleted),
 		Offset:         *offset,
 		Limit:          *limit,
 		Sort:           *sort,
@@ -702,7 +786,7 @@ func runSearch(ctx context.Context, mgr *manager.Manager, args []string) error {
 	if err != nil {
 		return fmt.Errorf("search: %w", err)
 	}
-	if err := printObjectList(mgr, objects, *format, *withStat); err != nil {
+	if err := printObjectList(ctx, b, objects, *format, *withStat); err != nil {
 		return fmt.Errorf("search: %w", err)
 	}
 	return nil
@@ -730,7 +814,7 @@ func parseSearchQuery(query string) ([]string, error) {
 }
 
 // runTag implements the "tag" command.
-func runTag(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runTag(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(args, 3, 3); err != nil {
 		return fmt.Errorf("tag: %w", err)
 	}
@@ -744,12 +828,12 @@ func runTag(ctx context.Context, mgr *manager.Manager, args []string) error {
 	for _, tag := range tags {
 		switch sub {
 		case "add":
-			if err := mgr.AddTag(ctx, id, tag); err != nil {
+			if err := b.AddTag(ctx, id, tag); err != nil {
 				return fmt.Errorf("tag add: %w", err)
 			}
 			fmt.Printf("added tag %q to %s\n", tag, id)
 		case "remove":
-			if err := mgr.RemoveTag(ctx, id, tag); err != nil {
+			if err := b.RemoveTag(ctx, id, tag); err != nil {
 				return fmt.Errorf("tag remove: %w", err)
 			}
 			fmt.Printf("removed tag %q from %s\n", tag, id)
@@ -761,13 +845,13 @@ func runTag(ctx context.Context, mgr *manager.Manager, args []string) error {
 }
 
 // runMove implements the "move" command.
-func runMove(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runMove(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(args, 1, -1); err != nil {
 		return fmt.Errorf("move: %w", err)
 	}
 	id := models.ObjectID(args[0])
 	classify := flattenClassifyArgs(args[1:])
-	if err := mgr.MoveObject(ctx, id, classify); err != nil {
+	if err := b.MoveObject(ctx, id, classify); err != nil {
 		return fmt.Errorf("move: %w", err)
 	}
 	fmt.Printf("moved object %s\n", id)
@@ -790,12 +874,12 @@ func flattenClassifyArgs(args []string) []string {
 }
 
 // runDelete implements the "delete" command.
-func runDelete(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runDelete(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(args, 1, 1); err != nil {
 		return fmt.Errorf("delete: %w", err)
 	}
 	id := models.ObjectID(args[0])
-	if err := mgr.DeleteObject(ctx, id); err != nil {
+	if err := b.DeleteObject(ctx, id); err != nil {
 		return fmt.Errorf("delete: %w", err)
 	}
 	fmt.Printf("deleted object %s\n", id)
@@ -803,14 +887,14 @@ func runDelete(ctx context.Context, mgr *manager.Manager, args []string) error {
 }
 
 // runGet implements the "get" command.
-func runGet(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runGet(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(args, 2, 2); err != nil {
 		return fmt.Errorf("get: %w", err)
 	}
 	id := models.ObjectID(args[0])
 	filename := args[1]
 
-	rc, err := mgr.ReadActualFile(ctx, id, filename)
+	rc, err := b.ReadActualFile(ctx, id, filename)
 	if err != nil {
 		return fmt.Errorf("get: %w", err)
 	}
@@ -823,13 +907,13 @@ func runGet(ctx context.Context, mgr *manager.Manager, args []string) error {
 }
 
 // runGetArchive implements the "get-archive" command.
-func runGetArchive(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runGetArchive(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(args, 1, 1); err != nil {
 		return fmt.Errorf("get-archive: %w", err)
 	}
 	id := models.ObjectID(args[0])
 
-	rc, err := mgr.ReadActualArchive(ctx, id)
+	rc, err := b.ReadActualArchive(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get-archive: %w", err)
 	}
@@ -842,7 +926,7 @@ func runGetArchive(ctx context.Context, mgr *manager.Manager, args []string) err
 }
 
 // runPut implements the "put" command.
-func runPut(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runPut(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("put")
 	from := fs.String("from", "", "local file to read (use - for stdin); default is stdin when stdin is redirected")
 	if err := fs.Parse(args); err != nil {
@@ -867,7 +951,7 @@ func runPut(ctx context.Context, mgr *manager.Manager, args []string) error {
 	}
 	defer r.Close()
 
-	if err := mgr.WriteActualFile(ctx, id, filename, r); err != nil {
+	if err := b.WriteActualFile(ctx, id, filename, r); err != nil {
 		return fmt.Errorf("put: %w", err)
 	}
 	fmt.Printf("wrote %s to object %s\n", filename, id)
@@ -888,7 +972,7 @@ func openInput(path string) (io.ReadCloser, error) {
 }
 
 // runPutArchive implements the "put-archive" command.
-func runPutArchive(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runPutArchive(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(args, 2, 2); err != nil {
 		return fmt.Errorf("put-archive: %w", err)
 	}
@@ -901,7 +985,7 @@ func runPutArchive(ctx context.Context, mgr *manager.Manager, args []string) err
 	}
 	defer r.Close()
 
-	if err := mgr.UpdateActualData(ctx, id, r); err != nil {
+	if err := b.UpdateActualData(ctx, id, r); err != nil {
 		return fmt.Errorf("put-archive: %w", err)
 	}
 	fmt.Printf("wrote archive to object %s\n", id)
@@ -968,18 +1052,18 @@ func validatePagination(offset, limit int) error {
 // TOPSAILAI_DATA_INCLUDE_DELETED configuration value. The flag wins when it is
 // set explicitly; otherwise the configured default applies. Without this the
 // documented environment variable would be parsed but never take effect.
-func resolveIncludeDeleted(mgr *manager.Manager, fs *pflag.FlagSet, flagValue bool) bool {
+func resolveIncludeDeleted(b backend.Backend, fs *pflag.FlagSet, flagValue bool) bool {
 	if fs.Changed("include-deleted") {
 		return flagValue
 	}
-	if cfg := mgr.Config(); cfg != nil {
+	if cfg := b.Config(); cfg != nil {
 		return cfg.IncludeDeleted
 	}
 	return flagValue
 }
 
 // printObjectList prints objects using the requested format.
-func printObjectList(mgr *manager.Manager, objects []*models.Object, format string, withStat bool) error {
+func printObjectList(ctx context.Context, b backend.Backend, objects []*models.Object, format string, withStat bool) error {
 	items := make([]listObject, 0, len(objects))
 	for _, obj := range objects {
 		tags := obj.Tags
@@ -999,7 +1083,7 @@ func printObjectList(mgr *manager.Manager, objects []*models.Object, format stri
 			DataRef:       obj.DataRef,
 		}
 		if withStat {
-			stat, err := readObjectStat(mgr, obj)
+			stat, err := readObjectStat(ctx, b, obj)
 			if err != nil {
 				return err
 			}

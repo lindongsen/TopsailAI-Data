@@ -23,8 +23,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/filetool"
-	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 	"github.com/topsailai/topsailai_data/pkg/objectfs"
 	"golang.org/x/term"
@@ -36,12 +36,12 @@ import (
 // The configuration is read once at the CLI boundary and passed down as an
 // explicit value, so the library never reads process-wide environment
 // variables.
-func fileOptions(mgr *manager.Manager) filetool.Options {
+func fileOptions(b backend.Backend) filetool.Options {
 	opts := filetool.DefaultOptions()
-	if mgr == nil {
+	if b == nil {
 		return opts
 	}
-	cfg := mgr.Config()
+	cfg := b.Config()
 	if cfg == nil {
 		return opts
 	}
@@ -59,18 +59,18 @@ func fileOptions(mgr *manager.Manager) filetool.Options {
 // The flag is mandatory: an empty id is rejected so a file command can never
 // silently fall back to operating-system paths. A missing manager is rejected
 // for the same reason.
-func objectFS(ctx context.Context, mgr *manager.Manager, objectID string) (filetool.FS, error) {
+func objectFS(ctx context.Context, b backend.Backend, objectID string) (filetool.FS, error) {
 	if objectID == "" {
 		return nil, fmt.Errorf("--object <id> is required")
 	}
-	if mgr == nil {
+	if b == nil {
 		return nil, fmt.Errorf("--object requires a configured manager")
 	}
-	return objectfs.New(ctx, mgr, models.ObjectID(objectID))
+	return objectfs.New(ctx, b, models.ObjectID(objectID))
 }
 
 // runFile dispatches the "file" command group to its subcommand.
-func runFile(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFile(ctx context.Context, b backend.Backend, args []string) error {
 	if len(args) == 0 {
 		printFileUsage(os.Stdout)
 		return nil
@@ -85,7 +85,7 @@ func runFile(ctx context.Context, mgr *manager.Manager, args []string) error {
 					return nil
 				}
 			}
-			return sub.Run(ctx, mgr, args[1:])
+			return sub.Run(ctx, b, args[1:])
 		}
 	}
 	return fmt.Errorf("unknown file subcommand %q", name)
@@ -135,7 +135,7 @@ func printFileUsage(w io.Writer) {
 }
 
 // runFileRead implements "file read".
-func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileRead(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read")
 	seek := fs.Int64("seek", 0, "byte offset to start reading; negative counts from the end")
 	size := fs.Int64("size", -1, "maximum bytes to read; -1 reads to the end")
@@ -148,7 +148,7 @@ func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error
 		return fmt.Errorf("file read: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read: %w", err)
 	}
@@ -157,7 +157,7 @@ func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error
 		Seek:    *seek,
 		Size:    *size,
 		FS:      target,
-		Options: fileOptions(mgr),
+		Options: fileOptions(b),
 	})
 	if err != nil {
 		return fmt.Errorf("file read: %w", err)
@@ -167,7 +167,7 @@ func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error
 }
 
 // runFileReadLines implements "file read-lines".
-func runFileReadLines(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadLines(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-lines")
 	start := fs.Int("start", 1, "1-based first line to read")
 	end := fs.Int("end", 0, "1-based last line; 0 reads only --start, -1 reads to the end")
@@ -180,7 +180,7 @@ func runFileReadLines(ctx context.Context, mgr *manager.Manager, args []string) 
 		return fmt.Errorf("file read-lines: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-lines: %w", err)
 	}
@@ -198,7 +198,7 @@ func runFileReadLines(ctx context.Context, mgr *manager.Manager, args []string) 
 }
 
 // runFileReadAround implements "file read-around".
-func runFileReadAround(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadAround(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-around")
 	contextNum := fs.Int("context", 10, "lines of context before and after the target")
 	objectID := fs.String("object", "", "data object that holds the file (required)")
@@ -214,7 +214,7 @@ func runFileReadAround(ctx context.Context, mgr *manager.Manager, args []string)
 	if err != nil {
 		return fmt.Errorf("file read-around: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-around: %w", err)
 	}
@@ -232,7 +232,7 @@ func runFileReadAround(ctx context.Context, mgr *manager.Manager, args []string)
 }
 
 // runFileReadContext implements "file read-context".
-func runFileReadContext(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadContext(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-context")
 	contextNum := fs.Int("context", 10, "lines of context before and after each match")
 	caseSensitive := fs.Bool("case-sensitive", false, "match case-sensitively")
@@ -245,7 +245,7 @@ func runFileReadContext(ctx context.Context, mgr *manager.Manager, args []string
 		return fmt.Errorf("file read-context: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-context: %w", err)
 	}
@@ -264,7 +264,7 @@ func runFileReadContext(ctx context.Context, mgr *manager.Manager, args []string
 }
 
 // runFileReadFiles implements "file read-files".
-func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadFiles(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-files")
 	format := fs.String("format", "yaml", "output format: yaml or json")
 	objectID := fs.String("object", "", "data object that holds the file (required)")
@@ -276,7 +276,7 @@ func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) 
 		return fmt.Errorf("file read-files: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-files: %w", err)
 	}
@@ -284,7 +284,7 @@ func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) 
 	result, err := filetool.ReadFiles(remaining, filetool.ReadFileOptions{
 		Size:    -1,
 		FS:      target,
-		Options: fileOptions(mgr),
+		Options: fileOptions(b),
 	})
 	if err != nil {
 		return fmt.Errorf("file read-files: %w", err)
@@ -293,7 +293,7 @@ func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) 
 }
 
 // runFileWrite implements "file write".
-func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file write")
 	content := fs.String("content", "", "content to write")
 	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
@@ -316,7 +316,7 @@ func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) erro
 		if err != nil {
 			return fmt.Errorf("file write: %w", err)
 		}
-		target, err := objectFS(ctx, mgr, *objectID)
+		target, err := objectFS(ctx, b, *objectID)
 		if err != nil {
 			if streamed {
 				_ = stream.Close()
@@ -342,7 +342,7 @@ func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) erro
 	if err != nil {
 		return fmt.Errorf("file write: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file write: %w", err)
 	}
@@ -358,7 +358,7 @@ func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) erro
 }
 
 // runFileAppend implements "file append".
-func runFileAppend(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileAppend(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file append")
 	content := fs.String("content", "", "content to append")
 	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
@@ -375,7 +375,7 @@ func runFileAppend(ctx context.Context, mgr *manager.Manager, args []string) err
 	if err != nil {
 		return fmt.Errorf("file append: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		if streamed {
 			_ = stream.Close()
@@ -398,7 +398,7 @@ func runFileAppend(ctx context.Context, mgr *manager.Manager, args []string) err
 }
 
 // runFileExists implements "file exists".
-func runFileExists(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileExists(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file exists")
 	format := fs.String("format", "yaml", "output format: yaml or json")
 	objectID := fs.String("object", "", "data object that holds the file (required)")
@@ -419,7 +419,7 @@ func runFileExists(ctx context.Context, mgr *manager.Manager, args []string) err
 		checks[name] = path
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file exists: %w", err)
 	}
@@ -436,7 +436,7 @@ func runFileExists(ctx context.Context, mgr *manager.Manager, args []string) err
 // Object storage has no empty folder, so each created level receives an
 // AGENTS.md marker file. That makes the new folder immediately discoverable
 // through list-dirs and exists instead of leaving a silent no-op.
-func runFileMkdirs(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileMkdirs(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file mkdirs")
 	objectID := fs.String("object", "", "data object that holds the file (required)")
 	if err := fs.Parse(args); err != nil {
@@ -447,7 +447,7 @@ func runFileMkdirs(ctx context.Context, mgr *manager.Manager, args []string) err
 		return fmt.Errorf("file mkdirs: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file mkdirs: %w", err)
 	}
@@ -460,7 +460,7 @@ func runFileMkdirs(ctx context.Context, mgr *manager.Manager, args []string) err
 }
 
 // runFileListDirs implements "file list-dirs".
-func runFileListDirs(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileListDirs(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file list-dirs")
 	format := fs.String("format", "yaml", "output format: yaml or json")
 	objectID := fs.String("object", "", "data object that holds the file (required)")
@@ -472,7 +472,7 @@ func runFileListDirs(ctx context.Context, mgr *manager.Manager, args []string) e
 		return fmt.Errorf("file list-dirs: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file list-dirs: %w", err)
 	}
@@ -485,7 +485,7 @@ func runFileListDirs(ctx context.Context, mgr *manager.Manager, args []string) e
 }
 
 // runFileSize implements "file size".
-func runFileSize(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileSize(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file size")
 	objectID := fs.String("object", "", "data object that holds the file (required)")
 	if err := fs.Parse(args); err != nil {
@@ -496,7 +496,7 @@ func runFileSize(ctx context.Context, mgr *manager.Manager, args []string) error
 		return fmt.Errorf("file size: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file size: %w", err)
 	}
@@ -510,7 +510,7 @@ func runFileSize(ctx context.Context, mgr *manager.Manager, args []string) error
 }
 
 // runFileOverwriteLines implements "file overwrite-lines".
-func runFileOverwriteLines(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileOverwriteLines(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file overwrite-lines")
 	end := fs.Int("end", 0, "1-based last line; 0 replaces only start_num, -1 replaces to the end")
 	content := fs.String("content", "", "replacement content")
@@ -532,7 +532,7 @@ func runFileOverwriteLines(ctx context.Context, mgr *manager.Manager, args []str
 	if err != nil {
 		return fmt.Errorf("file overwrite-lines: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file overwrite-lines: %w", err)
 	}
@@ -551,7 +551,7 @@ func runFileOverwriteLines(ctx context.Context, mgr *manager.Manager, args []str
 }
 
 // runFileInsert implements "file insert".
-func runFileInsert(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileInsert(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file insert")
 	content := fs.String("content", "", "content to insert")
 	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
@@ -573,7 +573,7 @@ func runFileInsert(ctx context.Context, mgr *manager.Manager, args []string) err
 	if err != nil {
 		return fmt.Errorf("file insert: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file insert: %w", err)
 	}
@@ -597,7 +597,7 @@ func runFileInsert(ctx context.Context, mgr *manager.Manager, args []string) err
 // object Markdown are refused by the layers below, so a caller cannot leave a
 // metadata record whose payload is no longer a valid object. A folder is
 // refused as well, because there is no recursive delete.
-func runFileDelete(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileDelete(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file delete")
 	objectID := fs.String("object", "", "data object that holds the file (required)")
 	if err := fs.Parse(args); err != nil {
@@ -608,7 +608,7 @@ func runFileDelete(ctx context.Context, mgr *manager.Manager, args []string) err
 		return fmt.Errorf("file delete: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file delete: %w", err)
 	}

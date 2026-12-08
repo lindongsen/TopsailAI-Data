@@ -13,7 +13,7 @@ import (
 	"os"
 
 	"github.com/spf13/pflag"
-	"github.com/topsailai/topsailai_data/pkg/manager"
+	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/version"
 	"gopkg.in/yaml.v3"
 )
@@ -72,9 +72,8 @@ func PrintVersion(w io.Writer, args []string) error {
 	}
 	return nil
 }
-
-// runVersion implements the "version" command. The manager is unused because a
+// runVersion implements the "version" command. The backend is unused because a
 // version query must not depend on the store configuration.
-func runVersion(_ context.Context, _ *manager.Manager, args []string) error {
+func runVersion(_ context.Context, _ backend.Backend, args []string) error {
 	return PrintVersion(os.Stdout, append([]string{"version"}, args...))
 }

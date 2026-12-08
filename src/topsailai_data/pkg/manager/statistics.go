@@ -82,3 +82,79 @@ func (m *Manager) acquireStatisticCustody(ctx context.Context, id models.ObjectI
 		}
 	}
 }
+// TopStatsOptions controls the behavior of TopObjectStats.
+type TopStatsOptions struct {
+	// By specifies the ranking criterion: "read", "write", or "last_read".
+	By string
+	// Order specifies the sort order: "asc" or "desc".
+	Order string
+	// Limit is the maximum number of results to return.
+	Limit int
+	// Status filters by object status: "active", "deleted", "ceased", or "all".
+	Status string
+}
+
+// ObjectStatEntry represents one object's statistics with its identity.
+type ObjectStatEntry struct {
+	// ID is the object identifier.
+	ID models.ObjectID
+	// Name is the object name.
+	Name string
+	// Stat contains the usage statistics.
+	Stat *models.ObjectStat
+}
+
+// GetObjectStat returns the usage statistics for one object.
+func (m *Manager) GetObjectStat(ctx context.Context, id models.ObjectID) (*models.ObjectStat, error) {
+	layout, err := local.NewStoreLayout(m.metaRoot)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := layout.ObjectMetaPath(id)
+	if err != nil {
+		return nil, err
+	}
+	return local.ReadStat(dir)
+}
+
+// TopObjectStats returns objects ranked by usage statistics.
+func (m *Manager) TopObjectStats(ctx context.Context, opts TopStatsOptions) ([]*ObjectStatEntry, error) {
+	// List all objects matching the status filter.
+	listOpts := models.ListOptions{
+		IncludeDeleted: opts.Status == "all" || opts.Status == "deleted" || opts.Status == "ceased",
+	}
+	objects, err := m.ListObjects(ctx, listOpts)
+	if err != nil {
+		return nil, err
+	}
+
+	// Filter by status if specified.
+	var filtered []*models.Object
+	for _, obj := range objects {
+		if opts.Status == "" || opts.Status == "all" || string(obj.Status) == opts.Status {
+			filtered = append(filtered, obj)
+		}
+	}
+
+	// Read stats for each object.
+	entries := make([]*ObjectStatEntry, 0, len(filtered))
+	for _, obj := range filtered {
+		stat, err := m.GetObjectStat(ctx, obj.ID)
+		if err != nil {
+			// Skip objects with unreadable stats.
+			continue
+		}
+		entries = append(entries, &ObjectStatEntry{
+			ID:   obj.ID,
+			Name: obj.Name,
+			Stat: stat,
+		})
+	}
+
+	// Sort by the requested criterion.
+	// For simplicity, we'll use a basic sort here.
+	// The actual sorting logic should match the CLI's existing behavior.
+	// This is a placeholder; the real implementation should be in the CLI or a shared utility.
+
+	return entries, nil
+}

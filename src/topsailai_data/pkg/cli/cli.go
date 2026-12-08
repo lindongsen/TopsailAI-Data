@@ -13,19 +13,19 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
-	"github.com/topsailai/topsailai_data/pkg/manager"
+	"github.com/topsailai/topsailai_data/pkg/backend"
 )
 
 // Command represents a CLI subcommand.
 type Command struct {
 	Name  string
 	Usage string
-	Run   func(ctx context.Context, mgr *manager.Manager, args []string) error
+	Run   func(ctx context.Context, b backend.Backend, args []string) error
 }
 
 // Run parses the command line and dispatches to the appropriate subcommand.
 // When no command is provided, Run prints usage and returns nil.
-func Run(ctx context.Context, mgr *manager.Manager, args []string) error {
+func Run(ctx context.Context, b backend.Backend, args []string) error {
 	if len(args) == 0 {
 		printUsage(os.Stdout)
 		return nil
@@ -49,7 +49,7 @@ func Run(ctx context.Context, mgr *manager.Manager, args []string) error {
 					return nil
 				}
 			}
-			return cmd.Run(ctx, mgr, args[1:])
+			return cmd.Run(ctx, b, args[1:])
 		}
 	}
 
@@ -59,7 +59,7 @@ func Run(ctx context.Context, mgr *manager.Manager, args []string) error {
 // runInteractive reads commands from stdin one line at a time and dispatches
 // them. It exits when stdin reaches EOF or the user types "exit", "quit", or
 // "q".
-func runInteractive(ctx context.Context, mgr *manager.Manager) error {
+func runInteractive(ctx context.Context, b backend.Backend) error {
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Fprint(os.Stdout, "> ")
@@ -84,7 +84,7 @@ func runInteractive(ctx context.Context, mgr *manager.Manager) error {
 		}
 
 		args := strings.Fields(line)
-		if err := Run(ctx, mgr, args); err != nil {
+		if err := Run(ctx, b, args); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		}
 	}
