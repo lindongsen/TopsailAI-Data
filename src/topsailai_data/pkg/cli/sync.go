@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
 
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
@@ -357,9 +356,4 @@ func getRemoteBackend() backend.Backend {
 // isObjectNotFoundError checks if an error is an object not found error.
 func isObjectNotFoundError(err error) bool {
 	return errors.Is(err, apperrors.ErrObjectNotFound)
-}
-
-// formatTimestamp formats a time for display.
-func formatTimestamp(t time.Time) string {
-	return t.Format(time.RFC3339)
 }
