@@ -7,6 +7,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/topsailai/topsailai_data/pkg/backend"
+	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
@@ -64,6 +66,9 @@ func New(b backend.Backend, cfg *Config) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
+	// Public endpoint (no authentication required).
+	mux.HandleFunc("/api/v1/health", s.handleHealth)
+
 	// API v1 endpoints
 	mux.HandleFunc("/api/v1/objects", s.handleObjects)
 	mux.HandleFunc("/api/v1/objects/", s.handleObject)
@@ -74,9 +79,20 @@ func (s *Server) Handler() http.Handler {
 	return s.authMiddleware(mux)
 }
 
+// handleHealth reports server liveness. It is public and requires no token.
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.successResponse(w, map[string]string{"status": "ok"})
+}
+
 // authMiddleware validates the token and limits request body size.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The health endpoint is public and never requires authentication.
+		if r.URL.Path == "/api/v1/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		// Check token if configured
 		if s.token != "" {
 			auth := r.Header.Get("Authorization")
@@ -229,6 +245,10 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 
 	obj, err := s.backend.CreateObject(r.Context(), req.Name, opts)
 	if err != nil {
+		if errors.Is(err, apperrors.ErrObjectExists) {
+			s.errorResponse(w, http.StatusConflict, err.Error())
+			return
+		}
 		s.errorResponse(w, http.StatusInternalServerError, err.Error())
 		return
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/topsailai/topsailai_data/pkg/adapters"
 	"github.com/topsailai/topsailai_data/pkg/config"
+	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
@@ -19,6 +20,9 @@ import (
 type mockBackend struct{}
 
 func (m *mockBackend) CreateObject(ctx context.Context, name string, opts manager.CreateObjectOptions) (*models.Object, error) {
+	if name == "exists" {
+		return nil, apperrors.ErrObjectExists
+	}
 	return &models.Object{ID: models.ObjectID(name), Name: name}, nil
 }
 
@@ -375,5 +379,52 @@ func TestServer_MethodNotAllowed(t *testing.T) {
 
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("expected status 405, got %d", w.Code)
+	}
+} // TestServer_ConflictOnCreate verifies that creating an object that already
+// exists returns HTTP 409 Conflict.
+func TestServer_ConflictOnCreate(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	body := `{"name":"exists","description":"duplicate"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/objects", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusConflict {
+		t.Errorf("expected status 409, got %d", w.Code)
+	}
+}
+
+// TestServer_Health verifies the public health endpoint requires no token and
+// reports OK even when a token is configured for the rest of the API.
+func TestServer_Health(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "secret",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", w.Code)
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp["code"] != float64(0) {
+		t.Errorf("expected code 0, got %v", resp["code"])
 	}
 }
