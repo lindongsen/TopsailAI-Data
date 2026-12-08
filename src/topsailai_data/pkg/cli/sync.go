@@ -247,6 +247,7 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		if err != nil {
 			return fmt.Errorf("push: create remote object: %w", err)
 		}
+		fmt.Printf("pushed object %s to remote server\n", obj.ID)
 		return nil
 	}
 
@@ -261,6 +262,7 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 	if err := syncTags(ctx, remote, obj.ID, remoteObj.Tags, obj.Tags); err != nil {
 		return fmt.Errorf("push: sync remote tags: %w", err)
 	}
+	fmt.Printf("pushed object %s to remote server\n", obj.ID)
 	return nil
 }
 
@@ -325,6 +327,7 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		if err != nil {
 			return fmt.Errorf("pull: create local object: %w", err)
 		}
+		fmt.Printf("pulled object %s from remote server\n", obj.ID)
 		return nil
 	}
 
@@ -339,6 +342,7 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 	if err := syncTags(ctx, local, obj.ID, localObj.Tags, obj.Tags); err != nil {
 		return fmt.Errorf("pull: sync local tags: %w", err)
 	}
+	fmt.Printf("pulled object %s from remote server\n", obj.ID)
 	return nil
 }
 
