@@ -173,4 +173,5 @@ func registerSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^exists result reports "([^"]+)" as (true|false)$`, existenceResultReports)
 	registerEncodingSteps(ctx)
 	registerLayoutStatSteps(ctx)
+	registerServerSteps(ctx)
 }

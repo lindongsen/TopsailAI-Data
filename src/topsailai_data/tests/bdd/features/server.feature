@@ -1,0 +1,81 @@
+Feature: HTTP Server
+  As a user
+  I want to run topsailai-data as an HTTP server
+  So that I can access my data remotely
+
+  Background:
+    Given an isolated topsailai-data store
+    And I start the HTTP server on port 8080
+
+  Scenario: Server starts successfully
+    When I check the server health
+    Then the server should be healthy
+
+  Scenario: Create object via HTTP
+    When I create object "test-object" via HTTP with description "Test description"
+    Then the command should succeed
+    And the object "test-object" should exist
+
+  Scenario: List objects via HTTP
+    Given I create object "test-object-1" via HTTP with description "Test 1"
+    And I create object "test-object-2" via HTTP with description "Test 2"
+    When I list objects via HTTP
+    Then the command should succeed
+    And the output should contain "test-object-1"
+    And the output should contain "test-object-2"
+
+  Scenario: Get object via HTTP
+    Given I create object "test-object" via HTTP with description "Test description"
+    When I get object "test-object" via HTTP
+    Then the command should succeed
+    And the output should contain "test-object"
+    And the output should contain "Test description"
+
+  Scenario: Delete object via HTTP
+    Given I create object "test-object" via HTTP with description "Test description"
+    When I delete object "test-object" via HTTP
+    Then the command should succeed
+    And the object "test-object" should not exist
+
+  Scenario: Search objects via HTTP
+    Given I create object "test-object" via HTTP with description "Test description" and tags "tag1,tag2"
+    When I search for "test" via HTTP
+    Then the command should succeed
+    And the output should contain "test-object"
+
+  Scenario: Add tag via HTTP
+    Given I create object "test-object" via HTTP with description "Test description"
+    When I add tag "newtag" to object "test-object" via HTTP
+    Then the command should succeed
+    And the object "test-object" should have tag "newtag"
+
+  Scenario: Remove tag via HTTP
+    Given I create object "test-object" via HTTP with description "Test description" and tags "tag1,tag2"
+    When I remove tag "tag1" from object "test-object" via HTTP
+    Then the command should succeed
+    And the object "test-object" should not have tag "tag1"
+
+  Scenario: Read file via HTTP
+    Given I create object "test-object" via HTTP with description "Test description"
+    When I read file "test-object.md" from object "test-object" via HTTP
+    Then the command should succeed
+    And the output should contain the file content
+
+  Scenario: Write file via HTTP
+    Given I create object "test-object" via HTTP with description "Test description"
+    When I write file "notes.md" to object "test-object" via HTTP with content "Test content"
+    Then the command should succeed
+    And the file "notes.md" should exist in object "test-object"
+
+  Scenario: Unauthorized request
+    When I make an unauthorized request to the server
+    Then the request should fail with status 401
+
+  Scenario: Object not found
+    When I get object "nonexistent" via HTTP
+    Then the request should fail with status 404
+
+  Scenario: Object already exists
+    Given I create object "test-object" via HTTP with description "Test description"
+    When I create object "test-object" via HTTP with description "Test description"
+    Then the request should fail with status 409
