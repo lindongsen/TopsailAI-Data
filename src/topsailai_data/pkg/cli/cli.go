@@ -19,10 +19,10 @@ import (
 // Command represents a CLI subcommand.
 type Command struct {
 	Name  string
+	Group string // "server" for server-related commands, empty for regular commands
 	Usage string
 	Run   func(ctx context.Context, b backend.Backend, args []string) error
 }
-
 // Run parses the command line and dispatches to the appropriate subcommand.
 // When no command is provided, Run prints usage and returns nil.
 func Run(ctx context.Context, b backend.Backend, args []string) error {
@@ -109,17 +109,41 @@ func registeredCommands() []Command {
 		{Name: "put", Usage: "put <id> <dest-file> [--from <src-file|->]", Run: runPut},
 		{Name: "put-archive", Usage: "put-archive <id> <archive>", Run: runPutArchive},
 		{Name: "file", Usage: "file <subcommand> [arguments] (read, read-lines, read-around, read-context, read-files, write, append, exists, mkdirs, list-dirs, size, overwrite-lines, insert, delete)", Run: runFile},
-		{Name: "serve", Usage: "serve [--addr host:port] [--token <token>] [--max-body <MB>]", Run: runServe},
+		{Name: "serve", Group: "server", Usage: "serve [--addr host:port] [--token <token>] [--max-body <MB>]", Run: runServe},
+		{Name: "push", Group: "server", Usage: "push <id> [--force] [--dry-run]", Run: runPush},
+		{Name: "pull", Group: "server", Usage: "pull <id> [--force] [--dry-run]", Run: runPull},
+		{Name: "sync", Group: "server", Usage: "sync <id> [--force] [--dry-run]", Run: runSync},
 	}
 }
 
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: topsailai-data <command> [arguments]")
 	fmt.Fprintln(w)
+
+	// Separate commands into regular and server groups
+	commands := registeredCommands()
+	var regular, server []Command
+	for _, cmd := range commands {
+		if cmd.Group == "server" {
+			server = append(server, cmd)
+		} else {
+			regular = append(regular, cmd)
+		}
+	}
+
 	fmt.Fprintln(w, "Commands:")
-	for _, cmd := range registeredCommands() {
+	for _, cmd := range regular {
 		fmt.Fprintf(w, "  %-15s %s\n", cmd.Name, cmd.Usage)
 	}
+
+	if len(server) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "Server Commands:")
+		for _, cmd := range server {
+			fmt.Fprintf(w, "  %-15s %s\n", cmd.Name, cmd.Usage)
+		}
+	}
+
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Notes:")
 	fmt.Fprintln(w, "  <id> is the object identifier (the object name).")
