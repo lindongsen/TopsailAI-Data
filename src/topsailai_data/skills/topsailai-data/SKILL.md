@@ -321,6 +321,10 @@ bin/topsailai-data show hello
 | `put` | `put <id> <dest-file> [--from <file\|->]` | Write a single file into the object's actual data. `<dest-file>` is the name inside the object; `--from` accepts a local file or `-` for stdin; when omitted, content is read from stdin. |
 | `put-archive` | `put-archive <id> <archive\|->` | Replace object actual data from a tar archive. Use `-` to read the archive from stdin. |
 | `file` | `file <subcommand> [arguments] --object <id>` | Read, inspect, and edit files inside one data object. Every subcommand requires `--object <id>`. See the file command group section. |
+| `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server that exposes this store over the REST API. Server-only command; runs in the foreground. |
+| `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Syncs the mandatory `<id>.md` file only. |
+| `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. |
+| `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. |
 
 ### Command examples
 
@@ -1161,6 +1165,10 @@ the object's payload archive.
 | `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit for reading a file whose extension is not whitelisted. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override. `*` disables truncation; `!*` forces it. |
+| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). When set, object commands run against the remote server instead of the local store. |
+| `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |
+| `TOPSAILAI_DATA_SERVER_ADDR` | no | `127.0.0.1:8080` | Default listen address for `serve`. |
+| `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | `33554432` | Maximum request body size in bytes for the server (32 MiB). |
 
 Variables prefixed with `TOPSAILAI_DATA_ADAPTER_` are passed to adapter factories as adapter-specific settings.
 
@@ -1173,6 +1181,85 @@ TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER=local
 TOPSAILAI_DATA_INCLUDE_DELETED=false
 TOPSAILAI_DATA_CEASED_RETENTION_DAYS=30
 ```
+
+## Remote server and sync
+
+The same binary can act as a server or as a client of another store.
+
+### Starting the server
+
+`serve` starts an HTTP server that exposes the local store over a REST API.
+It runs in the foreground; stop it with Ctrl+C.
+
+```
+bin/topsailai-data serve --addr 127.0.0.1:8080 --token my-secret-token
+```
+
+- `--addr` defaults to `TOPSAILAI_DATA_SERVER_ADDR` or `127.0.0.1:8080`.
+- `--token` sets the shared secret. Clients must send the same token via
+  `TOPSAILAI_DATA_SERVER_TOKEN`. Without a token the server rejects every
+  request with `401`.
+- `--max-body` limits request body size in megabytes (default 32).
+
+The full REST API is documented in `docs/API.md` of the project repository.
+You do not need to call it directly; the client commands below cover the
+common operations.
+
+### Pointing the CLI at a remote server
+
+Set `TOPSAILAI_DATA_SERVER_URL` (and the matching token) and every object
+command runs against the remote server instead of the local store:
+
+```
+export TOPSAILAI_DATA_SERVER_URL=http://127.0.0.1:8080
+export TOPSAILAI_DATA_SERVER_TOKEN=my-secret-token
+```
+
+`serve`, `push`, `pull`, and `sync` always operate on the local store
+regardless of `TOPSAILAI_DATA_SERVER_URL`.
+
+### push, pull, sync
+
+`push <id>` uploads a local object to the remote server. `pull <id>`
+downloads one. `sync <id>` compares `UpdatedAt` on both sides and pushes or
+pulls whichever side is newer.
+
+```
+bin/topsailai-data push my-note
+bin/topsailai-data pull my-note
+bin/topsailai-data sync my-note
+```
+
+Flags:
+
+- `--dry-run` reports what would happen without writing anything.
+- `--force` overwrites the newer side with the older one.
+
+Conflict behaviour: `push` refuses when the remote copy is newer
+(`409`-style error); `pull` refuses to overwrite a newer local copy. Use
+`--force` to override.
+
+Timestamp note: the server stamps the remote `UpdatedAt` with the server
+clock, so immediately after a successful `push` the remote timestamp can be
+a few milliseconds newer than the local one. A second `push` (or
+`push --dry-run`) before any further local edit may therefore report
+"remote is newer" even though the content is identical. Edit locally again
+or use `--force` / `sync` to reconcile.
+
+### Limitation: marker file only
+
+`push`, `pull`, and `sync` transfer the mandatory `<id>.md` file only.
+Extra files and sub-directories inside the object are **not** synced; the
+commands still report success. To move a full payload, use the archive
+endpoints (`get-archive` / `put-archive` locally, or the archive API on the
+remote server) instead.
+
+### Errors
+
+- Remote not configured: `push`/`pull`/`sync` fail with a clear error when
+  `TOPSAILAI_DATA_SERVER_URL` is unset.
+- Wrong or missing token: the server answers `401` and the command fails.
+- Unknown object on the remote: `404`.
 
 ## Notes and common pitfalls
 
