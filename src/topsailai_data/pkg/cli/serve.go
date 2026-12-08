@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -14,12 +15,41 @@ import (
 	"github.com/topsailai/topsailai_data/pkg/server"
 )
 
+// envOrDefault returns the value of the named environment variable, or def
+// when the variable is unset or empty.
+func envOrDefault(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+// resolveServeDefaults reads the serve configuration defaults from the
+// environment so a container can configure the server without flags. The
+// max-body default is expressed in megabytes; the byte-level environment
+// variable is converted to MB. Invalid or non-positive values fall back to
+// the 32 MB default.
+func resolveServeDefaults() (addr, token string, maxBodyMB int) {
+	addr = envOrDefault("TOPSAILAI_DATA_SERVER_ADDR", "127.0.0.1:8080")
+	token = os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN")
+	maxBodyMB = 32
+	if raw := os.Getenv("TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			maxBodyMB = n / (1024 * 1024)
+		}
+	}
+	return addr, token, maxBodyMB
+}
+
 // runServe starts the HTTP server.
 func runServe(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("serve")
-	addr := fs.String("addr", "127.0.0.1:8080", "listen address (host:port)")
-	token := fs.String("token", "", "authentication token (empty = no auth)")
-	maxBodyMB := fs.Int("max-body", 100, "maximum request body size in MB")
+	// Environment variables provide defaults so a container can configure the
+	// server purely through the environment; explicit flags override them.
+	addrDefault, tokenDefault, maxBodyMBDefault := resolveServeDefaults()
+	addr := fs.String("addr", addrDefault, "listen address (host:port)")
+	token := fs.String("token", tokenDefault, "authentication token (empty = no auth)")
+	maxBodyMB := fs.Int("max-body", maxBodyMBDefault, "maximum request body size in MB")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

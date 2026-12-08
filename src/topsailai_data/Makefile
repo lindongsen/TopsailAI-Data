@@ -84,15 +84,42 @@ install: build
 	@mkdir -p $(INSTALL_DIR)
 	cp $(BIN) $(INSTALL_DIR)/$(BINARY_NAME)
 
+# Container image configuration. IMAGE_NAME/IMAGE_TAG override the image
+# coordinates; DEPLOY_HOST is required by the deploy target and is never
+# hardcoded so the project carries no site-specific value.
+IMAGE_NAME ?= topsailai-data
+IMAGE_TAG ?= latest
+DEPLOY_HOST ?=
+
+# Build the server container image from docker/Dockerfile.
+.PHONY: docker-build
+docker-build:
+	docker build -f docker/Dockerfile -t $(IMAGE_NAME):$(IMAGE_TAG) \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg COMMIT=$(COMMIT) \
+		--build-arg BUILD_DATE=$(BUILD_DATE) \
+		.
+
+# Run the server container locally. Set TOPSAILAI_DATA_SERVER_TOKEN in the
+# environment; the store is persisted in a named volume.
+.PHONY: docker-run
+docker-run:
+	docker run --rm -p 8080:8080 \
+		-e TOPSAILAI_DATA_SERVER_TOKEN \
+		-v topsailai-data-store:/data \
+		$(IMAGE_NAME):$(IMAGE_TAG)
+
 # Show help
 .PHONY: help
 help:
 	@echo "Available targets:"
-	@echo "  build   - Compile the CLI binary to bin/topsailai-data"
-	@echo "  test    - Run go test ./... -count=1"
-	@echo "  vet     - Run go vet ./..."
-	@echo "  fmt     - Run go fmt ./..."
-	@echo "  clean   - Remove bin/ and clear test cache"
-	@echo "  run     - Build and run the CLI (use ARGS=...)"
-	@echo "  install - Install binary to \$$(GOPATH)/bin"
-	@echo "  help    - Show this help message"
+	@echo "  build        - Compile the CLI binary to bin/topsailai-data"
+	@echo "  test         - Run go test ./... -count=1"
+	@echo "  vet          - Run go vet ./..."
+	@echo "  fmt          - Run go fmt ./..."
+	@echo "  clean        - Remove bin/ and clear test cache"
+	@echo "  run          - Build and run the CLI (use ARGS=...)"
+	@echo "  install      - Install binary to \$$(GOPATH)/bin"
+	@echo "  docker-build - Build the server container image"
+	@echo "  docker-run   - Run the server container locally"
+	@echo "  help         - Show this help message"

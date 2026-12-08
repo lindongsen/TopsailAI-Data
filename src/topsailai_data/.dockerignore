@@ -1,0 +1,22 @@
+# Version control and local state
+.git
+.gitignore
+.topsailai
+
+# Build and test artifacts
+bin
+bdd.test
+.tmp
+.task
+
+# Documentation, tests, and project metadata are not needed to build the binary
+docs
+tests
+issues
+skills
+project.yaml
+Makefile
+docker
+*.md
+LEARN.md
+MEMORY.md
