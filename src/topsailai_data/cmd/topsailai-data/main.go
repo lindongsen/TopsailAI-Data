@@ -26,19 +26,48 @@ func main() {
 // Tests replace these with stubs or fakes to exercise error paths without
 // building a real manager.
 type dependencies struct {
-	loadConfig  func() (*config.Config, error)
-	newManager  func(*config.Config) (*manager.Manager, error)
-	newBackend  func(*manager.Manager) backend.Backend
-	runCLI      func(context.Context, backend.Backend, []string) error
+	loadConfig       func() (*config.Config, error)
+	newManager       func(*config.Config) (*manager.Manager, error)
+	newBackend       func(*manager.Manager) backend.Backend
+	newRemoteBackend func(string, string) backend.Backend
+	runCLI           func(context.Context, backend.Backend, []string) error
 }
 
 func realDependencies() dependencies {
 	return dependencies{
-		loadConfig: config.Load,
-		newManager: manager.New,
-		newBackend: backend.NewLocalBackend,
-		runCLI:     cli.Run,
+		loadConfig:       config.Load,
+		newManager:       manager.New,
+		newBackend:       backend.NewLocalBackend,
+		newRemoteBackend: backend.NewHTTPBackend,
+		runCLI:           cli.Run,
 	}
+}
+
+// localOnlyCommands must always run against the local store even when remote
+// mode is configured. "serve" exposes the local store, and push, pull, and sync
+// treat the local store as one side of the transfer while reaching the peer
+// through TOPSAILAI_DATA_SERVER_URL themselves. Routing them through the HTTP
+// backend would make them compare the remote store with itself.
+var localOnlyCommands = map[string]bool{
+	"serve": true,
+	"push":  true,
+	"pull":  true,
+	"sync":  true,
+}
+
+// selectBackend applies the configured backend selection rule: when
+// TOPSAILAI_DATA_SERVER_URL is set, commands operate on the remote server
+// through the HTTP backend; otherwise, and for local-only commands, the local
+// backend is used.
+func selectBackend(args []string, local backend.Backend, newRemote func(string, string) backend.Backend) backend.Backend {
+	if len(args) == 0 || newRemote == nil || localOnlyCommands[args[0]] {
+		return local
+	}
+	serverURL := os.Getenv("TOPSAILAI_DATA_SERVER_URL")
+	if serverURL == "" {
+		return local
+	}
+	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"))
 }
 
 // run loads configuration, initializes the manager, and dispatches the CLI.
@@ -71,7 +100,7 @@ func run(args []string, deps dependencies) int {
 		_ = mgr.Close()
 	}()
 
-	b := deps.newBackend(mgr)
+	b := selectBackend(args, deps.newBackend(mgr), deps.newRemoteBackend)
 	if err := deps.runCLI(context.Background(), b, args); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
