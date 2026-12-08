@@ -1,8 +1,11 @@
 package bdd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"os"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -30,6 +33,9 @@ func registerSyncSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the remote server URL is not configured$`, remoteServerURLNotConfigured)
 	ctx.Step(`^the command should succeed$`, commandShouldSucceed)
 	ctx.Step(`^the command should fail$`, commandShouldFail)
+	ctx.Step(`^the remote object "([^"]+)" markdown should equal the local markdown$`, remoteMarkdownShouldEqualLocal)
+	ctx.Step(`^I remove the local object "([^"]+)" completely$`, removeLocalObjectCompletely)
+	ctx.Step(`^the local object "([^"]+)" markdown should equal fixture "([^"]+)"$`, localMarkdownShouldEqualFixture)
 }
 
 // setServerToken records the token the scenario's server will require. The
@@ -240,6 +246,93 @@ func commandShouldFail(ctx context.Context) error {
 	}
 	if state.result.code == 0 {
 		return fmt.Errorf("command unexpectedly succeeded: stdout=%q", state.result.stdout)
+	}
+	return nil
+}
+// localMarkdownBytes reads an object's mandatory markdown file from the local
+// store through the CLI "get" command, which preserves raw bytes.
+func localMarkdownBytes(ctx context.Context, state *scenarioContext, name string) ([]byte, error) {
+	runCLI(ctx, state, []string{"get", name, name + ".md"}, strings.NewReader(""))
+	if state.result.code != 0 {
+		return nil, fmt.Errorf("get local markdown %s: code %d stderr=%q", name, state.result.code, state.result.stderr)
+	}
+	return state.result.stdout, nil
+}
+
+// remoteMarkdownBytes reads an object's mandatory markdown file from the remote
+// server over HTTP. The data endpoint streams raw bytes, so the response body is
+// directly comparable with the local file.
+func remoteMarkdownBytes(state *scenarioContext, name string) ([]byte, error) {
+	status, body, err := httpRequest(state, http.MethodGet, "/api/v1/objects/"+name+"/data/"+name+".md", nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("get remote markdown %s: status %d body %s", name, status, body)
+	}
+	return body, nil
+}
+
+// remoteMarkdownShouldEqualLocal asserts the remote copy of the mandatory
+// markdown file is byte-identical to the local copy, proving push transfers the
+// payload without altering it.
+func remoteMarkdownShouldEqualLocal(ctx context.Context, name string) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	local, err := localMarkdownBytes(ctx, state, name)
+	if err != nil {
+		return err
+	}
+	remote, err := remoteMarkdownBytes(state, name)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(local, remote) {
+		return fmt.Errorf("remote markdown for %q differs from local: local=%d bytes remote=%d bytes\nlocal=%q\nremote=%q",
+			name, len(local), len(remote), local, remote)
+	}
+	return nil
+}
+
+// removeLocalObjectCompletely deletes the local object twice so the payload is
+// removed and the record reaches the terminal ceased state, leaving no active
+// local copy for a subsequent pull to update.
+func removeLocalObjectCompletely(ctx context.Context, name string) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	runCLI(ctx, state, []string{"delete", name}, strings.NewReader(""))
+	if state.result.code != 0 {
+		return fmt.Errorf("first delete %s failed: code %d stderr=%q", name, state.result.code, state.result.stderr)
+	}
+	runCLI(ctx, state, []string{"delete", name}, strings.NewReader(""))
+	if state.result.code != 0 {
+		return fmt.Errorf("second delete %s failed: code %d stderr=%q", name, state.result.code, state.result.stderr)
+	}
+	return nil
+}
+
+// localMarkdownShouldEqualFixture asserts the local mandatory markdown file is
+// byte-identical to the named fixture, proving pull restores the payload exactly.
+func localMarkdownShouldEqualFixture(ctx context.Context, name, fixture string) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	local, err := localMarkdownBytes(ctx, state, name)
+	if err != nil {
+		return err
+	}
+	want, err := os.ReadFile(fixturePath(state, fixture))
+	if err != nil {
+		return fmt.Errorf("read fixture %q: %w", fixture, err)
+	}
+	if !bytes.Equal(local, want) {
+		return fmt.Errorf("local markdown for %q differs from fixture %q: local=%d bytes fixture=%d bytes\nlocal=%q\nfixture=%q",
+			name, fixture, len(local), len(want), local, want)
 	}
 	return nil
 }

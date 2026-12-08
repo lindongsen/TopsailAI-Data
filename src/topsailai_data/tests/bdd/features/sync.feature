@@ -61,3 +61,16 @@ Feature: Push, Pull, and Sync Commands
     When I push object "unconfigured-test" to remote
     Then the command should fail
     And the error should contain "remote server not configured"
+  Scenario: Pushed markdown round-trips to the remote byte for byte
+    Given I create object "roundtrip-push" from fixture "markdown/valid.md" with description "Round trip push"
+    When I push object "roundtrip-push" to remote
+    Then the command should succeed
+    And the remote object "roundtrip-push" markdown should equal the local markdown
+
+  Scenario: Pulled markdown round-trips into a fresh local store byte for byte
+    Given I create object "roundtrip-pull" from fixture "markdown/valid.md" with description "Round trip pull"
+    And I push object "roundtrip-pull" to remote
+    And I remove the local object "roundtrip-pull" completely
+    When I pull object "roundtrip-pull" from remote
+    Then the command should succeed
+    And the local object "roundtrip-pull" markdown should equal fixture "markdown/valid.md"
