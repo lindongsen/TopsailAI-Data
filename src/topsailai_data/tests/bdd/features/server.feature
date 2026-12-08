@@ -80,3 +80,17 @@ Feature: HTTP Server
     Given I create object "test-object" via HTTP with description "Test description"
     When I create object "test-object" via HTTP with description "Test description"
     Then the request should fail with status 409
+  Scenario: Remote show lists the payload file tree
+    Given I create object "tree-object" via HTTP with description "Tree description"
+    And I write file "notes/a.md" to object "tree-object" via HTTP with content "nested note"
+    When I run the CLI with "show tree-object"
+    Then the command should succeed
+    And the output should contain "--- folder structure ---"
+    And the output should contain "notes"
+    And the output should contain "a.md"
+
+  Scenario: Remote gc cleans up a creating object
+    Given the server has a creating object "half-made"
+    When I run the CLI with "gc --status creating"
+    Then the command should succeed
+    And the output should contain "cleaned up creating object half-made"
