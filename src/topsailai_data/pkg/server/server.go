@@ -5,6 +5,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,12 +28,12 @@ type Server struct {
 
 // Config holds server configuration.
 type Config struct {
-	Addr            string
-	Token           string
-	MaxBodyBytes    int64
-	ReadTimeout     time.Duration
-	WriteTimeout    time.Duration
-	IdleTimeout     time.Duration
+	Addr         string
+	Token        string
+	MaxBodyBytes int64
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
 }
 
 // DefaultConfig returns default server configuration.
@@ -209,6 +210,7 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 		Description string   `json:"description"`
 		Tags        []string `json:"tags"`
 		Classify    []string `json:"classify"`
+		Data        []byte   `json:"data"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -216,11 +218,16 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	obj, err := s.backend.CreateObject(r.Context(), req.Name, manager.CreateObjectOptions{
+	opts := manager.CreateObjectOptions{
 		Description: req.Description,
 		Tags:        req.Tags,
 		Classify:    req.Classify,
-	})
+	}
+	if len(req.Data) > 0 {
+		opts.Data = bytes.NewReader(req.Data)
+	}
+
+	obj, err := s.backend.CreateObject(r.Context(), req.Name, opts)
 	if err != nil {
 		s.errorResponse(w, http.StatusInternalServerError, err.Error())
 		return

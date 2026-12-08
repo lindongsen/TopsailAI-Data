@@ -13,6 +13,7 @@ import (
 
 	"github.com/topsailai/topsailai_data/pkg/adapters"
 	"github.com/topsailai/topsailai_data/pkg/config"
+	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
@@ -61,6 +62,9 @@ func (b *HTTPBackend) decodeResponse(resp *http.Response, target interface{}) er
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
 			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("%w: %s", apperrors.ErrObjectNotFound, errResp.Message)
 		}
 		return fmt.Errorf("HTTP %d: %s", errResp.Code, errResp.Message)
 	}
@@ -556,6 +560,7 @@ func (b *HTTPBackend) Root() string {
 	// Remote backend has no local root
 	return ""
 }
+
 // Configuration
 
 func (b *HTTPBackend) Config() *config.Config {

@@ -2,14 +2,16 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/topsailai/topsailai_data/pkg/backend"
+	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
@@ -63,6 +65,8 @@ func runPush(ctx context.Context, b backend.Backend, args []string) error {
 			return nil
 		}
 		return pushObject(ctx, b, remoteBackend, localObj)
+	} else if remoteObj.UpdatedAt.After(localObj.UpdatedAt) {
+		return fmt.Errorf("push: remote is newer than local for object %s; use --force to override", id)
 	} else {
 		fmt.Printf("object %s is up to date on remote server\n", id)
 		return nil
@@ -210,7 +214,10 @@ func runSync(ctx context.Context, b backend.Backend, args []string) error {
 		return nil
 	}
 }
-// pushObject pushes a local object to the remote server.
+
+// pushObject pushes a local object to the remote server. If the object does
+// not exist on the remote it is created; if it already exists the remote copy
+// is updated in place (markdown content, description, and tags).
 func pushObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
 	// Get the object's markdown content
 	markdownReader, err := local.ReadActualFile(ctx, obj.ID, string(obj.ID)+".md")
@@ -225,16 +232,65 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		return fmt.Errorf("push: read markdown content: %w", err)
 	}
 
-	// Create the object on remote
-	_, err = remote.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
-		Description: obj.Description,
-		Tags:        obj.Tags,
-		Data:        strings.NewReader(string(markdown)),
-	})
+	// Determine whether the object already exists on the remote.
+	remoteObj, err := remote.GetObject(ctx, obj.ID, false)
 	if err != nil {
-		return fmt.Errorf("push: create remote object: %w", err)
+		if !isObjectNotFoundError(err) {
+			return fmt.Errorf("push: get remote object: %w", err)
+		}
+		// Object does not exist on remote: create it. The manager requires a
+		// tar archive containing the mandatory {id}.md file.
+		_, err = remote.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
+			Description: obj.Description,
+			Tags:        obj.Tags,
+			Data:        tarBytes(string(obj.ID)+".md", markdown),
+		})
+		if err != nil {
+			return fmt.Errorf("push: create remote object: %w", err)
+		}
+		return nil
 	}
 
+	// Object exists on remote: update it in place.
+	if err := remote.WriteActualFile(ctx, obj.ID, string(obj.ID)+".md", bytes.NewReader(markdown)); err != nil {
+		return fmt.Errorf("push: write remote markdown: %w", err)
+	}
+	desc := obj.Description
+	if _, err := remote.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{Description: &desc}); err != nil {
+		return fmt.Errorf("push: update remote description: %w", err)
+	}
+	if err := syncTags(ctx, remote, obj.ID, remoteObj.Tags, obj.Tags); err != nil {
+		return fmt.Errorf("push: sync remote tags: %w", err)
+	}
+	return nil
+}
+
+// syncTags reconciles the remote object's tags to match the desired set: tags
+// present on the remote but not desired are removed, and desired tags missing
+// from the remote are added.
+func syncTags(ctx context.Context, remote backend.Backend, id models.ObjectID, current, desired []string) error {
+	desiredSet := make(map[string]bool, len(desired))
+	for _, t := range desired {
+		desiredSet[t] = true
+	}
+	currentSet := make(map[string]bool, len(current))
+	for _, t := range current {
+		currentSet[t] = true
+	}
+	for _, t := range current {
+		if !desiredSet[t] {
+			if err := remote.RemoveTag(ctx, id, t); err != nil {
+				return err
+			}
+		}
+	}
+	for _, t := range desired {
+		if !currentSet[t] {
+			if err := remote.AddTag(ctx, id, t); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -257,7 +313,7 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 	_, err = local.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
 		Description: obj.Description,
 		Tags:        obj.Tags,
-		Data:        strings.NewReader(string(markdown)),
+		Data:        tarBytes(string(obj.ID)+".md", markdown),
 	})
 	if err != nil {
 		return fmt.Errorf("pull: create local object: %w", err)
@@ -279,8 +335,7 @@ func getRemoteBackend() backend.Backend {
 
 // isObjectNotFoundError checks if an error is an object not found error.
 func isObjectNotFoundError(err error) bool {
-	return err != nil && (err.Error() == "object not found" || 
-		len(err.Error()) > 15 && err.Error()[:15] == "object not found")
+	return errors.Is(err, apperrors.ErrObjectNotFound)
 }
 
 // formatTimestamp formats a time for display.
