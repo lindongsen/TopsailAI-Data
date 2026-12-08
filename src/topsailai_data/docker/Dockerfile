@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # topsailai-data server container image.
 #
 # Build:   docker build -f docker/Dockerfile -t topsailai-data:latest .
@@ -12,10 +10,22 @@
 # TOPSAILAI_DATA_SERVER_TOKEN to require authentication; without it the server
 # accepts unauthenticated requests, so always set a token for any deployment
 # reachable beyond localhost.
+#
+# Base images are configurable so environments behind a registry mirror can
+# build without reaching Docker Hub:
+#   --build-arg BUILDER_IMAGE=<golang-image>
+#   --build-arg RUNTIME_IMAGE=<alpine-image>
+
+ARG BUILDER_IMAGE=golang:1.25-alpine
+ARG RUNTIME_IMAGE=alpine:3.20
 
 # ---- Build stage ----
-FROM golang:1.25-alpine AS builder
+FROM ${BUILDER_IMAGE} AS builder
 WORKDIR /build
+
+# Go module proxy; override with --build-arg for environments behind a mirror.
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 
 # Cache module downloads before copying the source tree.
 COPY go.mod go.sum ./
@@ -30,7 +40,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     -o /topsailai-data ./cmd/topsailai-data
 
 # ---- Runtime stage ----
-FROM alpine:3.20
+FROM ${RUNTIME_IMAGE}
 
 # Run as an unprivileged user; the data directory must be writable by it.
 RUN addgroup -g 10001 -S app \
