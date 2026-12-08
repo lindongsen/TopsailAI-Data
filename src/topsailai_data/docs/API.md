@@ -1,0 +1,558 @@
+# topsailai-data HTTP API Documentation
+
+This document describes the HTTP API for the topsailai-data server.
+
+## Overview
+
+The topsailai-data server exposes a REST API that allows remote clients to interact with the data store. The API is versioned under `/api/v1/`.
+
+## Authentication
+
+All API requests require authentication via a Bearer token. The token is set via the `TOPSAILAI_DATA_SERVER_TOKEN` environment variable on the server and must be provided in the `Authorization` header:
+
+```
+Authorization: Bearer <token>
+```
+
+Requests without a valid token will receive a `401 Unauthorized` response.
+
+## Base URL
+
+```
+http://<server-address>:<port>/api/v1
+```
+
+Default server address: `127.0.0.1:8080`
+
+## Response Format
+
+All responses are JSON. Successful responses have the following structure:
+
+```json
+{
+  "data": { ... },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+Error responses have the following structure:
+
+```json
+{
+  "code": 1001,
+  "message": "Error description",
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+## Error Codes
+
+| HTTP Status | Error Code | Description |
+|-------------|------------|-------------|
+| 400 | 1001 | Invalid request (bad name, invalid tag, etc.) |
+| 401 | 1002 | Unauthorized (missing or invalid token) |
+| 404 | 1003 | Object not found |
+| 409 | 1004 | Object already exists |
+| 409 | 1005 | Object is locked |
+| 413 | 1006 | Request body too large |
+| 500 | 1007 | Internal server error |
+
+## Endpoints
+
+### Objects
+
+#### List Objects
+
+```
+GET /api/v1/objects
+```
+
+Query parameters:
+- `offset` (int): Pagination offset (default: 0)
+- `limit` (int): Maximum number of objects (default: 1000)
+- `tags` (string): Comma-separated list of tags to filter by
+- `include_deleted` (bool): Include deleted objects (default: false)
+
+Response:
+```json
+{
+  "data": {
+    "objects": [
+      {
+        "id": "object-name",
+        "name": "object-name",
+        "path": "2026/1208/1710/object-name",
+        "description": "Object description",
+        "tags": ["tag1", "tag2"],
+        "status": "active",
+        "schema_version": 2,
+        "created_at": "2026-12-08T17:10:00Z",
+        "updated_at": "2026-12-08T17:10:00Z",
+        "data_ref": "2026/1208/1710/object-name"
+      }
+    ],
+    "total": 1
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Get Object
+
+```
+GET /api/v1/objects/{id}
+```
+
+Query parameters:
+- `include_deleted` (bool): Include deleted objects (default: false)
+
+Response:
+```json
+{
+  "data": {
+    "id": "object-name",
+    "name": "object-name",
+    "path": "2026/1208/1710/object-name",
+    "description": "Object description",
+    "tags": ["tag1", "tag2"],
+    "status": "active",
+    "schema_version": 2,
+    "created_at": "2026-12-08T17:10:00Z",
+    "updated_at": "2026-12-08T17:10:00Z",
+    "data_ref": "2026/1208/1710/object-name"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Create Object
+
+```
+POST /api/v1/objects
+```
+
+Request body (multipart/form-data):
+- `name` (string): Object name (required)
+- `description` (string): Object description (required)
+- `tags` (string): Comma-separated list of tags (optional)
+- `classify` (string): Slash-separated classify path (optional)
+- `data` (file): Markdown content (required)
+
+Response:
+```json
+{
+  "data": {
+    "id": "object-name",
+    "name": "object-name",
+    "path": "2026/1208/1710/object-name",
+    "description": "Object description",
+    "tags": ["tag1", "tag2"],
+    "status": "active",
+    "schema_version": 2,
+    "created_at": "2026-12-08T17:10:00Z",
+    "updated_at": "2026-12-08T17:10:00Z",
+    "data_ref": "2026/1208/1710/object-name"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Update Object
+
+```
+PUT /api/v1/objects/{id}
+```
+
+Request body (JSON):
+```json
+{
+  "description": "New description"
+}
+```
+
+Response:
+```json
+{
+  "data": {
+    "id": "object-name",
+    "name": "object-name",
+    "path": "2026/1208/1710/object-name",
+    "description": "New description",
+    "tags": ["tag1", "tag2"],
+    "status": "active",
+    "schema_version": 2,
+    "created_at": "2026-12-08T17:10:00Z",
+    "updated_at": "2026-12-08T17:15:00Z",
+    "data_ref": "2026/1208/1710/object-name"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Delete Object
+
+```
+DELETE /api/v1/objects/{id}
+```
+
+Response:
+```json
+{
+  "data": {
+    "message": "object deleted"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Recover Object
+
+```
+POST /api/v1/objects/{id}/recover
+```
+
+Response:
+```json
+{
+  "data": {
+    "message": "object recovered"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Move Object
+
+```
+POST /api/v1/objects/{id}/move
+```
+
+Request body (JSON):
+```json
+{
+  "classify": ["new", "classify", "path"]
+}
+```
+
+Response:
+```json
+{
+  "data": {
+    "message": "object moved"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+### Tags
+
+#### Add Tag
+
+```
+POST /api/v1/objects/{id}/tags
+```
+
+Request body (JSON):
+```json
+{
+  "tag": "new-tag"
+}
+```
+
+Response:
+```json
+{
+  "data": {
+    "message": "tag added"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Remove Tag
+
+```
+DELETE /api/v1/objects/{id}/tags/{tag}
+```
+
+Response:
+```json
+{
+  "data": {
+    "message": "tag removed"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+### Search
+
+#### Search Objects
+
+```
+GET /api/v1/search
+```
+
+Query parameters:
+- `q` (string): Search query (required)
+- `offset` (int): Pagination offset (default: 0)
+- `limit` (int): Maximum number of objects (default: 1000)
+- `include_deleted` (bool): Include deleted objects (default: false)
+
+Response:
+```json
+{
+  "data": {
+    "objects": [
+      {
+        "id": "object-name",
+        "name": "object-name",
+        "path": "2026/1208/1710/object-name",
+        "description": "Object description",
+        "tags": ["tag1", "tag2"],
+        "status": "active",
+        "schema_version": 2,
+        "created_at": "2026-12-08T17:10:00Z",
+        "updated_at": "2026-12-08T17:10:00Z",
+        "data_ref": "2026/1208/1710/object-name"
+      }
+    ],
+    "total": 1
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+### Actual Data
+
+#### Read File
+
+```
+GET /api/v1/objects/{id}/files/{path}
+```
+
+Response: Raw file content
+
+#### Write File
+
+```
+PUT /api/v1/objects/{id}/files/{path}
+```
+
+Request body: Raw file content
+
+Response:
+```json
+{
+  "data": {
+    "message": "file written"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Delete File
+
+```
+DELETE /api/v1/objects/{id}/files/{path}
+```
+
+Response:
+```json
+{
+  "data": {
+    "message": "file deleted"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Read Archive
+
+```
+GET /api/v1/objects/{id}/archive
+```
+
+Response: Tar archive of object contents
+
+#### Write Archive
+
+```
+PUT /api/v1/objects/{id}/archive
+```
+
+Request body: Tar archive
+
+Response:
+```json
+{
+  "data": {
+    "message": "archive written"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+### Statistics
+
+#### Get Object Statistics
+
+```
+GET /api/v1/objects/{id}/stat
+```
+
+Response:
+```json
+{
+  "data": {
+    "read_count": 10,
+    "last_read_at": "2026-12-08T17:10:00Z",
+    "write_count": 5,
+    "last_written_at": "2026-12-08T17:15:00Z"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+#### Top Statistics
+
+```
+GET /api/v1/stat/top
+```
+
+Query parameters:
+- `by` (string): Sort by `read`, `write`, or `last_read` (default: `read`)
+- `order` (string): Sort order `asc` or `desc` (default: `desc`)
+- `limit` (int): Maximum number of objects (default: 10)
+- `status` (string): Filter by status `active`, `deleted`, `ceased`, or `all` (default: `active`)
+
+Response:
+```json
+{
+  "data": {
+    "objects": [
+      {
+        "id": "object-name",
+        "read_count": 10,
+        "last_read_at": "2026-12-08T17:10:00Z",
+        "write_count": 5,
+        "last_written_at": "2026-12-08T17:15:00Z"
+      }
+    ]
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+### Garbage Collection
+
+#### Run GC
+
+```
+POST /api/v1/gc
+```
+
+Request body (JSON):
+```json
+{
+  "status": "creating|deleted|ceased",
+  "dry_run": false
+}
+```
+
+Response:
+```json
+{
+  "data": {
+    "message": "gc completed"
+  },
+  "request_id": "req_xxx",
+  "timestamp": 1710000000000
+}
+```
+
+## Rate Limiting
+
+The server does not implement rate limiting. Clients should implement their own rate limiting if needed.
+
+## CORS
+
+The server does not implement CORS. Clients should use a proxy if CORS is needed.
+
+## Examples
+
+### Create an Object
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/v1/objects \
+  -H "Authorization: Bearer your-token" \
+  -F "name=my-object" \
+  -F "description=My object description" \
+  -F "tags=tag1,tag2" \
+  -F "data=@object.md"
+```
+
+### List Objects
+
+```bash
+curl http://127.0.0.1:8080/api/v1/objects \
+  -H "Authorization: Bearer your-token"
+```
+
+### Get Object
+
+```bash
+curl http://127.0.0.1:8080/api/v1/objects/my-object \
+  -H "Authorization: Bearer your-token"
+```
+
+### Search Objects
+
+```bash
+curl "http://127.0.0.1:8080/api/v1/search?q=my-query" \
+  -H "Authorization: Bearer your-token"
+```
+
+### Read File
+
+```bash
+curl http://127.0.0.1:8080/api/v1/objects/my-object/files/object.md \
+  -H "Authorization: Bearer your-token"
+```
+
+### Write File
+
+```bash
+curl -X PUT http://127.0.0.1:8080/api/v1/objects/my-object/files/notes.md \
+  -H "Authorization: Bearer your-token" \
+  -H "Content-Type: text/plain" \
+  -d "File content"
+```
+
+## Security Considerations
+
+1. **Always use HTTPS in production**: The server should be run behind a reverse proxy that provides TLS termination.
+2. **Token security**: Keep the `TOPSAILAI_DATA_SERVER_TOKEN` secret and rotate it regularly.
+3. **Network isolation**: Run the server on a private network or use firewall rules to restrict access.
+4. **Request size limits**: The server enforces a request body size limit (default: 100MB) to prevent abuse.
+
+## Versioning
+
+The API is versioned under `/api/v1/`. Future versions will be available under `/api/v2/`, etc. Clients should use the versioned endpoint to ensure compatibility.
