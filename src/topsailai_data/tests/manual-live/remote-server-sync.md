@@ -1,0 +1,121 @@
+---
+maintainer: AI
+author: DawsonLin
+status: planned-not-executed
+---
+
+# Remote server and sync
+
+Apply [execution rules](README.md). All variants NOT RUN. Destructive scenarios use I/C/F only, never P.
+
+## Intent and goal
+
+Verify that a user who has read only the skill documentation can start a topsailai-data HTTP server, push objects to it, pull objects from it, and synchronize bidirectionally — without reading source code. Every case exercises the public CLI surface (`serve`, `push`, `pull`, `sync`, `show`, `get`, `list`, `gc`) and the documented environment variables (`TOPSAILAI_DATA_SERVER_URL`, `TOPSAILAI_DATA_SERVER_TOKEN`, `TOPSAILAI_DATA_SERVER_ADDR`, `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES`).
+
+## Prerequisites
+
+- Built binary at `bin/topsailai-data` (or installed skill binary).
+- Two isolated roots: `S` (server store) and `C` (client store). Never reuse an existing store.
+- A known token string, e.g. `test-token-abc`.
+- Port selection: use a high port unlikely to conflict, e.g. `127.0.0.1:19800`.
+- All artifacts under `.tmp/manual-live/<run-id>/`.
+
+## Environment setup
+
+```bash
+# Resolve absolute paths before execution
+PROJECT=/absolute/path/to/topsailai_data
+BIN=$PROJECT/bin/topsailai-data
+RUN_ID=$(date +%Y%m%dT%H%M%S)
+BASE=$PROJECT/.tmp/manual-live/$RUN_ID
+mkdir -p "$BASE/server-store" "$BASE/client-store" "$BASE/reports"
+
+# Server environment
+export TOPSAILAI_DATA_ROOT="$BASE/server-store"
+export TOPSAILAI_DATA_SERVER_ADDR="127.0.0.1:19800"
+export TOPSAILAI_DATA_SERVER_TOKEN="test-token-abc"
+
+# Client environment (separate shell or subshell)
+export TOPSAILAI_DATA_ROOT="$BASE/client-store"
+export TOPSAILAI_DATA_SERVER_URL="http://127.0.0.1:19800"
+export TOPSAILAI_DATA_SERVER_TOKEN="test-token-abc"
+```
+
+## Case table
+
+| ID | Priority | Given | When | Then |
+|---|---|---|---|---|
+| RS-01 | P0 I | Fresh server store, no objects | Start server with `serve --addr 127.0.0.1:19800 --token test-token-abc` | Server prints startup line; process stays alive; `GET /api/v1/health` returns `{"code":0,"data":{"status":"ok"},"message":"success"}` |
+| RS-02 | P0 I | Server running, client store has object `hello` with description and tag | `push hello` | Prints `pushed object hello to remote server`; exit 0 |
+| RS-03 | P0 I | Object `hello` pushed to remote | `show hello` in client mode (SERVER_URL set) | Displays full metadata, markdown content, and folder structure; status `active` |
+| RS-04 | P0 I | Object `hello` exists on remote; client store is fresh/empty | `pull hello` | Prints `pulled object hello from remote server`; exit 0 |
+| RS-05 | P0 I | Object `hello` pulled into fresh client store | `get hello hello.md` | Outputs exact markdown bytes that were pushed; byte-for-byte match |
+| RS-06 | P0 I | Object `hello` exists on both local and remote with same content | `sync hello` | Prints `pulled object hello from remote server` (or push direction); exit 0; no data loss |
+| RS-07 | P1 I | Object `hello` on remote; local copy is newer (edited after push) | `push hello --dry-run` | Prints `would push object hello to remote server (local is newer)`; exit 0; remote unchanged |
+| RS-08 | P1 I | Object `hello` on remote; local copy is older | `push hello` | Succeeds or reports conflict per timestamp rule; exit 0 or clear error |
+| RS-09 | P1 I | Object `hello` on remote; local copy is older | `push hello --force` | Overwrites remote with local version; exit 0 |
+| RS-10 | P0 I | No `TOPSAILAI_DATA_SERVER_URL` set | `push hello` | Non-zero exit; error message mentions server not configured or object not found locally |
+| RS-11 | P0 I | Server running; wrong token | `push hello` with `TOPSAILAI_DATA_SERVER_TOKEN=wrong` | Non-zero exit; error contains `HTTP 401` and `invalid token` |
+| RS-12 | P0 I | Server running; correct token; object does not exist on remote | `pull nosuch` | Non-zero exit; error contains `object not found` |
+| RS-13 | P1 I | Server running; no creating objects | `gc --status creating` in client mode | Prints `no creating objects to gc`; exit 0 |
+| RS-14 | P1 I | Server running; object with extra files in payload | `show hello` in client mode | Folder structure lists all payload files, not just `<id>.md` |
+| RS-15 | P1 I | Server running; object pushed | `list` in client mode | Shows the pulled object with correct metadata, tags, and timestamps |
+| RS-16 | P2 I | Server running; object on remote | `get-archive hello` | Outputs valid tar archive containing `<id>.md` |
+| RS-17 | P2 I | Server running; object on remote | `put hello extra.txt --from ./extra.txt` | Writes file to remote object; subsequent `show` lists it |
+| RS-18 | P1 I | Server store and client store both have object with different content | `sync hello` | Selects direction by timestamp; newer version wins; exit 0 |
+| RS-19 | P2 I | Server running | `serve --help` | Prints usage including `--addr`, `--token`, `--max-body` flags |
+| RS-20 | P1 I | Client mode; object exists locally only | `push hello` then immediately `push hello` again | Second push may report `remote is newer` due to server clock; documented behavior, not a defect |
+
+## Execution procedure
+
+1. **Start server** (background, separate terminal or process):
+   ```bash
+   cd $PROJECT
+   TOPSAILAI_DATA_ROOT="$BASE/server-store" \
+   bin/topsailai-data serve --addr 127.0.0.1:19800 --token test-token-abc &
+   SERVER_PID=$!
+   ```
+   Wait for readiness by polling health endpoint.
+
+2. **Create test object in client store**:
+   ```bash
+   echo '# Hello' | TOPSAILAI_DATA_ROOT="$BASE/client-store" \
+     bin/topsailai-data create hello --description "A hello object" --tag quickstart
+   ```
+
+3. **Execute each case** in order. Record exact command, stdout, stderr, exit code, and elapsed time for every invocation.
+
+4. **Verify round-trip** (RS-05): after pull, compare `get hello hello.md` output against the original fixture bytes.
+
+5. **Cleanup**: kill server by exact PID (`kill $SERVER_PID`), remove `$BASE`, verify no orphan processes.
+
+## Evidence template
+
+For each case record:
+
+```
+Case: RS-XX
+Command: <exact argv>
+CWD: <absolute path>
+Env overrides: <sanitized list>
+Exit code: <n>
+Stdout: <path or inline>
+Stderr: <path or inline>
+Elapsed: <seconds>
+Outcome: PASS / FAIL / BLOCKED / NOT APPLICABLE
+Notes: <observations>
+```
+
+## Known limitations (documented, not defects)
+
+- **Marker-file-only sync**: `push`/`pull`/`sync` transfer only the `<id>.md` main file. Additional payload files (subdirectories, attachments) are not synchronized. Use `get-archive`/`put-archive` for full payload transfer. See `issues/issue-push-pull-marker-file-only.md`.
+- **Server clock timestamp**: after a successful push, the server stamps remote `UpdatedAt` with the server clock. An immediate re-push may report "remote is newer" even when content is identical. Workaround: edit locally again, or use `--force` / `sync`.
+- **Placeholder methods**: `HTTPBackend.ListDeletedObjects` and `ListCeasedObjects` return empty slices. Deleted/ceased objects are not visible in remote list/search.
+
+## Acceptance criteria
+
+- All P0 cases PASS.
+- All P1 cases PASS or have explicit disposition.
+- RS-05 byte-for-byte round-trip verified.
+- No orphan server processes after cleanup.
+- No modification to any store outside `$BASE`.
