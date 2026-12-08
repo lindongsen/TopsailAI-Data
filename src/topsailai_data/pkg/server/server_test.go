@@ -1,0 +1,379 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/topsailai/topsailai_data/pkg/adapters"
+	"github.com/topsailai/topsailai_data/pkg/config"
+	"github.com/topsailai/topsailai_data/pkg/manager"
+	"github.com/topsailai/topsailai_data/pkg/models"
+)
+
+// mockBackend implements backend.Backend for testing.
+type mockBackend struct{}
+
+func (m *mockBackend) CreateObject(ctx context.Context, name string, opts manager.CreateObjectOptions) (*models.Object, error) {
+	return &models.Object{ID: models.ObjectID(name), Name: name}, nil
+}
+
+func (m *mockBackend) GetObject(ctx context.Context, id models.ObjectID, includeDeleted bool) (*models.Object, error) {
+	if id == "notfound" {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return &models.Object{ID: id, Name: string(id)}, nil
+}
+
+func (m *mockBackend) UpdateObject(ctx context.Context, id models.ObjectID, opts manager.UpdateObjectOptions) (*models.Object, error) {
+	return &models.Object{ID: id, Name: string(id)}, nil
+}
+
+func (m *mockBackend) ListObjects(ctx context.Context, opts models.ListOptions) ([]*models.Object, error) {
+	return []*models.Object{}, nil
+}
+
+func (m *mockBackend) SearchObjects(ctx context.Context, terms []string, opts models.ListOptions) ([]*models.Object, error) {
+	return []*models.Object{}, nil
+}
+
+func (m *mockBackend) DeleteObject(ctx context.Context, id models.ObjectID) error {
+	if id == "locked" {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func (m *mockBackend) RestoreObject(ctx context.Context, id models.ObjectID, r io.Reader) error {
+	return nil
+}
+
+func (m *mockBackend) MoveObject(ctx context.Context, id models.ObjectID, classify []string) error {
+	return nil
+}
+
+func (m *mockBackend) AddTag(ctx context.Context, id models.ObjectID, tag string) error {
+	return nil
+}
+
+func (m *mockBackend) RemoveTag(ctx context.Context, id models.ObjectID, tag string) error {
+	return nil
+}
+
+func (m *mockBackend) ReadActualFile(ctx context.Context, id models.ObjectID, filename string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("test content")), nil
+}
+
+func (m *mockBackend) WriteActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
+	return nil
+}
+
+func (m *mockBackend) AppendActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
+	return nil
+}
+
+func (m *mockBackend) WriteActualFileAt(ctx context.Context, id models.ObjectID, filename string, r io.Reader, seek int64, insert bool) error {
+	return nil
+}
+
+func (m *mockBackend) EditActualFile(ctx context.Context, id models.ObjectID, filename string, planner manager.FileEditPlanner) error {
+	return nil
+}
+
+func (m *mockBackend) UpdateActualFile(ctx context.Context, id models.ObjectID, filename string, fn func(existing []byte, exists bool) ([]byte, error)) error {
+	return nil
+}
+
+func (m *mockBackend) ReadActualArchive(ctx context.Context, id models.ObjectID) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("archive data")), nil
+}
+
+func (m *mockBackend) UpdateActualData(ctx context.Context, id models.ObjectID, r io.Reader) error {
+	return nil
+}
+
+func (m *mockBackend) StatActualFile(ctx context.Context, id models.ObjectID, filename string) (adapters.FileInfo, error) {
+	return adapters.FileInfo{}, nil
+}
+
+func (m *mockBackend) ListActualFiles(ctx context.Context, id models.ObjectID) ([]string, error) {
+	return []string{}, nil
+}
+
+func (m *mockBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error {
+	return nil
+}
+
+func (m *mockBackend) GetObjectStat(ctx context.Context, id models.ObjectID) (*models.ObjectStat, error) {
+	return &models.ObjectStat{}, nil
+}
+
+func (m *mockBackend) TopObjectStats(ctx context.Context, opts manager.TopStatsOptions) ([]*manager.ObjectStatEntry, error) {
+	return []*manager.ObjectStatEntry{}, nil
+}
+
+func (m *mockBackend) GCObjects(ctx context.Context, force bool) error {
+	return nil
+}
+
+func (m *mockBackend) ListCreatingObjects(ctx context.Context) ([]*models.Object, error) {
+	return []*models.Object{}, nil
+}
+
+func (m *mockBackend) CleanupCreatingObject(ctx context.Context, id models.ObjectID) error {
+	return nil
+}
+
+func (m *mockBackend) ListDeletedObjects(ctx context.Context) ([]*models.Object, error) {
+	return []*models.Object{}, nil
+}
+
+func (m *mockBackend) Root() string {
+	return "/tmp/test"
+}
+
+func (m *mockBackend) Config() *config.Config {
+	return &config.Config{}
+}
+
+func (m *mockBackend) Close() error {
+	return nil
+}
+
+func TestServer_Authentication(t *testing.T) {
+	tests := []struct {
+		name           string
+		token          string
+		authHeader     string
+		wantStatusCode int
+	}{
+		{
+			name:           "no token configured",
+			token:          "",
+			authHeader:     "",
+			wantStatusCode: http.StatusOK,
+		},
+		{
+			name:           "token configured but no auth header",
+			token:          "secret",
+			authHeader:     "",
+			wantStatusCode: http.StatusUnauthorized,
+		},
+		{
+			name:           "token configured with valid auth",
+			token:          "secret",
+			authHeader:     "Bearer secret",
+			wantStatusCode: http.StatusOK,
+		},
+		{
+			name:           "token configured with invalid auth",
+			token:          "secret",
+			authHeader:     "Bearer wrong",
+			wantStatusCode: http.StatusUnauthorized,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{
+				Addr:         "127.0.0.1:0",
+				Token:        tt.token,
+				MaxBodyBytes: 1024 * 1024,
+			}
+			srv := New(&mockBackend{}, cfg)
+			handler := srv.Handler()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/objects", nil)
+			if tt.authHeader != "" {
+				req.Header.Set("Authorization", tt.authHeader)
+			}
+
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+
+			if w.Code != tt.wantStatusCode {
+				t.Errorf("expected status %d, got %d", tt.wantStatusCode, w.Code)
+			}
+		})
+	}
+}
+
+func TestServer_NotFound(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/notfound", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected status 404, got %d", w.Code)
+	}
+
+	var resp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+
+	if resp["code"] != float64(404) {
+		t.Errorf("expected code 404, got %v", resp["code"])
+	}
+}
+
+func TestServer_Conflict(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/objects/locked", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	// The mock returns an error for "locked" objects
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("expected status 500 for locked object, got %d", w.Code)
+	}
+}
+
+func TestServer_BodySizeLimit(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 10, // Very small limit
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	// Create a request with body larger than the limit
+	largeBody := strings.Repeat("x", 100)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/objects", strings.NewReader(largeBody))
+	req.ContentLength = int64(len(largeBody))
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("expected status 413, got %d", w.Code)
+	}
+}
+
+func TestServer_ListObjects(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", w.Code)
+	}
+
+	var resp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+
+	if resp["code"] != float64(0) {
+		t.Errorf("expected code 0, got %v", resp["code"])
+	}
+}
+
+func TestServer_GetObject(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/objects/test-obj", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", w.Code)
+	}
+
+	var resp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+
+	if resp["code"] != float64(0) {
+		t.Errorf("expected code 0, got %v", resp["code"])
+	}
+}
+
+func TestServer_Search(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/search?q=test", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", w.Code)
+	}
+}
+
+func TestServer_SearchMissingQuery(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/search", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected status 400, got %d", w.Code)
+	}
+}
+
+func TestServer_MethodNotAllowed(t *testing.T) {
+	cfg := &Config{
+		Addr:         "127.0.0.1:0",
+		Token:        "",
+		MaxBodyBytes: 1024 * 1024,
+	}
+	srv := New(&mockBackend{}, cfg)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/objects", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("expected status 405, got %d", w.Code)
+	}
+}
