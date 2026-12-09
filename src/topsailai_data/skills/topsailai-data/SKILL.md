@@ -234,12 +234,24 @@ A setting is resolved from the first source that supplies a non-empty value:
 1. the real process environment;
 2. `./.env.local` in the current working directory;
 3. `./.env` in the current working directory;
-4. the built-in default.
+4. `<executable dir>/.env.local`;
+5. `<executable dir>/.env`;
+6. `<store root>/.env.local`;
+7. `<store root>/.env`;
+8. the built-in default.
 
-`.env.local` therefore overrides `.env`, and a process environment variable
-overrides both. `.env` only fills keys `.env.local` does not define. The dotenv
-files are read from the current working directory only, so a file in a parent
-directory is not discovered. Both files are gitignored.
+`.env.local` therefore overrides `.env` inside one location, and a process
+environment variable overrides every file. `.env` only fills keys `.env.local`
+does not define. The dotenv files are read from three locations in order: the
+current working directory, the directory holding the running executable after
+symlinks are resolved, and the store root. The first location that defines a key
+wins, so a file beside the binary applies even when the command runs from another
+directory. A parent directory is never searched. The store root is resolved only
+after the first two locations are applied, because either may declare
+`TOPSAILAI_DATA_ROOT`; when no source declares it, the built-in default is used
+as the third location. A missing location is skipped and a directory reached
+twice is read once, so the store-root location contributes only for an existing
+store. Both files are gitignored.
 
 `docs/Environment_Variables.md` is the authoritative reference for every
 variable, its default, and whether the current implementation consumes it.
@@ -1180,10 +1192,17 @@ the object's payload archive.
 ## Environment variables
 
 A setting is resolved from the first source that supplies a non-empty value: the
-real process environment, then `./.env.local`, then `./.env`, then the built-in
-default. `.env.local` overrides `.env`, and `.env` only fills keys `.env.local`
-does not define. The dotenv files are read from the current working directory
-only. `docs/Environment_Variables.md` is the authoritative reference.
+real process environment, then `./.env.local`, then `./.env`, then
+`<executable dir>/.env.local`, then `<executable dir>/.env`, then
+`<store root>/.env.local`, then `<store root>/.env`, then the built-in default.
+`.env.local` overrides `.env` inside one location, and `.env` only fills keys
+`.env.local` does not define. The dotenv files are read from three locations in
+order: the current working directory, the directory holding the running
+executable after symlinks are resolved, and the store root. The first location
+that defines a key wins. The store root is resolved only after the first two
+locations are applied, because either may declare `TOPSAILAI_DATA_ROOT`; when no
+source declares it, the built-in default is used as the third location.
+`docs/Environment_Variables.md` is the authoritative reference.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|

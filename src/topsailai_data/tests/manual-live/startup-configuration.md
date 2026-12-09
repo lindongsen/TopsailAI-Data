@@ -14,7 +14,7 @@ Apply [safety, prerequisites and evidence rules](README.md). Expand all variants
 | CFG-02 | P0 I | Synthetic HOME, no root setting, clean cwd | Run list/create | Uses synthetic HOME/.topsailai/data only; no operator-store access |
 | CFG-03 | P0 I | Explicit root plus competing default/sentinel root | Invoke installed skill | Only explicit root used; resolved executable hash matches intended build |
 | CFG-04 | P1 I | Different clean cwds; relative and absolute root settings | Start separate processes | Relative root follows cwd; absolute root stable across cwd changes; stored refs remain relative |
-| CFG-05 | P1 I | Conflicting process env/.env/.env.local | Run precedence variants | Nonempty env wins; the loader applies `.env.local` before `.env`, so `.env.local` overrides `.env` and `.env` only fills keys `.env.local` does not define |
+| CFG-05 | P1 I | Conflicting process env/.env/.env.local across cwd, executable directory, and store root | Run precedence variants | Nonempty env wins; the loader applies `.env.local` before `.env` inside each location, and applies locations in order cwd, executable directory, store root, so the first location defining a key wins |
 | CFG-06 | P1 I | Quotes, spaces, Unicode paths, comments and blank dotenv lines | Load supported dotenv forms | Correct root, no assumed shell expansion; settings apply only to child, no persistent config written |
 | CFG-07 | P0 F | Nonempty unmarked or legacy-marked root | Run list and help | Clear refusal; no implicit migration; existing bytes unchanged; record possible namespace-lock creation |
 | CFG-08 | P0 F | Corrupt/newer/wrong-layout marker; root/object/meta is file or symlink | Initialize each variant | Reject unsafe/incompatible structure; no outside target change |

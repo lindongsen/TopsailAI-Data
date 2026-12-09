@@ -18,14 +18,38 @@ A setting is resolved from the first source that supplies a non-empty value:
 1. The real process environment.
 2. `./.env.local` in the current working directory.
 3. `./.env` in the current working directory.
-4. The built-in default.
+4. `<executable dir>/.env.local`.
+5. `<executable dir>/.env`.
+6. `<store root>/.env.local`.
+7. `<store root>/.env`.
+8. The built-in default.
 
-`.env.local` therefore overrides `.env`, and a process environment variable
-overrides both. `.env` only fills keys that `.env.local` does not define.
+`.env.local` therefore overrides `.env` inside one location, and a process
+environment variable overrides every file. `.env` only fills keys that
+`.env.local` does not define.
 
-The dotenv files are read from the current working directory only. A file in a
-parent directory is not discovered, so the working directory of the invocation
-decides which dotenv files apply.
+The dotenv files are read from three locations in order: the current working
+directory, the directory holding the running executable, and the store root.
+The first location that defines a key wins, so a working-directory file beats an
+executable-directory file, which beats a store-root file. A parent directory is
+never searched, so the invocation directory decides which working-directory
+files apply.
+
+The executable directory is the directory of the running binary after symlinks
+are resolved, so a symlinked installation reads the dotenv files next to the real
+binary. This makes a store usable from any working directory once its dotenv
+files sit beside the binary.
+
+The store root is resolved only after the working directory and the executable
+directory have been applied, because a dotenv file in either of them may declare
+`TOPSAILAI_DATA_ROOT` and thereby select the third location. When no source
+declares the root, the built-in default `${HOME}/.topsailai/data` is used as the
+third location.
+
+A location that does not exist is skipped silently, and a directory that is
+reached twice is read once. The store-root location therefore only contributes
+when the store already exists; a brand-new root is initialized before it can
+carry dotenv files, because a non-empty root without a layout marker is refused.
 
 Both files are listed in `.gitignore` and are never committed.
 
