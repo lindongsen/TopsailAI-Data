@@ -1,12 +1,12 @@
 ---
 maintainer: AI
 author: DawsonLin
-status: planned-not-executed
+status: executed
 ---
 
 # Remote server and sync
 
-Apply [execution rules](README.md). All variants NOT RUN. Destructive scenarios use I/C/F only, never P.
+Apply [execution rules](README.md). All 24 variants (RS-01..RS-24) were executed against a local server and a real remote deployment; see [REPORT.md](REPORT.md) module G and the run `results.jsonl`. Destructive scenarios use I/C/F only, never P.
 
 ## Intent and goal
 
@@ -41,6 +41,28 @@ export TOPSAILAI_DATA_SERVER_URL="http://127.0.0.1:19800"
 export TOPSAILAI_DATA_SERVER_TOKEN="test-token-abc"
 export TOPSAILAI_DATA_SERVER_USER_ID="alice"
 ```
+
+### Per-case environment and server overrides
+
+The case table lists independent Given/When/Then preconditions, so a few cases
+need environment or server overrides that differ from the base client
+environment above. Apply them per case:
+
+- **RS-04 and RS-05 (fresh client store):** pull into a separate fresh root,
+  for example `TOPSAILAI_DATA_ROOT="$BASE/client-fresh"`, so the pull does not
+  collide with the object already present in `$BASE/client-store`.
+- **RS-05 (verify the local copy):** `get` reads the remote whenever
+  `TOPSAILAI_DATA_SERVER_URL` is set. To check the bytes that were pulled into
+  the local store, run `get` with that variable unset:
+  `env -u TOPSAILAI_DATA_SERVER_URL TOPSAILAI_DATA_ROOT="$BASE/client-fresh" "$BIN" get hello hello.md`.
+- **RS-21 (missing space header):** run with `TOPSAILAI_DATA_SERVER_USER_ID`
+  unset: `env -u TOPSAILAI_DATA_SERVER_USER_ID "$BIN" list`.
+- **RS-22 (two spaces):** run the push and list steps with
+  `TOPSAILAI_DATA_SERVER_USER_ID=alice` and `TOPSAILAI_DATA_SERVER_USER_ID=bob`.
+- **RS-23 (no-token server):** the base setup starts one token-bearing server.
+  RS-23 needs a second server started with no token, on a different port and
+  root: `env -u TOPSAILAI_DATA_SERVER_TOKEN TOPSAILAI_DATA_ROOT="$BASE/notoken-store" TOPSAILAI_DATA_SERVER_ADDR="127.0.0.1:19801" "$BIN" serve &`.
+  Its health endpoint stays public (200) while a data request returns 401.
 
 ## Case table
 
