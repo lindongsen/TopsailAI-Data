@@ -2204,3 +2204,110 @@ func TestListRejectsNegativePagination(t *testing.T) {
 		}
 	}
 }
+
+// TestLooksBinary verifies the binary detector used before writing to a
+// terminal. Text must pass, and a sample cut inside a multi-byte rune must not
+// be mistaken for binary content.
+func TestLooksBinary(t *testing.T) {
+	cases := []struct {
+		name   string
+		sample []byte
+		want   bool
+	}{
+		{"empty", nil, false},
+		{"ascii", []byte("plain text\n"), false},
+		{"utf8", []byte("中文内容\n"), false},
+		{"nul byte", []byte("text\x00more"), true},
+		{"png header", []byte("\x89PNG\r\n\x1a\n"), true},
+		{"truncated utf8 tail", []byte("中文"), false},
+		{"invalid utf8", []byte{0xff, 0xfe, 0xfd}, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := looksBinary(tc.sample); got != tc.want {
+				t.Fatalf("looksBinary(%q) = %v, want %v", tc.sample, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestGetRejectsLocalPathAsFilename verifies the second argument is treated as
+// a file name inside the object. A relative local path is looked up inside the
+// object and fails, and an absolute path is rejected outright, so a caller
+// cannot mistake the argument for a destination.
+func TestGetRejectsLocalPathAsFilename(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	createObjectWithFiles(t, ctx, mgr, "gp", map[string]string{"gp.md": "# gp\n"})
+
+	cases := []struct {
+		name     string
+		filename string
+		want     string
+	}{
+		{"relative local path", "./local.md", "object not found"},
+		{"absolute local path", "/tmp/local.md", "must be relative"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Run(ctx, mgr, []string{"get", "gp", tc.filename})
+			if err == nil {
+				t.Fatalf("expected an error for %q", tc.filename)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestGetWritesContentToStdoutOnly verifies get never creates a local file. The
+// content goes to stdout, so a caller that wants a file must redirect.
+func TestGetWritesContentToStdoutOnly(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	createObjectWithFiles(t, ctx, mgr, "gp", map[string]string{"gp.md": "# gp\n"})
+
+	dir := t.TempDir()
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer func() {
+		if err := os.Chdir(oldWD); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	}()
+
+	var buf bytes.Buffer
+	oldStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	os.Stdout = w
+	runErr := Run(ctx, mgr, []string{"get", "gp", "gp.md"})
+	w.Close()
+	os.Stdout = oldStdout
+	if runErr != nil {
+		t.Fatalf("get: %v", runErr)
+	}
+	_, _ = buf.ReadFrom(r)
+
+	if buf.String() != "# gp\n" {
+		t.Fatalf("stdout = %q, want %q", buf.String(), "# gp\n")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("get created %d local entries, want none", len(entries))
+	}
+}
