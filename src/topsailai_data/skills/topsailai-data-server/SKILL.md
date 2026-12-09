@@ -145,19 +145,37 @@ do not set a byte value below one megabyte expecting it to mean "small".
 
 ## Endpoints
 
-The server exposes a small REST surface under `/api/v1/`. `docs/API.md` in the
-project repository is the authoritative reference for request and response
-fields, error codes, and examples.
+The server exposes a small REST surface under `/api/v1/`. Every route it
+registers is listed below; a path not listed returns `404`.
 
-| Path | Purpose |
-|------|---------|
-| `GET /api/v1/health` | Public liveness probe. Returns `{"status":"ok"}`. No token, no space id. |
-| `/api/v1/objects` | List and create objects. |
-| `/api/v1/objects/` | Per-object operations: get, update, delete, recover, move, tags, actual data, statistics. |
-| `/api/v1/search` | Search objects by name, tag, or classify path. |
-| `/api/v1/gc` | Run garbage collection. |
-| `/api/v1/stats` | Object statistics and top-N rankings. |
-| `/api/v1/creating` | Inspect and clean up objects whose creation was interrupted. |
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/v1/health` | Public liveness probe. Returns `{"status":"ok"}`. No token, no space id. |
+| GET, POST | `/api/v1/objects` | List active objects, or create one. |
+| GET, PUT, DELETE | `/api/v1/objects/{id}` | Get, update the description, or soft-delete. |
+| POST | `/api/v1/objects/{id}/delete` | Finalize a `deleted` object to `ceased`. |
+| POST | `/api/v1/objects/{id}/restore` | Recover a `deleted` object to `active`. |
+| POST | `/api/v1/objects/{id}/move` | Move to a new classify path. |
+| POST | `/api/v1/objects/{id}/tags` | Add a tag. |
+| DELETE | `/api/v1/objects/{id}/tags?tag=<tag>` | Remove a tag. |
+| GET, HEAD, PUT, DELETE | `/api/v1/objects/{id}/data/{path}` | Read, stat, write, or remove one payload file. |
+| GET, PUT | `/api/v1/objects/{id}/archive` | Export or replace the payload as a tar stream. |
+| GET | `/api/v1/objects/{id}/files` | List payload file names. |
+| GET | `/api/v1/objects/{id}/stat` | Read one object's usage statistics. |
+| POST | `/api/v1/objects/{id}/cleanup` | Remove a `creating` object. |
+| GET | `/api/v1/search?q=` | Search objects by name, tag, or classify path. |
+| GET | `/api/v1/stats?by=&order=&limit=` | Rank objects by usage. |
+| POST | `/api/v1/gc?force=` | Sweep ceased objects. |
+| GET | `/api/v1/creating` | List objects whose creation was interrupted. |
+
+Three routes are easy to get wrong, because a plausible spelling does not exist:
+
+- Recovery is `/restore`, not `/recover`.
+- Tag removal takes `?tag=`, not a `/tags/{tag}` path segment.
+- Top statistics is `/stats`, not `/stats/top`.
+
+`docs/API.md` in the project repository is the authoritative reference for
+request and response fields, error codes, and examples.
 
 A successful response carries `code`, `message`, and `data`, with `code` equal
 to `0`:
@@ -174,14 +192,14 @@ rather than a number, so a client must not assume one type for that field:
 {"code":"object_not_found","message":"object not found: <id>"}
 ```
 
-The `request_id` and `timestamp` fields described in `docs/API.md` are not
-emitted by the current server. Do not depend on them.
+There is no `request_id` and no `timestamp` field. Do not depend on them.
 
 Object payloads are serialized with Go field names (`ID`, `Name`, `Path`,
 `Description`, `Tags`, `Status`, `SchemaVersion`, `CreatedAt`, `UpdatedAt`,
-`DeletedAt`, `CeasedAt`, `DataRef`), not the snake_case names shown in
-`docs/API.md`. Read the field names from a live response rather than from the
-document when writing a client.
+`DeletedAt`, `CeasedAt`, `DataRef`). Statistics payloads use snake_case
+(`schema_version`, `read_count`, `last_read_at`, `write_count`,
+`last_written_at`). The two shapes differ, so read the field names from a live
+response when writing a client.
 
 The server does **not** implement rate limiting and does **not** implement
 CORS. A deployment that needs either must put a proxy in front of it.
@@ -192,12 +210,11 @@ The client commands in the `topsailai-data` skill cover normal use. Call the
 API directly only when a client is unavailable, for example from a health
 probe, a script in another language, or a debugging session.
 
-Two request shapes differ from what `docs/API.md` describes, and both were
-verified against a running server:
+Two request shapes are easy to get wrong, and both were verified against a
+running server:
 
-**Create takes JSON, not multipart.** `docs/API.md` documents
-`multipart/form-data`, but the handler decodes a JSON body. A multipart request
-fails with `400 invalid request body`.
+**Create takes JSON, not multipart.** The handler decodes a JSON body, so a
+multipart request fails with `400 invalid request body`.
 
 **The `data` field is a base64-encoded tar archive, not Markdown text.** The
 handler passes the decoded bytes to the archive writer, so raw Markdown fails

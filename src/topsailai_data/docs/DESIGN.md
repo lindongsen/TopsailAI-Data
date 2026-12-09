@@ -598,7 +598,10 @@ project/
 │   ├── manager/
 │   ├── models/
 │   └── objectfs/
-├── skills/topsailai-data/
+├── skills/
+│   ├── README.md
+│   ├── topsailai-data/
+│   └── topsailai-data-server/
 └── tests/bdd/
 ```
 
