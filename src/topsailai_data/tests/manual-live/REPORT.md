@@ -14,12 +14,16 @@ programming_language: go
 
 137 cases were executed against the real compiled CLI: **135 PASS, 2 BLOCKED, 0 FAIL**.
 
-Every number in this report is counted from the `results.jsonl` file of the
-named run directory. A BLOCKED case is never counted as PASS.
+Every number in this report is counted from the `results.jsonl` produced by
+the named run. That file is a temporary run artifact and, per the project's
+temporary-file rule, is removed when the run ends, so the run-directory
+paths in the table below are retained only as run identifiers and are no
+longer readable; the counts in this report are the durable record. A
+BLOCKED case is never counted as PASS.
 
 ## Module results
 
-| Module | Cases | Run directory | PASS | BLOCKED | FAIL | Source file |
+| Module | Cases | Run directory | PASS | BLOCKED | FAIL | Run artifact (cleaned) |
 |---|---|---|---|---|---|---|
 | A startup and configuration | CFG-01..13, CFG-15 | `run-a4` | 14 | 0 | 0 | `.tmp/manual-live/run-a4/reports/results.jsonl` |
 | B objects and discovery | OBJ-01..09 | `run-b1b` | 9 | 0 | 0 | `.tmp/manual-live/run-b1b/reports/results.jsonl` |
@@ -38,7 +42,7 @@ Per-module totals: CFG 14, OBJ 24, FILE 23, LIFE 17, STAT 17, SAFE 18, RS 24.
 
 ## BLOCKED cases
 
-| Case | Priority | Environment | Reason recorded in `results.jsonl` |
+| Case | Priority | Environment | Reason (from the run artifact) |
 |---|---|---|---|
 | SAFE-12 | P2 | I | `cross-OS platform evidence is unavailable on this host` |
 | SAFE-18 | P0 | P | `human acceptance review is required; the same agent cannot certify its own work` |

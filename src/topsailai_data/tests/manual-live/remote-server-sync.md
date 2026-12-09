@@ -6,7 +6,7 @@ status: executed
 
 # Remote server and sync
 
-Apply [execution rules](README.md). All 24 variants (RS-01..RS-24) were executed against a local server and a real remote deployment; see [REPORT.md](REPORT.md) module G and the run `results.jsonl`. Destructive scenarios use I/C/F only, never P.
+Apply [execution rules](README.md). All 24 variants (RS-01..RS-24) were executed against a local server and a real remote deployment; see [REPORT.md](REPORT.md) module G for the conclusions. Destructive scenarios use I/C/F only, never P.
 
 ## Intent and goal
 
