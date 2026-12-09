@@ -365,7 +365,7 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `put` | `put <id> <dest-file> [--from <file\|->]` | Write a single file into the object's actual data. `<dest-file>` is the name inside the object; `--from` accepts a local file or `-` for stdin; when omitted, content is read from stdin. |
 | `put-archive` | `put-archive <id> <archive\|->` | Replace object actual data from a tar archive. Use `-` to read the archive from stdin. |
 | `file` | `file <subcommand> [arguments] --object <id>` | Read, inspect, and edit files inside one data object. Every subcommand requires `--object <id>`. See the file command group section. |
-| `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server that exposes this store over the REST API. Server-only command; runs in the foreground. |
+| `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server. Server-side operation; see the `topsailai-data-server` skill for its flags, authentication, spaces, and deployment. |
 | `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the mandatory `<id>.md` file, the description, and the tags only; extra files, subfolders, and the classify path are not transferred. Fails when the remote copy is newer. |
 | `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. Transfers the same three items only. Reports `up to date locally` instead of failing when the local copy is newer. |
 | `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. The newer side always wins; `--force` applies only when both timestamps are equal. |
@@ -1226,9 +1226,10 @@ source declares it, the built-in default is used as the third location.
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override. `*` disables truncation; `!*` forces it. |
 | `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). It only configures the server; `-t/--target server` is what selects it. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |
-| `TOPSAILAI_DATA_SERVER_ADDR` | no | `127.0.0.1:8080` | Default listen address for `serve`. |
-| `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | `33554432` | Maximum request body size in bytes for the server (32 MiB), converted to whole megabytes by integer division. A value below `1048576` becomes 0 MB and rejects every request that carries a body. |
 | `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as the `X-External-User-Id` header by remote clients. Required when the server runs in multi-space mode; without it the server rejects data requests with `400`. |
+
+`TOPSAILAI_DATA_SERVER_ADDR` and `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` are
+**server** settings and are documented in the `topsailai-data-server` skill.
 
 Variables prefixed with `TOPSAILAI_DATA_ADAPTER_` are passed to adapter factories as adapter-specific settings.
 
@@ -1250,30 +1251,16 @@ TOPSAILAI_DATA_CEASED_RETENTION_DAYS=30
 
 The same binary can act as a server or as a client of another store.
 
-### Starting the server
+### The server is documented separately
 
-`serve` starts an HTTP server that exposes the local store over a REST API.
-It runs in the foreground; stop it with Ctrl+C.
+Starting, configuring, deploying, and operating the server is **not** covered
+here. The `topsailai-data-server` skill owns that subject: the `serve` flags,
+the fail-closed token, the space header, the body limit, the container image,
+health checks, and the operational failure table.
 
-```
-bin/topsailai-data serve --addr 127.0.0.1:8080 --token my-secret-token
-```
-
-- `--addr` defaults to `TOPSAILAI_DATA_SERVER_ADDR` or `127.0.0.1:8080`.
-- `--token` sets the shared secret. Clients must send the same token via
-  `TOPSAILAI_DATA_SERVER_TOKEN`. When a token is set, every request except
-  the public health endpoint must carry it or the server answers `401`.
-- `--max-body` limits request body size in megabytes (default 32).
-
-> **Security note:** the server is **fail-closed** on authentication. If
-> `--token` is empty (and `TOPSAILAI_DATA_SERVER_TOKEN` is unset), the server
-> rejects **every** data request with `401`; there is no anonymous mode. Only
-> the public health endpoint stays reachable. Always set a token for any
-> deployment, including containers.
-
-The full REST API is documented in `docs/API.md` of the project repository.
-You do not need to call it directly; the client commands below cover the
-common operations.
+This skill covers the **client** side only: how to point the CLI at a server
+that is already running, and how to move objects between the local store and
+that server.
 
 ### Pointing the CLI at a remote server
 
@@ -1644,43 +1631,10 @@ therefore cannot be used to preview a push that the real command would refuse.
 
 ### Container deployment
 
-The server can run in a container. The project ships a multi-stage
-`docker/Dockerfile` that builds a static binary and runs it as a non-root
-user on `alpine`, with `/data` as the store volume and a health check on the
-public `/api/v1/health` endpoint.
-
-Build and run from the project root:
-
-```
-make docker-build IMAGE_TAG=latest
-make docker-run IMAGE_TAG=latest DEPLOY_HOST=
-```
-
-Or with plain Docker:
-
-```
-docker build -f docker/Dockerfile -t topsailai-data:latest .
-docker run -d --name topsailai-data \
-  -p 8080:8080 \
-  -e TOPSAILAI_DATA_SERVER_TOKEN=<generated-secret> \
-  -v topsailai-data-store:/data \
-  topsailai-data:latest
-```
-
-Container-relevant facts:
-
-- The container listens on `0.0.0.0:8080` (set via `TOPSAILAI_DATA_SERVER_ADDR`
-  in the image), so publish the port with `-p`.
-- The store lives at `/data` inside the container; mount a named volume there
-  so objects survive container restarts.
-- **Always set `TOPSAILAI_DATA_SERVER_TOKEN`.** The server is fail-closed on
-  authentication (see the security warning above); a container without a token
-  rejects every data request with `401`.
-- The health endpoint `GET /api/v1/health` is public and needs no token, so a
-  load balancer or orchestrator can probe it without credentials.
-- Clients reach the container exactly like any remote server: set
-  `TOPSAILAI_DATA_SERVER_URL` to the container's address and
-  `TOPSAILAI_DATA_SERVER_TOKEN` to the same secret.
+Container deployment of the server is documented in the `topsailai-data-server`
+skill. A client only needs the container's address and token, which are set
+through `TOPSAILAI_DATA_SERVER_URL` and `TOPSAILAI_DATA_SERVER_TOKEN` exactly as
+for any other remote server.
 
 ## Notes and common pitfalls
 
