@@ -12,8 +12,7 @@ programming_language: go
 
 ## Result summary
 
-113 cases were executed against the real compiled CLI: **111 PASS, 2 BLOCKED,
-0 FAIL**.
+137 cases were executed against the real compiled CLI: **135 PASS, 2 BLOCKED, 0 FAIL**.
 
 Every number in this report is counted from the `results.jsonl` file of the
 named run directory. A BLOCKED case is never counted as PASS.
@@ -32,9 +31,10 @@ named run directory. A BLOCKED case is never counted as PASS.
 | F1 safety | SAFE-01..08 | `run-f1full` | 8 | 0 | 0 | `.tmp/manual-live/run-f1full/reports/results.jsonl` |
 | F2 scale | SAFE-09..12 | `run-f2full` | 3 | 1 | 0 | `.tmp/manual-live/run-f2full/reports/results.jsonl` |
 | F3 live acceptance | SAFE-13..18 | `run-f3approved` | 5 | 1 | 0 | `.tmp/manual-live/run-f3approved/reports/results.jsonl` |
-| **Total** | **113** | — | **111** | **2** | **0** | — |
+| G remote server and sync | RS-01..24 | `run-g1` | 24 | 0 | 0 | `.tmp/manual-live/run-g1/reports/results.jsonl` |
+| **Total** | **137** | — | **135** | **2** | **0** | — |
 
-Per-module totals: CFG 14, OBJ 24, FILE 23, LIFE 17, STAT 17, SAFE 18.
+Per-module totals: CFG 14, OBJ 24, FILE 23, LIFE 17, STAT 17, SAFE 18, RS 24.
 
 ## BLOCKED cases
 
