@@ -304,6 +304,11 @@ bin/topsailai-data show hello
 
 ## Commands
 
+Every command accepts `-t/--target local|server` (default `local`). The flag
+selects which store the command operates on; the `TOPSAILAI_DATA_SERVER_*`
+environment variables only describe the server. See
+[Pointing the CLI at a remote server](#pointing-the-cli-at-a-remote-server).
+
 | Command | Usage | Description |
 |---------|-------|-------------|
 | `create` | `create <object> [--classify dir1/dir2/...] [--description <text>] [--tag t1,t2] [--from <file\|archive\|->]` | Create a new object. **Markdown content is required** and must contain the mandatory `<object>.md` file; it can be supplied via `--from` or stdin. **A description is required** and may be provided with `--description` or extracted from the `description` field in the YAML frontmatter of `<object>.md`. If neither source provides a description, the command fails. `--from` accepts a plain file, a tar archive, or `-` for stdin; when omitted, content is read from stdin. If an object with the same name already exists in `ceased` status, the ceased object is purged and the new object is created; `active`, `creating`, and `deleted` objects cause `ErrObjectExists`. |
@@ -1165,7 +1170,7 @@ the object's payload archive.
 | `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit for reading a file whose extension is not whitelisted. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override. `*` disables truncation; `!*` forces it. |
-| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). When set, object commands run against the remote server instead of the local store. |
+| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). It only configures the server; `-t/--target server` is what selects it. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |
 | `TOPSAILAI_DATA_SERVER_ADDR` | no | `127.0.0.1:8080` | Default listen address for `serve`. |
 | `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | `33554432` | Maximum request body size in bytes for the server (32 MiB). |
@@ -1214,15 +1219,25 @@ common operations.
 
 ### Pointing the CLI at a remote server
 
-Set `TOPSAILAI_DATA_SERVER_URL`, the matching token, and your space id, and
-every object command runs against the remote server instead of the local
-store:
+Configuring the server environment only *describes* the server; it does not
+select it. Every command defaults to the local store, and `-t/--target server`
+is what makes it operate on the remote server:
 
 ```
 export TOPSAILAI_DATA_SERVER_URL=http://127.0.0.1:8080
 export TOPSAILAI_DATA_SERVER_TOKEN=my-secret-token
 export TOPSAILAI_DATA_SERVER_USER_ID=alice
+
+bin/topsailai-data list                       # local store
+bin/topsailai-data -t server list             # remote server
+bin/topsailai-data --target server show demo  # remote server
 ```
+
+`-t/--target` accepts `local` or `server` and defaults to `local`. It may
+appear before or after the subcommand, and both `-t server` and `-t=server`
+forms work. Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error
+rather than a silent fallback, so a command that believes it writes to the
+server never writes locally.
 
 `TOPSAILAI_DATA_SERVER_USER_ID` is **required** when the server runs in
 multi-space mode. The CLI sends it as the `X-External-User-Id` header, and the
@@ -1233,7 +1248,8 @@ separators. The token and the space id are unrelated: the token is the global
 admission gate, the space id selects which space you operate on.
 
 `serve`, `push`, `pull`, and `sync` always operate on the local store
-regardless of `TOPSAILAI_DATA_SERVER_URL`.
+regardless of `-t/--target`; they reach the peer through
+`TOPSAILAI_DATA_SERVER_URL` themselves.
 
 ### push, pull, sync
 

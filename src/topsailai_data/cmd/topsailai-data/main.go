@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/cli"
@@ -43,11 +44,17 @@ func realDependencies() dependencies {
 	}
 }
 
-// localOnlyCommands must always run against the local store even when remote
-// mode is configured. "serve" exposes the local store, and push, pull, and sync
-// treat the local store as one side of the transfer while reaching the peer
-// through TOPSAILAI_DATA_SERVER_URL themselves. Routing them through the HTTP
-// backend would make them compare the remote store with itself.
+// Target values accepted by the -t/--target flag.
+const (
+	targetLocal  = "local"
+	targetServer = "server"
+)
+
+// localOnlyCommands must always run against the local store even when -t server
+// is requested. "serve" exposes the local store, and push, pull, and sync treat
+// the local store as one side of the transfer while reaching the peer through
+// TOPSAILAI_DATA_SERVER_URL themselves. Routing them through the HTTP backend
+// would make them compare the remote store with itself.
 var localOnlyCommands = map[string]bool{
 	"serve": true,
 	"push":  true,
@@ -55,19 +62,54 @@ var localOnlyCommands = map[string]bool{
 	"sync":  true,
 }
 
-// selectBackend applies the configured backend selection rule: when
-// TOPSAILAI_DATA_SERVER_URL is set, commands operate on the remote server
-// through the HTTP backend; otherwise, and for local-only commands, the local
-// backend is used.
-func selectBackend(args []string, local backend.Backend, newRemote func(string, string, string) backend.Backend) backend.Backend {
-	if len(args) == 0 || newRemote == nil || localOnlyCommands[args[0]] {
-		return local
+// parseTarget extracts the -t/--target flag from args and returns the selected
+// target together with the remaining arguments. The flag is removed so the CLI
+// dispatcher never sees an option it does not define. The default target is
+// "local": configuring TOPSAILAI_DATA_SERVER_* only describes the server, it
+// does not select it.
+func parseTarget(args []string) (string, []string, error) {
+	target := targetLocal
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		var value string
+		switch {
+		case arg == "-t" || arg == "--target":
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("-t/--target requires a value: %s or %s", targetLocal, targetServer)
+			}
+			i++
+			value = args[i]
+		case strings.HasPrefix(arg, "--target="):
+			value = strings.TrimPrefix(arg, "--target=")
+		case strings.HasPrefix(arg, "-t="):
+			value = strings.TrimPrefix(arg, "-t=")
+		default:
+			rest = append(rest, arg)
+			continue
+		}
+		if value != targetLocal && value != targetServer {
+			return "", nil, fmt.Errorf("invalid -t/--target %q: must be %s or %s", value, targetLocal, targetServer)
+		}
+		target = value
+	}
+	return target, rest, nil
+}
+
+// selectBackend applies the backend selection rule: -t server operates on the
+// remote server through the HTTP backend, while the default -t local and every
+// local-only command use the local backend. Selecting the server without
+// TOPSAILAI_DATA_SERVER_URL is an error rather than a silent fallback, because a
+// command that believes it writes to the server must never write locally.
+func selectBackend(target string, args []string, local backend.Backend, newRemote func(string, string, string) backend.Backend) (backend.Backend, error) {
+	if target != targetServer || len(args) == 0 || newRemote == nil || localOnlyCommands[args[0]] {
+		return local, nil
 	}
 	serverURL := os.Getenv("TOPSAILAI_DATA_SERVER_URL")
 	if serverURL == "" {
-		return local
+		return nil, fmt.Errorf("-t server requires TOPSAILAI_DATA_SERVER_URL to be set")
 	}
-	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"), os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID"))
+	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"), os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID")), nil
 }
 
 // run loads configuration, initializes the manager, and dispatches the CLI.
@@ -77,6 +119,11 @@ func selectBackend(args []string, local backend.Backend, newRemote func(string, 
 // A version request is answered before configuration loading, so querying the
 // build version never fails because of a broken store configuration.
 func run(args []string, deps dependencies) int {
+	target, args, err := parseTarget(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
 	if cli.VersionRequest(args) {
 		if err := cli.PrintVersion(os.Stdout, args); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -100,7 +147,11 @@ func run(args []string, deps dependencies) int {
 		_ = mgr.Close()
 	}()
 
-	b := selectBackend(args, deps.newBackend(mgr), deps.newRemoteBackend)
+	b, err := selectBackend(target, args, deps.newBackend(mgr), deps.newRemoteBackend)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
 	if err := deps.runCLI(context.Background(), b, args); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1

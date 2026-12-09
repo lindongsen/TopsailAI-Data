@@ -36,6 +36,29 @@ X-External-User-Id: <user-id>
 - The space selector is independent of the admission token: a valid token does not substitute for a space, and a space does not grant admission. The two are unrelated.
 - The `GET /api/v1/health` endpoint is public and space-exempt.
 
+## Client Target Selection
+
+The CLI client separates *configuring* a server from *using* it. The
+`TOPSAILAI_DATA_SERVER_URL`, `TOPSAILAI_DATA_SERVER_TOKEN`, and
+`TOPSAILAI_DATA_SERVER_USER_ID` variables only describe the server. A command
+operates on the local store unless it is given `-t/--target server`:
+
+```
+topsailai-data list                        # local store
+topsailai-data -t server list              # remote server
+topsailai-data --target server show demo   # remote server
+```
+
+- `-t/--target` accepts `local` or `server`; the default is `local`.
+- Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` fails instead of
+  silently falling back to the local store.
+- `serve`, `push`, `pull`, and `sync` always operate on the local store and
+  reach the peer through `TOPSAILAI_DATA_SERVER_URL` themselves.
+
+This section describes the client. The server API below is unchanged: it still
+requires the `Authorization` and `X-External-User-Id` headers on every data
+request.
+
 ## Base URL
 
 ```

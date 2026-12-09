@@ -897,9 +897,32 @@ wired into the request path and performs no checks by default.
 | `TOPSAILAI_DATA_SERVER_ADDR` | no | `:8080` | Listen address for `serve`. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared admission token. Unset means fail-closed: all data requests are rejected. |
 | `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | built-in | Maximum request body size. |
-| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server URL for `push`/`pull`/`sync` and the HTTP backend. |
+| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server URL for `push`/`pull`/`sync` and the HTTP backend. It only configures the server; `-t/--target server` selects it. |
 | `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as `X-External-User-Id` by remote clients. Required when talking to a multi-space server. |
 
 A remote client must set `TOPSAILAI_DATA_SERVER_USER_ID` when connecting to a
 multi-space server; without it the server rejects data requests with
 `400 Bad Request`.
+
+### 21.6 Target Selection: Configured Is Not Enabled
+
+The `TOPSAILAI_DATA_SERVER_*` variables describe a server; they do not select
+it. Every command defaults to the local store, and `-t/--target server` is what
+routes it through the HTTP backend. `-t/--target local` is the default and
+explicitly pins a command to the local store even when the server environment is
+fully configured.
+
+`parseTarget` in `cmd/topsailai-data/main.go` extracts the flag before dispatch
+and removes it from the argument list, so no subcommand parser needs to know
+about it. Both `-t server` and `-t=server` forms are accepted, and the flag may
+appear before or after the subcommand. An unknown value, or a missing value, is
+rejected.
+
+Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error rather than a
+silent fallback to local, because a command that believes it writes to the
+server must never write locally.
+
+`serve`, `push`, `pull`, and `sync` remain local-only: they expose or transfer
+the local store and reach the peer through `TOPSAILAI_DATA_SERVER_URL`
+themselves, so the target flag does not change them.
+

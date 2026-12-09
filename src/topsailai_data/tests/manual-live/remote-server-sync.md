@@ -51,18 +51,39 @@ environment above. Apply them per case:
 - **RS-04 and RS-05 (fresh client store):** pull into a separate fresh root,
   for example `TOPSAILAI_DATA_ROOT="$BASE/client-fresh"`, so the pull does not
   collide with the object already present in `$BASE/client-store`.
-- **RS-05 (verify the local copy):** `get` reads the remote whenever
-  `TOPSAILAI_DATA_SERVER_URL` is set. To check the bytes that were pulled into
-  the local store, run `get` with that variable unset:
-  `env -u TOPSAILAI_DATA_SERVER_URL TOPSAILAI_DATA_ROOT="$BASE/client-fresh" "$BIN" get hello hello.md`.
+- **RS-05 (verify the local copy):** `get` without `-t server` reads the local
+  store, so no environment override is needed:
+  `TOPSAILAI_DATA_ROOT="$BASE/client-fresh" "$BIN" get hello hello.md`.
 - **RS-21 (missing space header):** run with `TOPSAILAI_DATA_SERVER_USER_ID`
-  unset: `env -u TOPSAILAI_DATA_SERVER_USER_ID "$BIN" list`.
+  unset: `env -u TOPSAILAI_DATA_SERVER_USER_ID "$BIN" -t server list`.
 - **RS-22 (two spaces):** run the push and list steps with
   `TOPSAILAI_DATA_SERVER_USER_ID=alice` and `TOPSAILAI_DATA_SERVER_USER_ID=bob`.
 - **RS-23 (no-token server):** the base setup starts one token-bearing server.
   RS-23 needs a second server started with no token, on a different port and
   root: `env -u TOPSAILAI_DATA_SERVER_TOKEN TOPSAILAI_DATA_ROOT="$BASE/notoken-store" TOPSAILAI_DATA_SERVER_ADDR="127.0.0.1:19801" "$BIN" serve &`.
   Its health endpoint stays public (200) while a data request returns 401.
+
+### Target selection: remote cases need `-t server`
+
+Configuring `TOPSAILAI_DATA_SERVER_*` only describes the server; it does not
+select it. Every command defaults to the local store, so a case that must
+operate on the remote server passes `-t server` (or `--target server`):
+
+```bash
+"$BIN" -t server show hello
+"$BIN" -t server list
+"$BIN" -t server gc --status creating
+"$BIN" -t server get-archive hello
+"$BIN" -t server put hello extra.txt --from ./extra.txt
+```
+
+The case table below shows each command without the flag for brevity. Add
+`-t server` to these cases: **RS-03, RS-13, RS-14, RS-15, RS-16, RS-17, RS-21,
+and the `list` step of RS-22.**
+
+`push`, `pull`, and `sync` are the exception: they always operate on the local
+store and reach the peer through `TOPSAILAI_DATA_SERVER_URL`, so they take no
+target flag. `serve` is local-only as well.
 
 ## Case table
 

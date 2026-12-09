@@ -94,3 +94,14 @@ Feature: HTTP Server
     When I run the CLI with "gc --status creating"
     Then the command should succeed
     And the output should contain "cleaned up creating object half-made"
+
+  Scenario: Server environment alone does not select the remote store
+    Given I create object "target-object" via HTTP with description "Target description"
+    When I run the CLI with the server configured but no target flag "show target-object"
+    Then the command should fail
+
+  Scenario: The target flag selects the remote store
+    Given I create object "target-object" via HTTP with description "Target description"
+    When I run the CLI with "show target-object"
+    Then the command should succeed
+    And the output should contain "Target description"

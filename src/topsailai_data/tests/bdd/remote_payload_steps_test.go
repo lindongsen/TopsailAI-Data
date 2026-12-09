@@ -21,6 +21,7 @@ import (
 func registerRemotePayloadSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the server has a creating object "([^"]+)"$`, serverHasCreatingObject)
 	ctx.Step(`^I run the CLI with "([^"]*)"$`, runCLIWithArguments)
+	ctx.Step(`^I run the CLI with the server configured but no target flag "([^"]*)"$`, runCLIWithArgumentsNoTarget)
 }
 
 // runCLIWithArguments runs one CLI command line against the scenario store and
@@ -36,6 +37,22 @@ func runCLIWithArguments(ctx context.Context, commandLine string) error {
 		return fmt.Errorf("empty command line")
 	}
 	runCLIWithServer(ctx, state, args, strings.NewReader(""))
+	return nil
+}
+
+// runCLIWithArgumentsNoTarget runs one CLI command line with the server
+// environment configured but without the -t/--target flag, proving that
+// configuration alone does not select the remote store.
+func runCLIWithArgumentsNoTarget(ctx context.Context, commandLine string) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	args := strings.Fields(commandLine)
+	if len(args) == 0 {
+		return fmt.Errorf("empty command line")
+	}
+	runCLIWithServerEnv(ctx, state, args, strings.NewReader(""))
 	return nil
 }
 

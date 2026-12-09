@@ -133,6 +133,20 @@ func baseEnv(dataRoot string) []string {
 // disabled, the running remote server. The result is stored in state.result so
 // the shared CLI assertion steps work unchanged.
 func runCLIWithServer(ctx context.Context, state *scenarioContext, args []string, input io.Reader) {
+	runCLIWithEnv(ctx, state, args, input, true)
+}
+
+// runCLIWithServerEnv runs the CLI with the server environment configured but
+// without the -t/--target flag, so a scenario can prove that configuration alone
+// does not select the remote store.
+func runCLIWithServerEnv(ctx context.Context, state *scenarioContext, args []string, input io.Reader) {
+	runCLIWithEnv(ctx, state, args, input, false)
+}
+
+// runCLIWithEnv runs the CLI with the scenario environment. When selectTarget is
+// true and a server is active it appends -t server, because configuring the
+// server environment only describes the server and the flag is what selects it.
+func runCLIWithEnv(ctx context.Context, state *scenarioContext, args []string, input io.Reader, selectTarget bool) {
 	env := baseEnv(state.dataRoot)
 	if state.server != nil && !state.disableServer {
 		env = append(env,
@@ -140,6 +154,9 @@ func runCLIWithServer(ctx context.Context, state *scenarioContext, args []string
 			"TOPSAILAI_DATA_SERVER_TOKEN="+state.server.token,
 			"TOPSAILAI_DATA_SERVER_USER_ID="+bddSpaceID,
 		)
+		if selectTarget {
+			args = append(append([]string{}, args...), "--target", "server")
+		}
 	}
 	cmd := exec.Command(suiteBinary, args...)
 	cmd.Env = env
