@@ -43,10 +43,15 @@ func Run(ctx context.Context, b backend.Backend, args []string) error {
 	commands := registeredCommands()
 	for _, cmd := range commands {
 		if cmd.Name == name {
-			for _, a := range args[1:] {
-				if a == "-h" || a == "--help" {
-					fmt.Fprintf(os.Stdout, "Usage: topsailai-data %s\n", cmd.Usage)
-					return nil
+			// The "file" group owns its own -h handling, because each of its
+			// subcommands has different flags. Intercepting -h here would print
+			// the group usage for "file read -h" and hide read's own flags.
+			if cmd.Name != "file" {
+				for _, a := range args[1:] {
+					if a == "-h" || a == "--help" {
+						printCommandUsage(os.Stdout, cmd)
+						return nil
+					}
 				}
 			}
 			return cmd.Run(ctx, b, args[1:])
@@ -117,7 +122,18 @@ func registeredCommands() []Command {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: topsailai-data <command> [arguments]")
+	fmt.Fprintln(w, "Usage: topsailai-data [--target local|server] <command> [arguments]")
+	fmt.Fprintln(w, "       topsailai-data <command> -h     show the flags of one command")
+	fmt.Fprintln(w)
+
+	fmt.Fprintln(w, "Global options:")
+	fmt.Fprintln(w, "  -t, --target <local|server>  which store to operate on (default: local)")
+	fmt.Fprintln(w, "                               local   the local store under TOPSAILAI_DATA_ROOT")
+	fmt.Fprintln(w, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
+	fmt.Fprintln(w, "                               Also accepted as -t=server and --target=server, and")
+	fmt.Fprintln(w, "                               before or after the command name.")
+	fmt.Fprintln(w, "                               serve, push, pull, and sync ignore it and always")
+	fmt.Fprintln(w, "                               use the local store.")
 	fmt.Fprintln(w)
 
 	// Separate commands into regular and server groups
@@ -151,16 +167,81 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  put <id> <dest-file> reads from --from <src-file|-> or from redirected stdin.")
 	fmt.Fprintln(w, "  put-archive <id> <archive> reads the archive from the positional argument (use - for stdin).")
 	fmt.Fprintln(w, "  create reads initial object data from --from <path|-> or from redirected stdin.")
-	fmt.Fprintln(w, "  version or --version prints the build version, commit, and build date.")
+	fmt.Fprintln(w, "  version, -v, and --version print the build version, commit, and build date.")
+	fmt.Fprintln(w, "  Run \"topsailai-data <command> -h\" to see that command's own flags.")
 	fmt.Fprintln(w)
+
 	fmt.Fprintln(w, "Environment variables:")
-	fmt.Fprintln(w, "  TOPSAILAI_DATA_ROOT                  root directory for local storage")
-	fmt.Fprintln(w, "  TOPSAILAI_DATA_METADATA_ADAPTER      metadata adapter name (default: local)")
-	fmt.Fprintln(w, "  TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER   actual-data adapter name (default: local)")
-	fmt.Fprintln(w, "  TOPSAILAI_DATA_READ_LOCK             acquire locks on read operations (default: 0)")
-	fmt.Fprintln(w, "  TOPSAILAI_DATA_INCLUDE_DELETED       include deleted/ceased in list/search (default: false)")
-	fmt.Fprintln(w, "  TOPSAILAI_DATA_CEASED_RETENTION_DAYS retention for ceased metadata (default: 30)")
-	fmt.Fprintln(w, "  TOPSAILAI_DATA_LOG_LEVEL             log level (default: INFO)")
+	for _, row := range [][2]string{
+		{"TOPSAILAI_DATA_ROOT", "local store root (default: ~/.topsailai/data)"},
+		{"TOPSAILAI_DATA_METADATA_ADAPTER", "metadata adapter (default: local)"},
+		{"TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER", "actual-data adapter (default: local)"},
+		{"TOPSAILAI_DATA_READ_LOCK", "lock reads too (default: 0)"},
+		{"TOPSAILAI_DATA_INCLUDE_DELETED", "list/search include deleted (default: false)"},
+		{"TOPSAILAI_DATA_CEASED_RETENTION_DAYS", "ceased retention in days (default: 30)"},
+		{"TOPSAILAI_DATA_TRACK_STAT", "record usage stats (default: true)"},
+		{"TOPSAILAI_DATA_STAT_FLUSH", "stat flush mode, sync or async (default: sync)"},
+		{"TOPSAILAI_DATA_FILE_MAX_BYTES", "file read limit in bytes (default: 30000)"},
+		{"TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT", "extensions never truncated (default: built-in)"},
+		{"TOPSAILAI_DATA_LOG_LEVEL", "log level (default: INFO; not applied yet)"},
+		{"TOPSAILAI_DATA_SERVER_ADDR", "serve listen address (default: 127.0.0.1:8080)"},
+		{"TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES", "serve body limit in bytes (default: 32 MB)"},
+		{"TOPSAILAI_DATA_SERVER_URL", "server base URL used by -t server"},
+		{"TOPSAILAI_DATA_SERVER_TOKEN", "admission token; unset rejects every request"},
+		{"TOPSAILAI_DATA_SERVER_USER_ID", "space id; required on a multi-space server"},
+	} {
+		fmt.Fprintf(w, "  %-45s %s\n", row[0], row[1])
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "  SERVER_URL, SERVER_TOKEN, and SERVER_USER_ID only describe a server;")
+	fmt.Fprintln(w, "  they do not select it. Without -t server every command still operates")
+	fmt.Fprintln(w, "  on the local store.")
+	fmt.Fprintln(w)
+
+	fmt.Fprintln(w, "Environment variable precedence (highest first):")
+	for _, row := range [][2]string{
+		{"1. the real process environment", ""},
+		{"2. ./.env.local", "current working directory"},
+		{"3. ./.env", "current working directory"},
+		{"4. <executable dir>/.env.local", "directory of the running binary"},
+		{"5. <executable dir>/.env", "directory of the running binary"},
+		{"6. <store root>/.env.local", "TOPSAILAI_DATA_ROOT"},
+		{"7. <store root>/.env", "TOPSAILAI_DATA_ROOT"},
+		{"8. built-in defaults", ""},
+	} {
+		if row[1] == "" {
+			fmt.Fprintf(w, "  %s\n", row[0])
+			continue
+		}
+		fmt.Fprintf(w, "  %-30s %s\n", row[0], row[1])
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "  The first source that defines a key wins, so .env.local overrides .env")
+	fmt.Fprintln(w, "  inside one directory and an earlier directory overrides a later one.")
+	fmt.Fprintln(w, "  The store root is resolved after the first two locations, because a")
+	fmt.Fprintln(w, "  dotenv file there may itself declare TOPSAILAI_DATA_ROOT. A directory")
+	fmt.Fprintln(w, "  is read once, and a symlinked binary resolves to its real directory.")
+}
+
+// printCommandUsage writes the help of one command. Every command help repeats
+// the global options, because a reader who runs "topsailai-data list -h" must
+// be able to discover -t/--target without going back to the top-level help.
+// The server group is excluded: serve, push, pull, and sync always use the
+// local store, so advertising a target flag there would be misleading.
+func printCommandUsage(w io.Writer, cmd Command) {
+	fmt.Fprintf(w, "Usage: topsailai-data %s\n", cmd.Usage)
+	if cmd.Group == "server" {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "This command always uses the local store; -t/--target has no effect.")
+		return
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Global options:")
+	fmt.Fprintln(w, "  -t, --target <local|server>  which store to operate on (default: local)")
+	fmt.Fprintln(w, "                               local   the local store under TOPSAILAI_DATA_ROOT")
+	fmt.Fprintln(w, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
+	fmt.Fprintln(w, "                               Also accepted as -t=server and --target=server, and")
+	fmt.Fprintln(w, "                               before or after the command name.")
 }
 
 // newFlagSet creates a flag set with common settings for a subcommand.

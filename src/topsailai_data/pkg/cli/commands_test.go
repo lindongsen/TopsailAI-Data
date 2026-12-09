@@ -1398,6 +1398,122 @@ func TestHelpPrintsUsage(t *testing.T) {
 	}
 }
 
+// TestHelpDocumentsTargetFlag guards the global -t/--target option. The flag is
+// parsed in cmd/topsailai-data before the CLI dispatcher runs, so nothing in
+// this package would otherwise reveal it; a user reading the help output must
+// still be able to discover it.
+func TestHelpDocumentsTargetFlag(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"help"}); err != nil {
+			t.Fatalf("help: %v", err)
+		}
+	})
+
+	for _, want := range []string{
+		"Global options:",
+		"-t, --target <local|server>",
+		"default: local",
+		"TOPSAILAI_DATA_SERVER_URL",
+		// The sentence wraps across two lines in the rendered help, so assert
+		// the two fragments instead of the joined sentence.
+		"serve, push, pull, and sync ignore it and always",
+		"use the local store.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("help output missing %q: %s", want, out)
+		}
+	}
+}
+
+// TestHelpDocumentsEnvPrecedence guards the documented environment-variable
+// precedence. The order is implemented in pkg/config, but a user reading the
+// help output must be able to see it without opening the source.
+func TestHelpDocumentsEnvPrecedence(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"help"}); err != nil {
+			t.Fatalf("help: %v", err)
+		}
+	})
+
+	for _, want := range []string{
+		"Environment variable precedence (highest first):",
+		"1. the real process environment",
+		"2. ./.env.local",
+		"3. ./.env",
+		"4. <executable dir>/.env.local",
+		"5. <executable dir>/.env",
+		"6. <store root>/.env.local",
+		"7. <store root>/.env",
+		"8. built-in defaults",
+		"The first source that defines a key wins",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("help output missing %q: %s", want, out)
+		}
+	}
+}
+
+// TestCommandHelpDocumentsTargetFlag guards that every command help repeats the
+// global -t/--target option. A reader who runs "topsailai-data list -h" must be
+// able to discover the flag without going back to the top-level help, and the
+// server group must say the flag has no effect instead of advertising it.
+func TestCommandHelpDocumentsTargetFlag(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	for _, name := range []string{"list", "create", "show", "get", "put", "gc", "file"} {
+		out := captureStdout(t, func() {
+			if err := Run(ctx, mgr, []string{name, "-h"}); err != nil {
+				t.Fatalf("%s -h: %v", name, err)
+			}
+		})
+		if !strings.Contains(out, "-t, --target <local|server>") {
+			t.Fatalf("%s -h missing the global target option: %s", name, out)
+		}
+		if !strings.Contains(out, "default: local") {
+			t.Fatalf("%s -h missing the default target: %s", name, out)
+		}
+	}
+
+	for _, name := range []string{"serve", "push", "pull", "sync"} {
+		out := captureStdout(t, func() {
+			if err := Run(ctx, mgr, []string{name, "-h"}); err != nil {
+				t.Fatalf("%s -h: %v", name, err)
+			}
+		})
+		if !strings.Contains(out, "-t/--target has no effect") {
+			t.Fatalf("%s -h must state that the target flag has no effect: %s", name, out)
+		}
+		if strings.Contains(out, "-t, --target <local|server>") {
+			t.Fatalf("%s -h must not advertise the target flag: %s", name, out)
+		}
+	}
+}
+
+// TestFileSubcommandHelpDocumentsTargetFlag guards the "file" group, whose
+// subcommands print their own flags instead of the group usage.
+func TestFileSubcommandHelpDocumentsTargetFlag(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"file", "read", "-h"}); err != nil {
+			t.Fatalf("file read -h: %v", err)
+		}
+	})
+	for _, want := range []string{
+		"Usage: topsailai-data file read",
+		"--seek n",
+		"-t, --target <local|server>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("file read -h missing %q: %s", want, out)
+		}
+	}
+}
+
 func TestInvalidListFormat(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 

@@ -1297,6 +1297,76 @@ forms work. Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error
 rather than a silent fallback, so a command that believes it writes to the
 server never writes locally.
 
+The help output documents both the global option and the environment-variable
+precedence order, so `bin/topsailai-data` with no arguments is enough to
+discover them:
+
+```
+bin/topsailai-data
+```
+
+```
+Global options:
+  -t, --target <local|server>  store to operate on (default: local)
+                               ...
+
+Environment variable precedence (highest first):
+  1. the real process environment
+  2. ./.env.local                  current working directory
+  3. ./.env                        current working directory
+  4. <executable dir>/.env.local   directory of the running binary
+  5. <executable dir>/.env         directory of the running binary
+  6. <store root>/.env.local       TOPSAILAI_DATA_ROOT
+  7. <store root>/.env             TOPSAILAI_DATA_ROOT
+  8. built-in defaults
+```
+
+Every command help repeats the global option, so the flag is discoverable from
+the command a reader is already looking at:
+
+```
+bin/topsailai-data list -h
+```
+
+```
+Usage: topsailai-data list [--tag tag1,tag2] [--include-deleted] ...
+
+Global options:
+  -t, --target <local|server>  which store to operate on (default: local)
+                               local   the local store under TOPSAILAI_DATA_ROOT
+                               server  the server named by TOPSAILAI_DATA_SERVER_URL
+                               Also accepted as -t=server and --target=server, and
+                               before or after the command name.
+```
+
+The `file` group repeats it too, in both the group usage and each subcommand
+help:
+
+```
+bin/topsailai-data file read -h
+```
+
+```
+Usage: topsailai-data file read <file_path> --object <id> [--seek n] [--size n]
+
+Global options:
+  -t, --target <local|server>  which store to operate on (default: local)
+                               ...
+```
+
+`serve`, `push`, `pull`, and `sync` always use the local store, so their help
+says so instead of advertising the flag:
+
+```
+bin/topsailai-data serve -h
+```
+
+```
+Usage: topsailai-data serve [--addr host:port] [--token <token>] [--max-body <MB>]
+
+This command always uses the local store; -t/--target has no effect.
+```
+
 `TOPSAILAI_DATA_SERVER_USER_ID` is **required** when the server runs in
 multi-space mode. The CLI sends it as the `X-External-User-Id` header, and the
 server routes the request to that user's isolated space

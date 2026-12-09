@@ -968,6 +968,20 @@ about it. Both `-t server` and `-t=server` forms are accepted, and the flag may
 appear before or after the subcommand. An unknown value, or a missing value, is
 rejected.
 
+Because the flag is removed before dispatch, `pkg/cli` cannot discover it from
+the argument list. `printUsage` therefore documents it explicitly as a global
+option, together with the environment-variable precedence order, so a user who
+reads only the help output can still find both. `printCommandUsage` repeats the
+same global block in every command help, because a reader who runs
+`topsailai-data list -h` must not have to go back to the top-level help to learn
+that the flag exists; the `file` group repeats it in both its group usage and
+each subcommand help. The server group instead states that the flag has no
+effect, so the help never advertises a flag that cannot change the command.
+`TestHelpDocumentsTargetFlag`, `TestHelpDocumentsEnvPrecedence`,
+`TestCommandHelpDocumentsTargetFlag`, and
+`TestFileSubcommandHelpDocumentsTargetFlag` in `pkg/cli/commands_test.go` guard
+that documentation against removal.
+
 Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error rather than a
 silent fallback to local, because a command that believes it writes to the
 server must never write locally.

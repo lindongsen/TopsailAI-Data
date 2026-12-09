@@ -77,11 +77,20 @@ func runFile(ctx context.Context, b backend.Backend, args []string) error {
 	}
 
 	name := args[0]
+	if name == "-h" || name == "--help" || name == "help" {
+		printFileUsage(os.Stdout)
+		return nil
+	}
 	for _, sub := range fileSubcommands() {
 		if sub.Name == name {
 			for _, a := range args[1:] {
 				if a == "-h" || a == "--help" {
 					fmt.Fprintf(os.Stdout, "Usage: topsailai-data file %s\n", sub.Usage)
+					fmt.Fprintln(os.Stdout)
+					fmt.Fprintln(os.Stdout, "Global options:")
+					fmt.Fprintln(os.Stdout, "  -t, --target <local|server>  which store to operate on (default: local)")
+					fmt.Fprintln(os.Stdout, "                               local   the local store under TOPSAILAI_DATA_ROOT")
+					fmt.Fprintln(os.Stdout, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
 					return nil
 				}
 			}
@@ -132,6 +141,13 @@ func printFileUsage(w io.Writer) {
 	fmt.Fprintln(w, "  object lock, and reads and writes update the object usage statistics.")
 	fmt.Fprintln(w, "  mkdirs writes an AGENTS.md marker into every folder it creates, because")
 	fmt.Fprintln(w, "  object storage has no empty folder; an existing folder is left untouched.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Global options:")
+	fmt.Fprintln(w, "  -t, --target <local|server>  which store to operate on (default: local)")
+	fmt.Fprintln(w, "                               local   the local store under TOPSAILAI_DATA_ROOT")
+	fmt.Fprintln(w, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
+	fmt.Fprintln(w, "                               Also accepted as -t=server and --target=server, and")
+	fmt.Fprintln(w, "                               before or after the command name.")
 }
 
 // runFileRead implements "file read".
