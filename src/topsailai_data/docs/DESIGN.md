@@ -820,3 +820,86 @@ object folder. A folder that still holds another file is retained. The reserved
 `.topsailai-data-write-*` namespace stays rejected by the existing filename
 validation, so a caller cannot remove a temporary file that a concurrent write
 may be publishing.
+
+## 21. HTTP Server and Multi-Space Isolation
+
+The CLI can run as an HTTP server (`serve`) that exposes the object store over
+REST, and remote clients (`push`, `pull`, `sync`, and the HTTP backend) talk to
+that server. This section defines the server's admission model and its
+multi-space isolation model.
+
+### 21.1 Fail-Closed Admission
+
+Admission is controlled by a single shared token supplied with
+`TOPSAILAI_DATA_SERVER_TOKEN` (or the `serve --token` flag). The model is
+fail-closed:
+
+- When no token is configured, the server rejects **every** data request with
+  `401 Unauthorized`. There is no anonymous mode.
+- When a token is configured, a request must present it (via the
+  `Authorization: Bearer <token>` header) or it is rejected with
+  `401 Unauthorized`.
+- The health endpoint (`GET /health`) is always public and never requires a
+  token, so liveness probes work regardless of admission configuration.
+
+The token is a **global admission gate only**. It decides whether a request is
+allowed to reach the server at all. It carries no per-space identity, no
+roles, and no permission semantics.
+
+### 21.2 Multi-Space Isolation via x-external-user-id
+
+Space selection is controlled by a separate, mandatory request header
+`X-External-User-Id`:
+
+- The header is **required** on every data request. A request without it, or
+  with an invalid value, is rejected with `400 Bad Request` before any store is
+  touched.
+- A valid space id matches `[a-z0-9._-]{1,128}`, contains no `..`, and has no
+  path separators.
+- The health endpoint is exempt from this header.
+
+Each space is an **independent data root** under the server's configured root:
+
+```text
+{ROOT}/spaces/{user-id}/
+```
+
+The server reuses the existing local adapter, manager, and backend for every
+space; it only constructs them pointed at a different root directory. Space
+isolation is therefore pure directory isolation: a request's manager is bound
+to exactly one space root, and there is no code path that can reach another
+space's directory. The server caches one manager/backend per space root so a
+space is not rebuilt on every request.
+
+### 21.3 Admission and Space Are Unrelated
+
+The admission token and the space selector are completely independent:
+
+- The token decides **whether** a request is admitted (global gate).
+- The `X-External-User-Id` header decides **which space** the admitted request
+  operates on.
+
+A valid token does not imply any particular space, and a valid space id does
+not grant admission. Both must be satisfied for a data request to succeed.
+
+### 21.4 No Tenant Management, No Permission Logic
+
+This design deliberately adds **no tenant management and no permission
+logic**. There is no user registry, no role model, no per-space ACL, and no
+authorization decision beyond the global admission gate. The
+`AuthorizationProvider` seam exists as a future extension point only; it is not
+wired into the request path and performs no checks by default.
+
+### 21.5 Server Environment Variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `TOPSAILAI_DATA_SERVER_ADDR` | no | `:8080` | Listen address for `serve`. |
+| `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared admission token. Unset means fail-closed: all data requests are rejected. |
+| `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | built-in | Maximum request body size. |
+| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server URL for `push`/`pull`/`sync` and the HTTP backend. |
+| `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as `X-External-User-Id` by remote clients. Required when talking to a multi-space server. |
+
+A remote client must set `TOPSAILAI_DATA_SERVER_USER_ID` when connecting to a
+multi-space server; without it the server rejects data requests with
+`400 Bad Request`.

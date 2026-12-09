@@ -1169,6 +1169,7 @@ the object's payload archive.
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |
 | `TOPSAILAI_DATA_SERVER_ADDR` | no | `127.0.0.1:8080` | Default listen address for `serve`. |
 | `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | `33554432` | Maximum request body size in bytes for the server (32 MiB). |
+| `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as the `X-External-User-Id` header by remote clients. Required when the server runs in multi-space mode; without it the server rejects data requests with `400`. |
 
 Variables prefixed with `TOPSAILAI_DATA_ADAPTER_` are passed to adapter factories as adapter-specific settings.
 
@@ -1201,11 +1202,11 @@ bin/topsailai-data serve --addr 127.0.0.1:8080 --token my-secret-token
   the public health endpoint must carry it or the server answers `401`.
 - `--max-body` limits request body size in megabytes (default 32).
 
-> **Security warning:** the server is **fail-open** on authentication. If
+> **Security note:** the server is **fail-closed** on authentication. If
 > `--token` is empty (and `TOPSAILAI_DATA_SERVER_TOKEN` is unset), the server
-> performs **no** authentication and answers every request. Never expose such
-> a server beyond localhost. Always set a token for any non-local deployment,
-> including containers.
+> rejects **every** data request with `401`; there is no anonymous mode. Only
+> the public health endpoint stays reachable. Always set a token for any
+> deployment, including containers.
 
 The full REST API is documented in `docs/API.md` of the project repository.
 You do not need to call it directly; the client commands below cover the
@@ -1213,13 +1214,23 @@ common operations.
 
 ### Pointing the CLI at a remote server
 
-Set `TOPSAILAI_DATA_SERVER_URL` (and the matching token) and every object
-command runs against the remote server instead of the local store:
+Set `TOPSAILAI_DATA_SERVER_URL`, the matching token, and your space id, and
+every object command runs against the remote server instead of the local
+store:
 
 ```
 export TOPSAILAI_DATA_SERVER_URL=http://127.0.0.1:8080
 export TOPSAILAI_DATA_SERVER_TOKEN=my-secret-token
+export TOPSAILAI_DATA_SERVER_USER_ID=alice
 ```
+
+`TOPSAILAI_DATA_SERVER_USER_ID` is **required** when the server runs in
+multi-space mode. The CLI sends it as the `X-External-User-Id` header, and the
+server routes the request to that user's isolated space
+(`{ROOT}/spaces/{user-id}/`). Without it the server rejects data requests with
+`400`. The space id must match `[a-z0-9._-]{1,128}` with no `..` and no path
+separators. The token and the space id are unrelated: the token is the global
+admission gate, the space id selects which space you operate on.
 
 `serve`, `push`, `pull`, and `sync` always operate on the local store
 regardless of `TOPSAILAI_DATA_SERVER_URL`.
@@ -1265,6 +1276,8 @@ remote server) instead.
 - Remote not configured: `push`/`pull`/`sync` fail with a clear error when
   `TOPSAILAI_DATA_SERVER_URL` is unset.
 - Wrong or missing token: the server answers `401` and the command fails.
+- Missing or invalid `X-External-User-Id`: the server answers `400` and the
+  command fails. Set `TOPSAILAI_DATA_SERVER_USER_ID` to a valid space id.
 - Unknown object on the remote: `404`.
 
 ### Container deployment
@@ -1298,9 +1311,9 @@ Container-relevant facts:
   in the image), so publish the port with `-p`.
 - The store lives at `/data` inside the container; mount a named volume there
   so objects survive container restarts.
-- **Always set `TOPSAILAI_DATA_SERVER_TOKEN`.** The server is fail-open on
+- **Always set `TOPSAILAI_DATA_SERVER_TOKEN`.** The server is fail-closed on
   authentication (see the security warning above); a container without a token
-  answers every request unauthenticated.
+  rejects every data request with `401`.
 - The health endpoint `GET /api/v1/health` is public and needs no token, so a
   load balancer or orchestrator can probe it without credentials.
 - Clients reach the container exactly like any remote server: set

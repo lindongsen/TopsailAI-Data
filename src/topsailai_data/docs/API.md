@@ -8,13 +8,33 @@ The topsailai-data server exposes a REST API that allows remote clients to inter
 
 ## Authentication
 
-All API requests require authentication via a Bearer token. The token is set via the `TOPSAILAI_DATA_SERVER_TOKEN` environment variable on the server and must be provided in the `Authorization` header:
+All data requests require authentication via a Bearer token. The token is set via the `TOPSAILAI_DATA_SERVER_TOKEN` environment variable on the server and must be provided in the `Authorization` header:
 
 ```
 Authorization: Bearer <token>
 ```
 
-Requests without a valid token will receive a `401 Unauthorized` response.
+Admission is fail-closed:
+
+- If the server is started **without** a token, every data request is rejected with `401 Unauthorized`. There is no anonymous mode.
+- If a token is configured, a request with a missing or invalid token is rejected with `401 Unauthorized`.
+- The `GET /api/v1/health` endpoint is public and never requires a token.
+
+The token is a global admission gate only. It does not select a space and carries no per-space permission; see Spaces below.
+
+## Spaces (x-external-user-id)
+
+Every data request must carry the `X-External-User-Id` header, which names the caller's space:
+
+```
+X-External-User-Id: <user-id>
+```
+
+- The header is **mandatory** on every data request. A missing or invalid value is rejected with `400 Bad Request` before any store is touched.
+- A valid space id matches `[a-z0-9._-]{1,128}`, must not be `.` or contain `..`, and must not contain a path separator.
+- Each space is an isolated store rooted at `{ROOT}/spaces/{user-id}/`. One caller can never list, read, or write another space's objects.
+- The space selector is independent of the admission token: a valid token does not substitute for a space, and a space does not grant admission. The two are unrelated.
+- The `GET /api/v1/health` endpoint is public and space-exempt.
 
 ## Base URL
 
@@ -51,7 +71,7 @@ Error responses have the following structure:
 
 | HTTP Status | Error Code | Description |
 |-------------|------------|-------------|
-| 400 | 1001 | Invalid request (bad name, invalid tag, etc.) |
+| 400 | 1001 | Invalid request (bad name, invalid tag, missing or invalid `x-external-user-id`) |
 | 401 | 1002 | Unauthorized (missing or invalid token) |
 | 404 | 1003 | Object not found |
 | 409 | 1004 | Object already exists |
@@ -624,6 +644,7 @@ The server does not implement CORS. Clients should use a proxy if CORS is needed
 ```bash
 curl -X POST http://127.0.0.1:8080/api/v1/objects \
   -H "Authorization: Bearer your-token" \
+  -H "X-External-User-Id: your-user-id" \
   -F "name=my-object" \
   -F "description=My object description" \
   -F "tags=tag1,tag2" \
@@ -634,35 +655,40 @@ curl -X POST http://127.0.0.1:8080/api/v1/objects \
 
 ```bash
 curl http://127.0.0.1:8080/api/v1/objects \
-  -H "Authorization: Bearer your-token"
+  -H "Authorization: Bearer your-token" \
+  -H "X-External-User-Id: your-user-id"
 ```
 
 ### Get Object
 
 ```bash
 curl http://127.0.0.1:8080/api/v1/objects/my-object \
-  -H "Authorization: Bearer your-token"
+  -H "Authorization: Bearer your-token" \
+  -H "X-External-User-Id: your-user-id"
 ```
 
 ### Search Objects
 
 ```bash
 curl "http://127.0.0.1:8080/api/v1/search?q=my-query" \
-  -H "Authorization: Bearer your-token"
+  -H "Authorization: Bearer your-token" \
+  -H "X-External-User-Id: your-user-id"
 ```
 
 ### Read File
 
 ```bash
-curl http://127.0.0.1:8080/api/v1/objects/my-object/files/object.md \
-  -H "Authorization: Bearer your-token"
+curl http://127.0.0.1:8080/api/v1/objects/my-object/data/object.md \
+  -H "Authorization: Bearer your-token" \
+  -H "X-External-User-Id: your-user-id"
 ```
 
 ### Write File
 
 ```bash
-curl -X PUT http://127.0.0.1:8080/api/v1/objects/my-object/files/notes.md \
+curl -X PUT http://127.0.0.1:8080/api/v1/objects/my-object/data/notes.md \
   -H "Authorization: Bearer your-token" \
+  -H "X-External-User-Id: your-user-id" \
   -H "Content-Type: text/plain" \
   -d "File content"
 ```

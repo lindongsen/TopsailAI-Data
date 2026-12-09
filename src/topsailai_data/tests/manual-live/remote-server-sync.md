@@ -10,7 +10,7 @@ Apply [execution rules](README.md). All variants NOT RUN. Destructive scenarios 
 
 ## Intent and goal
 
-Verify that a user who has read only the skill documentation can start a topsailai-data HTTP server, push objects to it, pull objects from it, and synchronize bidirectionally — without reading source code. Every case exercises the public CLI surface (`serve`, `push`, `pull`, `sync`, `show`, `get`, `list`, `gc`) and the documented environment variables (`TOPSAILAI_DATA_SERVER_URL`, `TOPSAILAI_DATA_SERVER_TOKEN`, `TOPSAILAI_DATA_SERVER_ADDR`, `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES`).
+Verify that a user who has read only the skill documentation can start a topsailai-data HTTP server, push objects to it, pull objects from it, and synchronize bidirectionally — without reading source code. Every case exercises the public CLI surface (`serve`, `push`, `pull`, `sync`, `show`, `get`, `list`, `gc`) and the documented environment variables (`TOPSAILAI_DATA_SERVER_URL`, `TOPSAILAI_DATA_SERVER_TOKEN`, `TOPSAILAI_DATA_SERVER_ADDR`, `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES`, `TOPSAILAI_DATA_SERVER_USER_ID`). The multi-space cases (RS-21 to RS-24) verify the mandatory `X-External-User-Id` header: it is required on every data request, a missing or invalid value returns `400`, and each space id maps to an isolated `{ROOT}/spaces/{user-id}/` data root.
 
 ## Prerequisites
 
@@ -39,6 +39,7 @@ export TOPSAILAI_DATA_SERVER_TOKEN="test-token-abc"
 export TOPSAILAI_DATA_ROOT="$BASE/client-store"
 export TOPSAILAI_DATA_SERVER_URL="http://127.0.0.1:19800"
 export TOPSAILAI_DATA_SERVER_TOKEN="test-token-abc"
+export TOPSAILAI_DATA_SERVER_USER_ID="alice"
 ```
 
 ## Case table
@@ -65,6 +66,10 @@ export TOPSAILAI_DATA_SERVER_TOKEN="test-token-abc"
 | RS-18 | P1 I | Server store and client store both have object with different content | `sync hello` | Selects direction by timestamp; newer version wins; exit 0 |
 | RS-19 | P2 I | Server running | `serve --help` | Prints usage including `--addr`, `--token`, `--max-body` flags |
 | RS-20 | P1 I | Client mode; object exists locally only | `push hello` then immediately `push hello` again | Second push may report `remote is newer` due to server clock; documented behavior, not a defect |
+| RS-21 | P0 I | Server running with token; client has valid token but no `TOPSAILAI_DATA_SERVER_USER_ID` | `list` in client mode | Non-zero exit; error contains `HTTP 400` (missing `X-External-User-Id`); fail-closed space selector |
+| RS-22 | P0 I | Server running; two clients with different `TOPSAILAI_DATA_SERVER_USER_ID` (`alice`, `bob`) | `alice` pushes `note-a`; `bob` pushes `note-b`; each runs `list` | Each client sees only its own object; `alice list` shows `note-a` not `note-b`; `bob list` shows `note-b` not `note-a` |
+| RS-23 | P0 I | Server started with NO `--token` and `TOPSAILAI_DATA_SERVER_TOKEN` unset | `GET /api/v1/health`; then a data request with a valid space id | Health returns 200 (public); data request returns `401` (fail-closed admission, no anonymous mode) |
+| RS-24 | P1 I | Server running; client pushes with `TOPSAILAI_DATA_SERVER_USER_ID=alice` | Inspect server store layout | Object data lands under `{server-store}/spaces/alice/`; a second user id creates a sibling `spaces/<other>/` directory |
 
 ## Execution procedure
 
