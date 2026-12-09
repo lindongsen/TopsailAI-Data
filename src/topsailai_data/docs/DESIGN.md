@@ -1021,13 +1021,15 @@ narrowness is part of the contract because every gap is silent.
 
 **Transfer scope.** `pushObject` and `pullObject` read exactly one file, the
 mandatory `<id>.md`, and then reconcile the description and the tags. They never
-enumerate the payload, so extra files and subdirectories stay behind. A newly
-created copy is built from `tarBytes` containing only that one file, and
-`CreateObjectOptions.Classify` is never populated, so the copy lands under a
-fresh time prefix with no classify directories. Both commands print success in
-that case, so a caller that needs the full payload must use the archive
-endpoints instead: `get-archive` on the source side and `put-archive` on the
-destination side, both reachable through `-t server`.
+enumerate the payload, so extra files and subdirectories stay behind. A copy
+that does not exist on the destination side is built from `tarBytes` containing
+only that one file, and `CreateObjectOptions.Classify` is never populated, so it
+lands under a fresh time prefix with no classify directories. A copy that
+already exists on the destination side is updated in place, so its path is
+kept. Both commands print success in either case, so a caller that needs the
+full payload must use the archive endpoints instead: `get-archive` on the
+source side and `put-archive` on the destination side, both reachable through
+`-t server`.
 
 **Conflict behaviour is not uniform.** `runPush` returns an error when the
 remote copy is newer. `runPull` does not: it prints `object <id> is up to date
@@ -1037,11 +1039,47 @@ wins, and `--force` applies only to the exactly-equal case, where it pushes
 local to remote. `--force` therefore overrides a refusal or a no-op, never the
 timestamp ordering.
 
+**Equal timestamps.** All three commands skip the transfer and exit zero, but
+each prints its own line: `push` prints `object <id> is up to date on remote
+server`, `pull` prints `object <id> is up to date locally`, and `sync` prints
+`object <id> is already synchronized`. `--force` turns each of those no-ops
+into a transfer, and for `sync` the equal case is the only situation where
+`--force` has any effect.
+
 **Timestamp determinism.** The server stamps the remote `UpdatedAt` with its own
 clock, so a successful push always leaves the remote copy newer. An immediate
 second `push` fails with `remote is newer than local` even though the content is
 identical. This is deterministic rather than a race, and it is the reason
 `--force` exists.
+
+The same stamping makes repeated `sync` oscillate. A pull bumps the local
+`UpdatedAt`, which makes the local copy newer, so the next `sync` pushes; the
+push bumps the remote `UpdatedAt`, so the next `sync` pulls again. Six
+consecutive `sync` calls on an unchanged object alternate
+pulled/pushed/pulled/pushed/pulled/pushed, and each round rewrites both sides.
+`sync` is therefore not idempotent: it converges only when the two timestamps
+are exactly equal, which the transfer itself prevents. It must be run once per
+intended change, never in a retry loop.
+
+**Fields that stay behind.** Besides the payload and the classify path, two more
+fields are not carried. Usage statistics are not transferred, so `stat` reports
+different `read_count` and `write_count` on the two sides for the same object.
+`CreatedAt` is not preserved either: the destination object is created at
+transfer time, so its `CreatedAt` is the transfer time. That is the same reason
+the time prefix changes, because the prefix is derived from `CreatedAt`.
+
+**Scope and atomicity.** Every transfer command accepts exactly one object id;
+there is no bulk mode and no `--all` flag, so a caller that needs many objects
+must loop over `list --format json` and check each exit code. A transfer writes
+the marker file, then the description, then the tags. Each write is individually
+atomic, but the three are not one transaction, so a failure part-way leaves the
+destination with the new marker file and the old description or tags and the
+command reports the error without rolling back. `syncTags` is likewise not
+atomic: it removes the tags that should disappear one by one and then adds the
+missing ones one by one, so a failure in the middle leaves a partial tag set.
+Because the successful marker write already bumped the destination `UpdatedAt`,
+a plain re-run is then refused as "remote is newer" for `push` or skipped as "up
+to date locally" for `pull`; the retry needs `--force`.
 
 **One-sided objects.** `runSync` treats a missing object on either side as a
 copy instruction: missing locally pulls, missing remotely pushes. `runPush` and

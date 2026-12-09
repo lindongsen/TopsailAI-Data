@@ -1372,11 +1372,13 @@ What is transferred:
   the mandatory <id>.md file, the description, and the tags.
 
 What is NOT transferred:
-  every other file and subfolder inside the object, and the classify
-  path. A new local object is created under a fresh time prefix with no
-  classify directories, so the local path differs from the remote one.
-  The command still reports success, so verify the local path when the
-  classify path matters.
+  every other file and subfolder inside the object, the classify path,
+  the usage statistics, and CreatedAt. When the object is missing
+  locally it is created under a fresh time prefix with no classify
+  directories, so the local path differs from the remote one. When it
+  already exists locally the pull updates it in place and its path is
+  kept. The command reports success either way, so verify the local
+  path when the classify path matters.
 
 Conflict rule:
   the pull happens only when the remote copy is newer than the local one.
@@ -1384,6 +1386,12 @@ Conflict rule:
   prints "object <id> is up to date locally" and changes nothing; it
   does not fail. --force overrides that no-op and pulls anyway, which
   overwrites the newer local copy with the remote one.
+
+Scope:
+  exactly one object id per call; there is no bulk mode and no --all.
+  The marker file, the description, and the tags are written in
+  sequence, so a failure part-way leaves a partial update rather than
+  rolling back.
 
 --dry-run prints the decision without changing either side.
 
@@ -1432,6 +1440,15 @@ Conflict behaviour differs per command, and the difference matters:
 | `pull` | **Succeeds silently** with `object <id> is up to date locally` and changes nothing | Pulls anyway, overwriting the newer local copy |
 | `sync` | The newer side always wins, regardless of `--force` | Applies only when both timestamps are exactly equal, where it pushes local to remote |
 
+When both timestamps are exactly equal, all three commands skip the transfer
+and exit `0`, but they print different lines:
+
+| Command | Equal timestamps, no `--force` | Equal timestamps, `--force` |
+|---------|--------------------------------|-----------------------------|
+| `push` | `object <id> is up to date on remote server`, nothing written | Pushes |
+| `pull` | `object <id> is up to date locally`, nothing written | Pulls |
+| `sync` | `object <id> is already synchronized`, nothing written | Pushes local to remote |
+
 So `push` reports a conflict as an error, while `pull` reports the same
 situation as a successful no-op. A script that checks only the exit code
 cannot tell a real pull from a skipped one; compare the printed line or the
@@ -1444,6 +1461,15 @@ local edit therefore **always** fails with "remote is newer" even though the
 content is identical. This is deterministic, not occasional. Edit locally
 again, or pass `--force`.
 
+The same stamping makes repeated `sync` oscillate. A pull bumps the local
+`UpdatedAt`, which makes the local copy newer, so the next `sync` pushes; the
+push bumps the remote `UpdatedAt`, so the next `sync` pulls again. Six
+consecutive `sync` calls on an unchanged object alternate
+`pulled`/`pushed`/`pulled`/`pushed`/`pulled`/`pushed` forever, and each round
+rewrites both sides. `sync` is therefore not idempotent: it converges only
+when the two timestamps happen to be exactly equal, which the transfer itself
+prevents. Run `sync` once per intended change, not in a retry loop.
+
 ### Limitation: marker file only, and the classify path is lost
 
 `push`, `pull`, and `sync` transfer the mandatory `<id>.md` file, the
@@ -1454,11 +1480,13 @@ description, and the tags. Nothing else moves:
   `<id>.md`. The command still prints `pushed object <id> to remote server`
   and exits `0`, so the loss is silent. Verify the remote folder tree with
   `-t server show <id>` when the payload matters.
-- **The classify path is not preserved.** A newly created copy is placed under
-  a fresh time prefix with no classify directories. A local object at
+- **The classify path is not preserved on a newly created copy.** A copy that
+  does not exist on the destination side is placed under a fresh time prefix
+  with no classify directories. A local object at
   `2026/1209/1546/work/2026/x` becomes `2026/1209/0746/x` on the server, and a
-  pulled object likewise loses its classify path locally. The command reports
-  success either way.
+  pulled object that is missing locally likewise lands without its classify
+  path. A copy that already exists on the destination side is updated in
+  place, so its path is kept. The command reports success either way.
 
 To move a full payload, use the archive endpoints instead. Both work through
 `-t server`, so a full transfer is two commands:
@@ -1486,6 +1514,78 @@ require the object to exist on the side they read from.
 bin/topsailai-data sync my-note     # object exists only locally -> pushes it
 bin/topsailai-data sync my-note     # object exists only remotely -> pulls it
 ```
+
+`--dry-run` reports the one-sided decision without writing anything:
+
+```
+bin/topsailai-data push my-note --dry-run   # would push object my-note to remote server (new object)
+bin/topsailai-data pull my-note --dry-run   # would pull object my-note from remote server (new object)
+bin/topsailai-data sync my-note --dry-run   # would push object my-note to remote server (new object)
+```
+
+When the object exists on neither side, `sync` fails instead of creating
+anything:
+
+```
+bin/topsailai-data sync nosuchobject
+```
+
+```
+error: sync: object not found on local or remote: metadata for "nosuchobject": object not found
+```
+
+### One object at a time
+
+Every transfer command takes exactly one object id. There is no bulk mode and
+no `--all` flag:
+
+```
+bin/topsailai-data push a b
+```
+
+```
+error: push: expected at most 1 argument(s), got 2
+```
+
+```
+bin/topsailai-data push
+```
+
+```
+error: push: expected at least 1 argument(s), got 0
+```
+
+To move many objects, loop over `list --format json` yourself. A loop is
+sequential and stops at the first failure, so check each exit code.
+
+### What a transfer does not carry
+
+Besides the payload and the classify path, two more fields stay behind:
+
+- **Usage statistics are not transferred.** The destination starts its own
+  counters, so `stat` on the two sides reports different `read_count` and
+  `write_count` for the same object.
+- **`CreatedAt` is not preserved.** The destination object is created at
+  transfer time, so its `CreatedAt` is the transfer time, not the original
+  creation time. Because the time path is derived from `CreatedAt`, this is
+  the same reason the time prefix changes.
+
+### A transfer is not a transaction
+
+A transfer writes three things in sequence: the marker file, then the
+description, then the tags. Each write is individually atomic, but the three
+are not one transaction. A failure part-way leaves the destination with the
+new marker file and the old description or tags, and the command reports the
+error without rolling back.
+
+Tag reconciliation is also not atomic: it removes the tags that should
+disappear one by one, then adds the missing ones one by one, so a failure in
+the middle leaves a partial tag set.
+
+Because the successful marker write already bumped the destination
+`UpdatedAt`, a plain re-run is then refused as "remote is newer" (for `push`)
+or skipped as "up to date locally" (for `pull`). Re-run with `--force` after
+fixing the cause.
 
 ### Lifecycle interaction
 
@@ -1526,9 +1626,12 @@ therefore cannot be used to preview a push that the real command would refuse.
 
 ### Errors
 
-- Remote not configured: `push`/`pull`/`sync` fail with `remote server not
-  configured (set TOPSAILAI_DATA_SERVER_URL)` when the variable is unset in
-  the process environment and in every dotenv location.
+- Remote not configured: `pull` and `sync` fail immediately with `remote server
+  not configured (set TOPSAILAI_DATA_SERVER_URL)` when the variable is unset in
+  the process environment and in every dotenv location. `push` reads the local
+  object first, so a missing local object reports `push: get local object:
+  metadata for "<id>": object not found` instead, and only an existing local
+  object reaches the `remote server not configured` error.
 - Wrong or missing token: the server answers `401 Unauthorized` with `invalid
   token` or `missing authorization header`, and the command fails.
 - Missing or invalid `X-External-User-Id`: the server answers `400 Bad
