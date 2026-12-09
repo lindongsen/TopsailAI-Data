@@ -397,3 +397,142 @@ func TestParseBool(t *testing.T) {
 		})
 	}
 }
+
+// clearDotEnvKeys removes the given keys from the process environment for the
+// duration of the test, so a dotenv lookup starts from an empty value.
+func clearDotEnvKeys(t *testing.T, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		key := key
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("unset %s: %v", key, err)
+		}
+		t.Cleanup(func() { _ = os.Unsetenv(key) })
+	}
+}
+
+// writeDotEnv writes one dotenv file into dir.
+func writeDotEnv(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+}
+
+func TestLoadDotEnvFromLocationsWorkingDirectoryWins(t *testing.T) {
+	clearDotEnvKeys(t, EnvPrefix+"LOG_LEVEL", EnvPrefix+"ROOT")
+	work := t.TempDir()
+	exe := t.TempDir()
+	root := t.TempDir()
+
+	writeDotEnv(t, work, ".env", EnvPrefix+"LOG_LEVEL=warn\n")
+	writeDotEnv(t, exe, ".env", EnvPrefix+"LOG_LEVEL=error\n")
+	writeDotEnv(t, root, ".env", EnvPrefix+"LOG_LEVEL=debug\n")
+	t.Setenv(EnvPrefix+"ROOT", root)
+
+	if err := loadDotEnvFromLocations(work, exe); err != nil {
+		t.Fatalf("loadDotEnvFromLocations: %v", err)
+	}
+	if got := os.Getenv(EnvPrefix + "LOG_LEVEL"); got != "warn" {
+		t.Fatalf("expected working directory to win, got %q", got)
+	}
+}
+
+func TestLoadDotEnvFromLocationsExecutableDirectoryFallback(t *testing.T) {
+	clearDotEnvKeys(t, EnvPrefix+"LOG_LEVEL", EnvPrefix+"ROOT")
+	work := t.TempDir()
+	exe := t.TempDir()
+	root := t.TempDir()
+
+	writeDotEnv(t, exe, ".env", EnvPrefix+"LOG_LEVEL=error\n")
+	writeDotEnv(t, root, ".env", EnvPrefix+"LOG_LEVEL=debug\n")
+	t.Setenv(EnvPrefix+"ROOT", root)
+
+	if err := loadDotEnvFromLocations(work, exe); err != nil {
+		t.Fatalf("loadDotEnvFromLocations: %v", err)
+	}
+	if got := os.Getenv(EnvPrefix + "LOG_LEVEL"); got != "error" {
+		t.Fatalf("expected executable directory to supply the value, got %q", got)
+	}
+}
+
+func TestLoadDotEnvFromLocationsRootFallback(t *testing.T) {
+	clearDotEnvKeys(t, EnvPrefix+"LOG_LEVEL", EnvPrefix+"ROOT")
+	work := t.TempDir()
+	exe := t.TempDir()
+	root := t.TempDir()
+
+	writeDotEnv(t, root, ".env", EnvPrefix+"LOG_LEVEL=debug\n")
+	t.Setenv(EnvPrefix+"ROOT", root)
+
+	if err := loadDotEnvFromLocations(work, exe); err != nil {
+		t.Fatalf("loadDotEnvFromLocations: %v", err)
+	}
+	if got := os.Getenv(EnvPrefix + "LOG_LEVEL"); got != "debug" {
+		t.Fatalf("expected store root to supply the value, got %q", got)
+	}
+}
+
+func TestLoadDotEnvFromLocationsLocalOverridesEnvPerLocation(t *testing.T) {
+	clearDotEnvKeys(t, EnvPrefix+"LOG_LEVEL", EnvPrefix+"ROOT")
+	work := t.TempDir()
+	exe := t.TempDir()
+	root := t.TempDir()
+
+	writeDotEnv(t, work, ".env", EnvPrefix+"LOG_LEVEL=warn\n")
+	writeDotEnv(t, work, ".env.local", EnvPrefix+"LOG_LEVEL=info\n")
+	t.Setenv(EnvPrefix+"ROOT", root)
+
+	if err := loadDotEnvFromLocations(work, exe); err != nil {
+		t.Fatalf("loadDotEnvFromLocations: %v", err)
+	}
+	if got := os.Getenv(EnvPrefix + "LOG_LEVEL"); got != "info" {
+		t.Fatalf("expected .env.local to win inside one location, got %q", got)
+	}
+}
+
+func TestLoadDotEnvFromLocationsRootDeclaredInWorkingDirectory(t *testing.T) {
+	clearDotEnvKeys(t, EnvPrefix+"LOG_LEVEL", EnvPrefix+"ROOT")
+	work := t.TempDir()
+	exe := t.TempDir()
+	root := t.TempDir()
+
+	// The working directory declares the store root, and the store root holds
+	// the value that must be picked up from the third location.
+	writeDotEnv(t, work, ".env", EnvPrefix+"ROOT="+root+"\n")
+	writeDotEnv(t, root, ".env", EnvPrefix+"LOG_LEVEL=debug\n")
+
+	if err := loadDotEnvFromLocations(work, exe); err != nil {
+		t.Fatalf("loadDotEnvFromLocations: %v", err)
+	}
+	if got := os.Getenv(EnvPrefix + "LOG_LEVEL"); got != "debug" {
+		t.Fatalf("expected the root declared in the working directory to be used, got %q", got)
+	}
+}
+
+func TestLoadDotEnvFromLocationsSkipsOverlappingDirectories(t *testing.T) {
+	clearDotEnvKeys(t, EnvPrefix+"LOG_LEVEL", EnvPrefix+"ROOT")
+	dir := t.TempDir()
+
+	writeDotEnv(t, dir, ".env", EnvPrefix+"LOG_LEVEL=warn\n")
+	t.Setenv(EnvPrefix+"ROOT", dir)
+
+	// The same directory is supplied as working directory, executable
+	// directory, and store root; it must be applied once without error.
+	if err := loadDotEnvFromLocations(dir, dir); err != nil {
+		t.Fatalf("loadDotEnvFromLocations: %v", err)
+	}
+	if got := os.Getenv(EnvPrefix + "LOG_LEVEL"); got != "warn" {
+		t.Fatalf("expected the shared directory to supply the value, got %q", got)
+	}
+}
+
+func TestLoadDotEnvFromLocationsMissingDirectoriesAreNotErrors(t *testing.T) {
+	clearDotEnvKeys(t, EnvPrefix+"LOG_LEVEL", EnvPrefix+"ROOT")
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	t.Setenv(EnvPrefix+"ROOT", missing)
+
+	if err := loadDotEnvFromLocations(missing, missing); err != nil {
+		t.Fatalf("expected missing directories to be tolerated, got %v", err)
+	}
+}

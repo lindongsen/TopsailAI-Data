@@ -212,32 +212,112 @@ func (c *Config) CeasedRetentionDuration() time.Duration {
 // environment variable still wins over both.
 var dotEnvFiles = []string{".env.local", ".env"}
 
-// loadDotEnv attempts to load .env.local and .env files from the working
-// directory. Files are applied in dotEnvFiles order and a key is only set when
-// it is still empty, so .env.local takes precedence over .env.
+// loadDotEnv applies dotenv files from three locations in order: the current
+// working directory, the directory holding the running executable, and the
+// configured store root. Each location is read in dotEnvFiles order, and a key
+// is only set when it is still empty, so an earlier location wins over a later
+// one and .env.local wins over .env inside one location.
+//
+// The store root is resolved only after the first two locations have been
+// applied, because a dotenv file in either of them may declare
+// TOPSAILAI_DATA_ROOT and thereby select the third location. When the root is
+// not declared anywhere, the built-in default is used, so the third location is
+// the default store root.
 func loadDotEnv() error {
-	for _, name := range dotEnvFiles {
-		if _, err := os.Stat(name); err == nil {
-			data, err := os.ReadFile(name)
-			if err != nil {
-				return err
-			}
-			for _, line := range strings.Split(string(data), "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" || strings.HasPrefix(line, "#") {
-					continue
-				}
-				key, value, ok := strings.Cut(line, "=")
-				if !ok {
-					continue
-				}
-				if os.Getenv(key) == "" {
-					os.Setenv(key, strings.Trim(value, `"'`))
-				}
-			}
+	exeDir, err := executableDir()
+	if err != nil {
+		exeDir = ""
+	}
+	return loadDotEnvFromLocations(".", exeDir)
+}
+
+// loadDotEnvFromLocations applies the dotenv files of the working directory,
+// the executable directory, and the store root, in that order. The directories
+// are parameters so a caller can supply them explicitly instead of relying on
+// process-wide state.
+func loadDotEnvFromLocations(workDir, exeDir string) error {
+	seen := make(map[string]bool)
+
+	if err := loadDotEnvFrom(workDir, seen); err != nil {
+		return err
+	}
+	if exeDir != "" {
+		if err := loadDotEnvFrom(exeDir, seen); err != nil {
+			return err
 		}
 	}
+
+	root := os.Getenv(EnvPrefix + "ROOT")
+	if root == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			root = filepath.Join(home, ".topsailai", "data")
+		}
+	}
+	if root == "" {
+		return nil
+	}
+	return loadDotEnvFrom(root, seen)
+}
+
+// executableDir returns the directory holding the running executable. A
+// symlinked executable is resolved so the real installation directory is used
+// rather than the directory of the link.
+func executableDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe), nil
+}
+
+// loadDotEnvFrom applies the dotenv files of one directory. A directory that
+// was already applied is skipped, so overlapping locations are read once. A
+// missing directory or file is not an error, because the fallback locations are
+// optional.
+func loadDotEnvFrom(dir string, seen map[string]bool) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	if seen[abs] {
+		return nil
+	}
+	seen[abs] = true
+
+	for _, name := range dotEnvFiles {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		applyDotEnvData(data)
+	}
 	return nil
+}
+
+// applyDotEnvData sets every KEY=VALUE pair that is not already present in the
+// process environment. Blank lines, comments, and lines without "=" are
+// skipped, and surrounding quotes are stripped from the value.
+func applyDotEnvData(data []byte) {
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if os.Getenv(key) == "" {
+			os.Setenv(key, strings.Trim(value, `"\'`))
+		}
+	}
 }
 
 func parseBool(v string) bool {
