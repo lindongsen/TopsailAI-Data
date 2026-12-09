@@ -1537,6 +1537,12 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 			"the mandatory <id>.md file, the description, and the tags.",
 			"classify",
 			"--dry-run prints the decision without changing either side.",
+			// The transfer scope and the non-transactional write order are part
+			// of the contract, so a reader must not have to infer them.
+			"usage",
+			"CreatedAt",
+			"exactly one object id per call; there is no bulk mode and no --all.",
+			"a failure part-way leaves a partial update rather than",
 		} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("%s -h missing %q: %s", name, want, out)
@@ -1552,6 +1558,25 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 		t.Fatalf("pull -h must state the no-op instead of a refusal: %s", out)
 	}
 
+	// The equal-timestamp branch is a third outcome that is neither a refusal
+	// nor a transfer, and each command prints a different line for it. A reader
+	// who only knows about "newer" and "older" would misread the exit code.
+	if out := help("push"); !strings.Contains(out, "is up to date on remote server") {
+		t.Fatalf("push -h must state the equal-timestamp no-op: %s", out)
+	}
+	if out := help("pull"); !strings.Contains(out, "timestamps are equal") {
+		t.Fatalf("pull -h must state the equal-timestamp no-op: %s", out)
+	}
+
+	// An existing destination copy is updated in place, so its path survives.
+	// Only a newly created copy loses the classify path, and the help must not
+	// claim the loss unconditionally.
+	for _, name := range []string{"push", "pull"} {
+		if out := help(name); !strings.Contains(out, "updates it in place and its path is") {
+			t.Fatalf("%s -h must state that an existing copy keeps its path: %s", name, out)
+		}
+	}
+
 	// sync --force must not be described as overwriting the newer side.
 	out := help("sync")
 	if !strings.Contains(out, "--force does NOT change this") {
@@ -1559,6 +1584,11 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 	}
 	if !strings.Contains(out, "both timestamps are exactly equal") {
 		t.Fatalf("sync -h must state when --force applies: %s", out)
+	}
+	// Repeated sync oscillates because each transfer bumps the destination
+	// UpdatedAt, so the help must warn against a retry loop.
+	if !strings.Contains(out, "Repeated sync is not idempotent") {
+		t.Fatalf("sync -h must warn that repeated sync is not idempotent: %s", out)
 	}
 }
 
