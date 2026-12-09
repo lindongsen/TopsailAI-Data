@@ -92,19 +92,19 @@ project--{workspace-name}--{project-name}
 ```
 
 Use exactly two hyphens (`--`) between components. Keep each component stable,
-lowercase, and concise. For example, the `skill-hub` project in the `qrew`
-workspace uses `project--qrew--skill-hub`; do not use only `skill-hub` as its
+lowercase, and concise. For example, the `billing` project in the `acme`
+workspace uses `project--acme--billing`; do not use only `billing` as its
 object ID.
 
 Place all project objects under the same classify path, and use the mandatory
 same-name Markdown file as the project index or home page:
 
 ```text
-Object ID: project--qrew--skill-hub
+Object ID: project--acme--billing
 Classify: projects
 
-project--qrew--skill-hub/
-├── project--qrew--skill-hub.md
+project--acme--billing/
+├── project--acme--billing.md
 ├── overview.md
 ├── decisions.md
 ├── deployment.md
@@ -120,25 +120,25 @@ Create one object for each project. Each project object needs markdown
 content and a description:
 
 ```
-bin/topsailai-data create project--qrew--data-hub --classify projects --description "Data hub project notes" --from ./projects/qrew/data-hub/project.md
-bin/topsailai-data create project--qrew--qguard --classify projects --description "QGuard project notes" --from ./projects/qrew/qguard/project.md
-bin/topsailai-data create project--qrew--skill-hub --classify projects --description "Skill hub project notes" --from ./projects/qrew/skill-hub/project.md
+bin/topsailai-data create project--acme--reporting --classify projects --description "Reporting project notes" --from ./projects/acme/reporting/project.md
+bin/topsailai-data create project--acme--gateway --classify projects --description "Gateway project notes" --from ./projects/acme/gateway/project.md
+bin/topsailai-data create project--acme--billing --classify projects --description "Billing project notes" --from ./projects/acme/billing/project.md
 ```
 
 Add or replace an individual project note with `put`. When the source already
 exists as a file, always use `--from`:
 
 ```
-bin/topsailai-data put project--qrew--skill-hub overview.md --from ./notes/overview.md
-bin/topsailai-data put project--qrew--skill-hub design/architecture.md --from ./notes/architecture.md
-bin/topsailai-data put project--qrew--skill-hub meetings/2026-07-23.md --from ./notes/2026-07-23.md
+bin/topsailai-data put project--acme--billing overview.md --from ./notes/overview.md
+bin/topsailai-data put project--acme--billing design/architecture.md --from ./notes/architecture.md
+bin/topsailai-data put project--acme--billing meetings/2026-07-23.md --from ./notes/2026-07-23.md
 ```
 
 Inspect the project and read a specific note through the CLI:
 
 ```
-bin/topsailai-data show project--qrew--skill-hub
-bin/topsailai-data get project--qrew--skill-hub design/architecture.md
+bin/topsailai-data show project--acme--billing
+bin/topsailai-data get project--acme--billing design/architecture.md
 ```
 
 In this model:
@@ -186,7 +186,7 @@ Example:
 ---
 name: architecture
 description: |
-  High-level architecture decisions for the skill-hub project.
+  High-level architecture decisions for the billing project.
   Use this document to understand service boundaries and data flow.
 ---
 ```
@@ -1724,7 +1724,7 @@ mode: a file command without `--object` is rejected.
 
 ### Examples
 
-Most examples below use one object id, `project--qrew--skill-hub`; the folder
+Most examples below use one object id, `project--acme--billing`; the folder
 examples use a second object, `demo`, so their output stays short. Every example
 was run against a real store, and the output is copied from the actual command
 output.
@@ -1732,7 +1732,7 @@ output.
 #### Read a whole file
 
 ```
-bin/topsailai-data file read notes/design.md --object project--qrew--skill-hub
+bin/topsailai-data file read notes/design.md --object project--acme--billing
 ```
 
 ```text
@@ -1752,8 +1752,8 @@ line eight
 of the file, and `--size -1` reads to the end.
 
 ```
-bin/topsailai-data file read logs/big.log --object project--qrew--skill-hub --seek 0 --size 10
-bin/topsailai-data file read logs/big.log --object project--qrew--skill-hub --seek -5
+bin/topsailai-data file read logs/big.log --object project--acme--billing --seek 0 --size 10
+bin/topsailai-data file read logs/big.log --object project--acme--billing --seek -5
 ```
 
 ```text
@@ -1767,7 +1767,7 @@ Rows are printed as `{line_number}-{content}`. `--end 0` reads only `--start`,
 and `--end -1` reads through the end of the file.
 
 ```
-bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill-hub --start 3 --end 5
+bin/topsailai-data file read-lines notes/design.md --object project--acme--billing --start 3 --end 5
 ```
 
 ```text
@@ -1781,7 +1781,7 @@ bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill
 The target line is marked `:` and context lines `-`.
 
 ```
-bin/topsailai-data file read-around notes/design.md 5 --object project--qrew--skill-hub --context 1
+bin/topsailai-data file read-around notes/design.md 5 --object project--acme--billing --context 1
 ```
 
 ```text
@@ -1796,7 +1796,7 @@ bin/topsailai-data file read-around notes/design.md 5 --object project--qrew--sk
 `--case-sensitive` is passed.
 
 ```
-bin/topsailai-data file read-context notes/design.md "line (four|six)" --object project--qrew--skill-hub --context 1
+bin/topsailai-data file read-context notes/design.md "line (four|six)" --object project--acme--billing --context 1
 ```
 
 ```text
@@ -1813,7 +1813,7 @@ bin/topsailai-data file read-context notes/design.md "line (four|six)" --object 
 recorded as an `Error: ...` value instead of failing the whole command.
 
 ```
-bin/topsailai-data file read-files notes/design.md notes/2026/AGENTS.md --object project--qrew--skill-hub --format json
+bin/topsailai-data file read-files notes/design.md notes/2026/AGENTS.md --object project--acme--billing --format json
 ```
 
 ```json
@@ -1829,8 +1829,8 @@ bin/topsailai-data file read-files notes/design.md notes/2026/AGENTS.md --object
 standard input is used when neither is given. A whole-file write prints `OK`.
 
 ```
-bin/topsailai-data file write notes/new.md --object project--qrew--skill-hub --content "# Title"
-bin/topsailai-data file write notes/design.md --object project--qrew--skill-hub --from ./draft.md
+bin/topsailai-data file write notes/new.md --object project--acme--billing --content "# Title"
+bin/topsailai-data file write notes/design.md --object project--acme--billing --from ./draft.md
 ```
 
 ```text
@@ -1844,8 +1844,8 @@ OK
 overwriting. A seek past the end of the file appends.
 
 ```
-bin/topsailai-data file write notes/pos.txt --object project--qrew--skill-hub --seek 3 --content "ABC"
-bin/topsailai-data file write notes/pos.txt --object project--qrew--skill-hub --seek 3 --insert --content "XY"
+bin/topsailai-data file write notes/pos.txt --object project--acme--billing --seek 3 --content "ABC"
+bin/topsailai-data file write notes/pos.txt --object project--acme--billing --seek 3 --insert --content "XY"
 ```
 
 Starting from `0123456789`, the first command produces `012ABC6789` and the
@@ -1856,8 +1856,8 @@ second produces `012XYABC6789`.
 `append` creates the file when it does not exist yet.
 
 ```
-bin/topsailai-data file append notes/log.md --object project--qrew--skill-hub --content "one more line"
-bin/topsailai-data file append notes/new-log.md --object project--qrew--skill-hub --content "first line"
+bin/topsailai-data file append notes/log.md --object project--acme--billing --content "one more line"
+bin/topsailai-data file append notes/new-log.md --object project--acme--billing --content "first line"
 ```
 
 ```text
@@ -1871,7 +1871,7 @@ OK
 already changed when the diff is printed.
 
 ```
-bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--qrew--skill-hub --end 5 --content "line four replaced"
+bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--acme--billing --end 5 --content "line four replaced"
 ```
 
 ```text
@@ -1894,7 +1894,7 @@ bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--qrew
 Passing an empty `--content ""` deletes the addressed range:
 
 ```
-bin/topsailai-data file overwrite-lines notes/small.md 2 --object project--qrew--skill-hub --content ""
+bin/topsailai-data file overwrite-lines notes/small.md 2 --object project--acme--billing --content ""
 ```
 
 Starting from `alpha`, `beta`, `gamma`, the result is `alpha`, `gamma`.
@@ -1905,8 +1905,8 @@ Starting from `alpha`, `beta`, `gamma`, the result is `alpha`, `gamma`.
 inserts before it.
 
 ```
-bin/topsailai-data file insert notes/design.md 2 --object project--qrew--skill-hub --content "inserted after two"
-bin/topsailai-data file insert notes/small.md 1 --object project--qrew--skill-hub --before --content "header"
+bin/topsailai-data file insert notes/design.md 2 --object project--acme--billing --content "inserted after two"
+bin/topsailai-data file insert notes/small.md 1 --object project--acme--billing --before --content "header"
 ```
 
 ```text
@@ -1926,7 +1926,7 @@ bin/topsailai-data file insert notes/small.md 1 --object project--qrew--skill-hu
 `exists` requires `name=path` pairs and accepts files and folders alike.
 
 ```
-bin/topsailai-data file exists design=notes/design.md missing=notes/nope.md dir=notes/2026 --object project--qrew--skill-hub
+bin/topsailai-data file exists design=notes/design.md missing=notes/nope.md dir=notes/2026 --object project--acme--billing
 ```
 
 ```text
@@ -1938,7 +1938,7 @@ missing: false
 #### Create folders
 
 ```
-bin/topsailai-data file mkdirs notes/2026 --object project--qrew--skill-hub
+bin/topsailai-data file mkdirs notes/2026 --object project--acme--billing
 ```
 
 ```text
@@ -1948,13 +1948,13 @@ OK
 #### List folders
 
 ```
-bin/topsailai-data file list-dirs . notes notes/2026 --object project--qrew--skill-hub
+bin/topsailai-data file list-dirs . notes notes/2026 --object project--acme--billing
 ```
 
 ```text
 .:
     - notes
-    - project--qrew--skill-hub.md
+    - project--acme--billing.md
 notes:
     - "2026"
     - AGENTS.md
@@ -1966,7 +1966,7 @@ notes/2026:
 #### Report a file size
 
 ```
-bin/topsailai-data file size notes/design.md --object project--qrew--skill-hub
+bin/topsailai-data file size notes/design.md --object project--acme--billing
 ```
 
 ```text
@@ -1979,7 +1979,7 @@ bin/topsailai-data file size notes/design.md --object project--qrew--skill-hub
 a file without exporting and re-importing the whole payload.
 
 ```
-bin/topsailai-data file delete notes/old.md --object project--qrew--skill-hub
+bin/topsailai-data file delete notes/old.md --object project--acme--billing
 ```
 
 ```text
@@ -2002,7 +2002,7 @@ Parent folders that become empty are removed up to, but never including, the
 object folder. A folder that still holds another file is kept.
 
 ```
-bin/topsailai-data file delete demo.md --object project--qrew--skill-hub
+bin/topsailai-data file delete demo.md --object project--acme--billing
 ```
 
 ```text
@@ -2010,7 +2010,7 @@ error: file delete: delete file: invalid argument: "demo.md" marks the object bo
 ```
 
 ```
-bin/topsailai-data file delete notes --object project--qrew--skill-hub
+bin/topsailai-data file delete notes --object project--acme--billing
 ```
 
 ```text
@@ -2018,7 +2018,7 @@ error: file delete: delete file: invalid argument: "notes" is a folder, only fil
 ```
 
 ```
-bin/topsailai-data file delete . --object project--qrew--skill-hub
+bin/topsailai-data file delete . --object project--acme--billing
 ```
 
 ```text
@@ -2031,9 +2031,9 @@ The `file` group exists so a small edit does not need a full round trip. Read
 the region, edit it, and confirm the result:
 
 ```
-bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill-hub --start 1 --end 5
-bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--qrew--skill-hub --content "line four replaced"
-bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill-hub --start 1 --end 5
+bin/topsailai-data file read-lines notes/design.md --object project--acme--billing --start 1 --end 5
+bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--acme--billing --content "line four replaced"
+bin/topsailai-data file read-lines notes/design.md --object project--acme--billing --start 1 --end 5
 ```
 
 Re-read after every `overwrite-lines` or `insert` call, because the line numbers
@@ -2045,8 +2045,8 @@ Use `file` for reading and editing inside an object, and `get`/`put` when the
 whole file must leave or enter the store as a stream:
 
 ```
-bin/topsailai-data get project--qrew--skill-hub notes/design.md > ./design.md
-bin/topsailai-data put project--qrew--skill-hub notes/design.md --from ./design.md
+bin/topsailai-data get project--acme--billing notes/design.md > ./design.md
+bin/topsailai-data put project--acme--billing notes/design.md --from ./design.md
 ```
 
 `get` preserves raw bytes, so it is the right choice for binary files. `file
@@ -2121,16 +2121,16 @@ The four content-writing subcommands (`write`, `append`, `overwrite-lines`,
 is given. Piping content is therefore enough; no extra flag is required.
 
 ```
-printf 'piped content\n' | bin/topsailai-data file write notes/from-stdin.md --object project--qrew--skill-hub
-printf 'one more line\n' | bin/topsailai-data file append notes/log.md --object project--qrew--skill-hub
-printf 'TWO\n' | bin/topsailai-data file overwrite-lines notes/design.md 2 --object project--qrew--skill-hub
-printf 'inserted\n' | bin/topsailai-data file insert notes/design.md 5 --object project--qrew--skill-hub
+printf 'piped content\n' | bin/topsailai-data file write notes/from-stdin.md --object project--acme--billing
+printf 'one more line\n' | bin/topsailai-data file append notes/log.md --object project--acme--billing
+printf 'TWO\n' | bin/topsailai-data file overwrite-lines notes/design.md 2 --object project--acme--billing
+printf 'inserted\n' | bin/topsailai-data file insert notes/design.md 5 --object project--acme--billing
 ```
 
 The explicit `--from -` form keeps working and is equivalent:
 
 ```
-printf 'dash content\n' | bin/topsailai-data file write notes/from-dash.md --object project--qrew--skill-hub --from -
+printf 'dash content\n' | bin/topsailai-data file write notes/from-dash.md --object project--acme--billing --from -
 ```
 
 Content sources are resolved in this order:
@@ -2190,9 +2190,9 @@ waiting, so an interactive invocation never hangs.
 and does not recurse, so each deeper level must be named explicitly:
 
 ```
-bin/topsailai-data file list-dirs . --object project--qrew--skill-hub
-bin/topsailai-data file list-dirs notes --object project--qrew--skill-hub
-bin/topsailai-data file list-dirs notes/archive --object project--qrew--skill-hub
+bin/topsailai-data file list-dirs . --object project--acme--billing
+bin/topsailai-data file list-dirs notes --object project--acme--billing
+bin/topsailai-data file list-dirs notes/archive --object project--acme--billing
 ```
 
 Real output for the first two commands:
@@ -2200,7 +2200,7 @@ Real output for the first two commands:
 ```text
 .:
     - notes
-    - project--qrew--skill-hub.md
+    - project--acme--billing.md
 notes:
     - "2026"
     - AGENTS.md
