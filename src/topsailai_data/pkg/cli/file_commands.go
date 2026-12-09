@@ -85,12 +85,10 @@ func runFile(ctx context.Context, b backend.Backend, args []string) error {
 		if sub.Name == name {
 			for _, a := range args[1:] {
 				if a == "-h" || a == "--help" {
-					fmt.Fprintf(os.Stdout, "Usage: topsailai-data file %s\n", sub.Usage)
-					fmt.Fprintln(os.Stdout)
-					fmt.Fprintln(os.Stdout, "Global options:")
-					fmt.Fprintln(os.Stdout, "  -t, --target <local|server>  which store to operate on (default: local)")
-					fmt.Fprintln(os.Stdout, "                               local   the local store under TOPSAILAI_DATA_ROOT")
-					fmt.Fprintln(os.Stdout, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
+					PrintCommandUsage(os.Stdout, Command{
+						Name:  "file " + sub.Name,
+						Usage: "file " + sub.Usage,
+					})
 					return nil
 				}
 			}

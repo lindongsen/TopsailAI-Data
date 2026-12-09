@@ -129,7 +129,7 @@ func run(args []string, deps dependencies) int {
 		// "help requested" as an error, so "version -h" would exit 1 and print
 		// only pflag's own flag list without the global options.
 		if cli.HelpRequested(args) {
-			cli.PrintCommandUsage(os.Stdout, "version [--format text|yaml|json]", false)
+			cli.PrintCommandUsage(os.Stdout, cli.Command{Name: "version", Usage: "version [--format text|yaml|json]"})
 			return 0
 		}
 		if err := cli.PrintVersion(os.Stdout, args); err != nil {

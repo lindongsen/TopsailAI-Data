@@ -1514,6 +1514,54 @@ func TestFileSubcommandHelpDocumentsTargetFlag(t *testing.T) {
 	}
 }
 
+// TestServerCommandHelpDocumentsTransferScope guards the behaviour that a usage
+// line cannot express: which data push, pull, and sync actually move, and what
+// --force overrides. Each assertion mirrors an observed behaviour, so a change
+// in the implementation that contradicts the help fails here instead of
+// misleading a reader.
+func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	help := func(name string) string {
+		return captureStdout(t, func() {
+			if err := Run(ctx, mgr, []string{name, "-h"}); err != nil {
+				t.Fatalf("%s -h: %v", name, err)
+			}
+		})
+	}
+
+	for _, name := range []string{"push", "pull", "sync"} {
+		out := help(name)
+		for _, want := range []string{
+			"What is transferred:",
+			"the mandatory <id>.md file, the description, and the tags.",
+			"classify",
+			"--dry-run prints the decision without changing either side.",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s -h missing %q: %s", name, want, out)
+			}
+		}
+	}
+
+	// push refuses a newer remote; pull silently reports "up to date" instead.
+	if out := help("push"); !strings.Contains(out, "the push is refused when the remote copy is newer") {
+		t.Fatalf("push -h must state the refusal: %s", out)
+	}
+	if out := help("pull"); !strings.Contains(out, "is up to date locally") {
+		t.Fatalf("pull -h must state the no-op instead of a refusal: %s", out)
+	}
+
+	// sync --force must not be described as overwriting the newer side.
+	out := help("sync")
+	if !strings.Contains(out, "--force does NOT change this") {
+		t.Fatalf("sync -h must state that --force does not override the newer side: %s", out)
+	}
+	if !strings.Contains(out, "both timestamps are exactly equal") {
+		t.Fatalf("sync -h must state when --force applies: %s", out)
+	}
+}
+
 func TestInvalidListFormat(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 

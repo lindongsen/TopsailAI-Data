@@ -21,7 +21,12 @@ type Command struct {
 	Name  string
 	Group string // "server" for server-related commands, empty for regular commands
 	Usage string
-	Run   func(ctx context.Context, b backend.Backend, args []string) error
+	// Details holds optional paragraphs printed after the usage line. It exists
+	// for commands whose behaviour cannot be expressed in one usage line, such
+	// as push, pull, and sync, where the transfer scope and the meaning of
+	// --force must be stated explicitly. An empty string renders a blank line.
+	Details []string
+	Run     func(ctx context.Context, b backend.Backend, args []string) error
 }
 // Run parses the command line and dispatches to the appropriate subcommand.
 // When no command is provided, Run prints usage and returns nil.
@@ -123,10 +128,82 @@ func registeredCommands() []Command {
 		{Name: "put", Usage: "put <id> <dest-file> [--from <src-file|->]", Run: runPut},
 		{Name: "put-archive", Usage: "put-archive <id> <archive>", Run: runPutArchive},
 		{Name: "file", Usage: "file <subcommand> [arguments] (read, read-lines, read-around, read-context, read-files, write, append, exists, mkdirs, list-dirs, size, overwrite-lines, insert, delete)", Run: runFile},
-		{Name: "serve", Group: "server", Usage: "serve [--addr host:port] [--token <token>] [--max-body <MB>]", Run: runServe},
-		{Name: "push", Group: "server", Usage: "push <id> [--force] [--dry-run]", Run: runPush},
-		{Name: "pull", Group: "server", Usage: "pull <id> [--force] [--dry-run]", Run: runPull},
-		{Name: "sync", Group: "server", Usage: "sync <id> [--force] [--dry-run]", Run: runSync},
+		{Name: "serve", Group: "server", Usage: "serve [--addr host:port] [--token <token>] [--max-body <MB>]", Details: []string{
+			"Start the HTTP server that exposes the local store to remote clients.",
+			"",
+			"Defaults come from the environment: TOPSAILAI_DATA_SERVER_ADDR,",
+			"TOPSAILAI_DATA_SERVER_TOKEN, and TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES.",
+			"An explicit flag overrides its environment default. An empty token",
+			"rejects every request, so a server started without a token is not open.",
+			"",
+			"On a multi-space server each caller's x-external-user-id header selects",
+			"an isolated store under {root}/spaces/{user-id}.",
+		}, Run: runServe},
+		{Name: "push", Group: "server", Usage: "push <id> [--force] [--dry-run]", Details: []string{
+			"Copy one local object to the server named by TOPSAILAI_DATA_SERVER_URL.",
+			"",
+			"What is transferred:",
+			"  the mandatory <id>.md file, the description, and the tags.",
+			"",
+			"What is NOT transferred:",
+			"  every other file and subfolder inside the object, and the classify",
+			"  path. A new remote object is created under a fresh time prefix with no",
+			"  classify directories, so a local object at 2026/1209/1546/work/2026/x",
+			"  becomes 2026/1209/0746/x on the server. The command still reports",
+			"  success, so verify the remote path when the classify path matters.",
+			"",
+			"Conflict rule:",
+			"  the push is refused when the remote copy is newer than the local one.",
+			"  --force overrides that refusal and overwrites the remote copy.",
+			"  A successful push makes the remote copy newer, so an immediate second",
+			"  push fails with \"remote is newer than local\"; pass --force to repeat.",
+			"",
+			"--dry-run prints the decision without changing either side.",
+		}, Run: runPush},
+		{Name: "pull", Group: "server", Usage: "pull <id> [--force] [--dry-run]", Details: []string{
+			"Copy one object from the server named by TOPSAILAI_DATA_SERVER_URL into",
+			"the local store.",
+			"",
+			"What is transferred:",
+			"  the mandatory <id>.md file, the description, and the tags.",
+			"",
+			"What is NOT transferred:",
+			"  every other file and subfolder inside the object, and the classify",
+			"  path. A new local object is created under a fresh time prefix with no",
+			"  classify directories, so the local path differs from the remote one.",
+			"  The command still reports success, so verify the local path when the",
+			"  classify path matters.",
+			"",
+			"Conflict rule:",
+			"  the pull happens only when the remote copy is newer than the local one.",
+			"  When the local copy is newer or the timestamps are equal, the command",
+			"  prints \"object <id> is up to date locally\" and changes nothing; it",
+			"  does not fail. --force overrides that no-op and pulls anyway, which",
+			"  overwrites the newer local copy with the remote one.",
+			"",
+			"--dry-run prints the decision without changing either side.",
+		}, Run: runPull},
+		{Name: "sync", Group: "server", Usage: "sync <id> [--force] [--dry-run]", Details: []string{
+			"Reconcile one object between the local store and the server named by",
+			"TOPSAILAI_DATA_SERVER_URL.",
+			"",
+			"Direction rule:",
+			"  the newer UpdatedAt always wins. Local newer pushes, remote newer",
+			"  pulls, and an object that exists on only one side is copied to the",
+			"  other. --force does NOT change this: it never overwrites the newer",
+			"  side with the older one.",
+			"",
+			"  --force applies only when both timestamps are exactly equal, where it",
+			"  pushes the local copy to the server. Without --force that case prints",
+			"  \"already synchronized\" and changes nothing.",
+			"",
+			"What is transferred:",
+			"  the mandatory <id>.md file, the description, and the tags. Every other",
+			"  file and subfolder inside the object is left behind, and the classify",
+			"  path is not preserved on a newly created copy.",
+			"",
+			"--dry-run prints the decision without changing either side.",
+		}, Run: runSync},
 	}
 }
 
@@ -177,6 +254,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  put-archive <id> <archive> reads the archive from the positional argument (use - for stdin).")
 	fmt.Fprintln(w, "  create reads initial object data from --from <path|-> or from redirected stdin.")
 	fmt.Fprintln(w, "  version, -v, and --version print the build version, commit, and build date.")
+	fmt.Fprintln(w, "  push, pull, and sync transfer only <id>.md, the description, and the tags;")
+	fmt.Fprintln(w, "  other files, subfolders, and the classify path are not transferred.")
 	fmt.Fprintln(w, "  Run \"topsailai-data <command> -h\" to see that command's own flags.")
 	fmt.Fprintln(w)
 
@@ -235,16 +314,27 @@ func printUsage(w io.Writer) {
 // PrintCommandUsage writes the help of one command. Every command help repeats
 // the global options, because a reader who runs "topsailai-data list -h" must
 // be able to discover -t/--target without going back to the top-level help.
-// localOnly marks a command that always uses the local store: its help states
-// that the flag has no effect instead of advertising it.
-func PrintCommandUsage(w io.Writer, usage string, localOnly bool) {
-	fmt.Fprintf(w, "Usage: topsailai-data %s\n", usage)
-	if localOnly {
-		fmt.Fprintln(w)
+// A command in the "server" group always uses the local store, so its help
+// states that the flag has no effect instead of advertising it.
+//
+// The command's Details paragraphs are printed between the usage line and the
+// global options. They exist because a usage line cannot express behaviour that
+// a caller must know before running the command, such as which data a transfer
+// moves and what --force actually overrides.
+func PrintCommandUsage(w io.Writer, cmd Command) {
+	fmt.Fprintf(w, "Usage: topsailai-data %s\n", cmd.Usage)
+	for _, para := range cmd.Details {
+		if para == "" {
+			fmt.Fprintln(w)
+			continue
+		}
+		fmt.Fprintln(w, para)
+	}
+	fmt.Fprintln(w)
+	if cmd.Group == "server" {
 		fmt.Fprintln(w, "This command always uses the local store; -t/--target has no effect.")
 		return
 	}
-	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Global options:")
 	fmt.Fprintln(w, "  -t, --target <local|server>  which store to operate on (default: local)")
 	fmt.Fprintln(w, "                               local   the local store under TOPSAILAI_DATA_ROOT")
@@ -255,7 +345,7 @@ func PrintCommandUsage(w io.Writer, usage string, localOnly bool) {
 
 // printCommandUsage writes the help of one registered command.
 func printCommandUsage(w io.Writer, cmd Command) {
-	PrintCommandUsage(w, cmd.Usage, cmd.Group == "server")
+	PrintCommandUsage(w, cmd)
 }
 
 // HelpRequested reports whether args ask for help, ignoring the leading command
