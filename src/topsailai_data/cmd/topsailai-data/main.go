@@ -125,6 +125,13 @@ func run(args []string, deps dependencies) int {
 		return 1
 	}
 	if cli.VersionRequest(args) {
+		// A version help request must not reach PrintVersion: pflag reports
+		// "help requested" as an error, so "version -h" would exit 1 and print
+		// only pflag's own flag list without the global options.
+		if cli.HelpRequested(args) {
+			cli.PrintCommandUsage(os.Stdout, "version [--format text|yaml|json]", false)
+			return 0
+		}
 		if err := cli.PrintVersion(os.Stdout, args); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			return 1

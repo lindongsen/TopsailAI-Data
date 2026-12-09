@@ -37,6 +37,15 @@ func Run(ctx context.Context, b backend.Backend, args []string) error {
 		return nil
 	}
 	if VersionRequest(args) {
+		// A version help request must not reach PrintVersion: pflag reports
+		// "help requested" as an error, so "version -h" would exit 1 and print
+		// only pflag's own flag list without the global options.
+		for _, a := range args[1:] {
+			if a == "-h" || a == "--help" {
+				printCommandUsage(os.Stdout, Command{Name: "version", Usage: "version [--format text|yaml|json]"})
+				return nil
+			}
+		}
 		return PrintVersion(os.Stdout, args)
 	}
 
@@ -223,14 +232,14 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  is read once, and a symlinked binary resolves to its real directory.")
 }
 
-// printCommandUsage writes the help of one command. Every command help repeats
+// PrintCommandUsage writes the help of one command. Every command help repeats
 // the global options, because a reader who runs "topsailai-data list -h" must
 // be able to discover -t/--target without going back to the top-level help.
-// The server group is excluded: serve, push, pull, and sync always use the
-// local store, so advertising a target flag there would be misleading.
-func printCommandUsage(w io.Writer, cmd Command) {
-	fmt.Fprintf(w, "Usage: topsailai-data %s\n", cmd.Usage)
-	if cmd.Group == "server" {
+// localOnly marks a command that always uses the local store: its help states
+// that the flag has no effect instead of advertising it.
+func PrintCommandUsage(w io.Writer, usage string, localOnly bool) {
+	fmt.Fprintf(w, "Usage: topsailai-data %s\n", usage)
+	if localOnly {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "This command always uses the local store; -t/--target has no effect.")
 		return
@@ -242,6 +251,23 @@ func printCommandUsage(w io.Writer, cmd Command) {
 	fmt.Fprintln(w, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
 	fmt.Fprintln(w, "                               Also accepted as -t=server and --target=server, and")
 	fmt.Fprintln(w, "                               before or after the command name.")
+}
+
+// printCommandUsage writes the help of one registered command.
+func printCommandUsage(w io.Writer, cmd Command) {
+	PrintCommandUsage(w, cmd.Usage, cmd.Group == "server")
+}
+
+// HelpRequested reports whether args ask for help, ignoring the leading command
+// or flag. It lets a caller that answers a command before the dispatcher runs,
+// such as the version query, honour -h instead of parsing it as a flag error.
+func HelpRequested(args []string) bool {
+	for _, a := range args[1:] {
+		if a == "-h" || a == "--help" {
+			return true
+		}
+	}
+	return false
 }
 
 // newFlagSet creates a flag set with common settings for a subcommand.
