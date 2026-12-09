@@ -309,6 +309,7 @@ rejected with `400 invalid request body`.
 | `tags` | array of string | no | Object tags. |
 | `classify` | array of string | no | Classify directories inserted after the time prefix. |
 | `data` | string | yes | **Base64-encoded tar archive** of the object folder. It is not Markdown text. |
+| `updated_at` | string | no | RFC3339 timestamp published as the object's `UpdatedAt`. When omitted the server uses its own clock. A transfer client sets it to the source timestamp so both sides compare equal afterwards. An unparsable value is rejected with `400 invalid updated_at: must be RFC3339`. |
 
 `data` is a `[]byte` field, so Go's JSON decoder expects a base64 string. Three
 different failures are possible, and they are not interchangeable:
@@ -377,9 +378,15 @@ Request body (JSON):
 
 ```json
 {
-  "description": "New description"
+  "description": "New description",
+  "updated_at": "2026-12-09T17:44:06.65347743+08:00"
 }
 ```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `description` | string | no | New description. An empty string clears it. |
+| `updated_at` | string | no | RFC3339 timestamp published as the object's `UpdatedAt`. When omitted the server uses its own clock. An unparsable value is rejected with `400 invalid updated_at: must be RFC3339`. |
 
 Response. `data` is the full updated object record:
 

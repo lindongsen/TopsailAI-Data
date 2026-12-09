@@ -366,8 +366,8 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `put-archive` | `put-archive <id> <archive\|->` | Replace object actual data from a tar archive. Use `-` to read the archive from stdin. |
 | `file` | `file <subcommand> [arguments] --object <id>` | Read, inspect, and edit files inside one data object. Every subcommand requires `--object <id>`. See the file command group section. |
 | `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server. Server-side operation; see the `topsailai-data-server` skill for its flags, authentication, spaces, and deployment. |
-| `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the mandatory `<id>.md` file, the description, and the tags only; extra files, subfolders, and the classify path are not transferred. Fails when the remote copy is newer. |
-| `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. Transfers the same three items only. Reports `up to date locally` instead of failing when the local copy is newer. |
+| `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the remote copy is newer. A repeated push on an unchanged object reports `up to date on remote server` and exits zero. |
+| `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the local copy is newer, mirroring `push`. |
 | `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. The newer side always wins; `--force` applies only when both timestamps are equal. |
 
 ### Command examples
@@ -1379,27 +1379,29 @@ Copy one object from the server named by TOPSAILAI_DATA_SERVER_URL into
 the local store.
 
 What is transferred:
-  the mandatory <id>.md file, the description, and the tags.
+  the whole payload archive, the description, the tags, and the
+  classify path.
 
 What is NOT transferred:
-  every other file and subfolder inside the object, the classify path,
-  the usage statistics, and CreatedAt. When the object is missing
-  locally it is created under a fresh time prefix with no classify
-  directories, so the local path differs from the remote one. When it
-  already exists locally the pull updates it in place and its path is
-  kept. The command reports success either way, so verify the local
-  path when the classify path matters.
+  the usage statistics and CreatedAt. The local copy is created at
+  transfer time, so its time prefix differs from the remote one, but
+  the classify directories are preserved. When the object already
+  exists locally the pull updates it in place and its path is kept.
 
 Conflict rule:
   the pull happens only when the remote copy is newer than the local one.
-  When the local copy is newer or the timestamps are equal, the command
-  prints "object <id> is up to date locally" and changes nothing; it
-  does not fail. --force overrides that no-op and pulls anyway, which
+  When the local copy is newer the pull is refused with
+  "local is newer than remote"; --force overrides that refusal and
   overwrites the newer local copy with the remote one.
+  When both timestamps are exactly equal the pull is skipped with
+  "object <id> is up to date locally" and exits 0; --force pulls
+  anyway.
+  The destination receives the source UpdatedAt, so an immediate second
+  pull on an unchanged object is a no-op rather than a refusal.
 
 Scope:
   exactly one object id per call; there is no bulk mode and no --all.
-  The marker file, the description, and the tags are written in
+  The payload archive, the description, and the tags are written in
   sequence, so a failure part-way leaves a partial update rather than
   rolling back.
 
@@ -1409,8 +1411,9 @@ This command always uses the local store; -t/--target has no effect.
 ```
 
 `push -h` and `sync -h` follow the same shape. `push` states that it fails
-when the remote copy is newer, and `sync` states that the newer side always
-wins and `--force` applies only when both timestamps are equal.
+when the remote copy is newer, `pull` states the mirror-image refusal, and
+`sync` states that the newer side always wins and `--force` applies only when
+both timestamps are equal.
 
 `TOPSAILAI_DATA_SERVER_USER_ID` is **required** when the server runs in
 multi-space mode. The CLI sends it as the `X-External-User-Id` header, and the
@@ -1442,12 +1445,13 @@ Flags:
 - `--force` overrides the "nothing to do" decision of that command. It never
   makes the older side win a timestamp comparison for `sync`.
 
-Conflict behaviour differs per command, and the difference matters:
+Conflict behaviour is symmetric: neither direction silently discards the newer
+side.
 
 | Command | When the other side is newer | `--force` |
 |---------|------------------------------|-----------|
 | `push` | **Fails** with `remote is newer than local for object <id>; use --force to override` | Pushes anyway, overwriting the newer remote copy |
-| `pull` | **Succeeds silently** with `object <id> is up to date locally` and changes nothing | Pulls anyway, overwriting the newer local copy |
+| `pull` | **Fails** with `local is newer than remote for object <id>; use --force to override` | Pulls anyway, overwriting the newer local copy |
 | `sync` | The newer side always wins, regardless of `--force` | Applies only when both timestamps are exactly equal, where it pushes local to remote |
 
 When both timestamps are exactly equal, all three commands skip the transfer
@@ -1459,60 +1463,42 @@ and exit `0`, but they print different lines:
 | `pull` | `object <id> is up to date locally`, nothing written | Pulls |
 | `sync` | `object <id> is already synchronized`, nothing written | Pushes local to remote |
 
-So `push` reports a conflict as an error, while `pull` reports the same
-situation as a successful no-op. A script that checks only the exit code
-cannot tell a real pull from a skipped one; compare the printed line or the
+A skipped transfer is not an error, so a script that checks only the exit code
+cannot tell a real transfer from a skipped one; compare the printed line or the
 object's `UpdatedAt` instead.
 
-Timestamp note: the server stamps the remote `UpdatedAt` with the server
-clock, so immediately after a successful `push` the remote timestamp is newer
-than the local one. A second `push` (or `push --dry-run`) before any further
-local edit therefore **always** fails with "remote is newer" even though the
-content is identical. This is deterministic, not occasional. Edit locally
-again, or pass `--force`.
+Timestamp ownership: the transfer publishes the **source** `UpdatedAt` on the
+destination instead of stamping it with the destination clock. Both sides
+therefore compare equal immediately after a transfer, so a second `push`,
+`pull`, or `sync` on an unchanged object is a no-op rather than a refusal or a
+reversal. `sync` is idempotent: repeating it converges instead of oscillating.
 
-The same stamping makes repeated `sync` oscillate. A pull bumps the local
-`UpdatedAt`, which makes the local copy newer, so the next `sync` pushes; the
-push bumps the remote `UpdatedAt`, so the next `sync` pulls again. Six
-consecutive `sync` calls on an unchanged object alternate
-`pulled`/`pushed`/`pulled`/`pushed`/`pulled`/`pushed` forever, and each round
-rewrites both sides. `sync` is therefore not idempotent: it converges only
-when the two timestamps happen to be exactly equal, which the transfer itself
-prevents. Run `sync` once per intended change, not in a retry loop.
+### What a transfer moves
 
-### Limitation: marker file only, and the classify path is lost
+`push`, `pull`, and `sync` move the **whole payload archive**, the description,
+the tags, and the classify path. A local object holding `data.bin` and
+`notes/a.md` arrives on the server with both files intact.
 
-`push`, `pull`, and `sync` transfer the mandatory `<id>.md` file, the
-description, and the tags. Nothing else moves:
+Two things are deliberately not carried:
 
-- **Extra files and sub-directories are not transferred.** A local object
-  holding `data.bin` and `notes/a.md` arrives on the server with only
-  `<id>.md`. The command still prints `pushed object <id> to remote server`
-  and exits `0`, so the loss is silent. Verify the remote folder tree with
-  `-t server show <id>` when the payload matters.
-- **The classify path is not preserved on a newly created copy.** A copy that
-  does not exist on the destination side is placed under a fresh time prefix
-  with no classify directories. A local object at
-  `2026/1209/1546/work/2026/x` becomes `2026/1209/0746/x` on the server, and a
-  pulled object that is missing locally likewise lands without its classify
-  path. A copy that already exists on the destination side is updated in
-  place, so its path is kept. The command reports success either way.
+- **The usage statistics.** They describe how one store was used, so copying
+  them would attribute another store's reads to this one.
+- **`CreatedAt`.** The destination copy is created at transfer time, so its
+  time prefix differs from the source one. A local object at
+  `2026/1209/1546/work/2026/x` becomes `2026/1209/0746/work/2026/x` on the
+  server: the time prefix is new, the classify directories are preserved.
 
-To move a full payload, use the archive endpoints instead. Both work through
-`-t server`, so a full transfer is two commands:
+A copy that already exists on the destination side is updated in place, so its
+path is kept unchanged.
 
-```
-bin/topsailai-data get-archive my-note > ./my-note.tar
-bin/topsailai-data -t server put-archive my-note ./my-note.tar
-```
+`--force` does not delete anything on the other side. A push replaces the
+payload archive, the description, and the tags, and a remote-only file that the
+archive does not contain is removed by the archive replacement, so verify the
+remote folder tree with `-t server show <id>` when the payload matters.
 
-The reverse direction is the same pair with the targets swapped. This carries
-every file and subfolder, but the classify path is still not preserved: the
-archive replaces the payload of an object that already exists at its own path.
-
-`--force` does not delete anything on the other side. A push rewrites the
-marker file, the description, and the tags, and leaves every other remote file
-untouched, so a remote-only file survives a `push --force`.
+The transfer is not a transaction. The payload archive, the description, and
+the tags are written in sequence, so a failure part-way leaves a partial update
+rather than rolling back.
 
 ### One-sided objects
 
