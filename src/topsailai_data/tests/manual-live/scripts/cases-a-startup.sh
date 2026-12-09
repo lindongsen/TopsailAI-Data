@@ -141,8 +141,9 @@ run_cfg_05() {
     ( cd "${base}/cwd" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${ML_HOME}" LANG=C.UTF-8 \
         "${ML_BIN}" list > "${out}-dotenv.stdout" 2> "${out}-dotenv.stderr" ) || code=$?
     ml_expect "dotenv-only run succeeds" "0" "${code}"
-    ml_expect_file ".env supplies the root when env is empty" "${dotenv_root}/topsailai_data.json" file
-    ml_note "loader fills .env first and only then missing .env.local keys; .env.local does not override .env"
+    ml_expect_file ".env.local supplies the root when env is empty" "${local_root}/topsailai_data.json" file
+    ml_expect_file ".env does not override .env.local" "${dotenv_root}/topsailai_data.json" absent
+    ml_note "loader applies .env.local first and only then fills keys .env.local does not define; .env.local overrides .env"
     end_case
 }
 

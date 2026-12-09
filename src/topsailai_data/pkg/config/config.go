@@ -207,9 +207,16 @@ func (c *Config) CeasedRetentionDuration() time.Duration {
 	return time.Duration(c.CeasedRetentionDays) * 24 * time.Hour
 }
 
-// loadDotEnv attempts to load .env and .env.local files from the working directory.
+// dotEnvFiles lists the dotenv files in precedence order. The first file that
+// defines a key wins, so .env.local overrides .env. A non-empty process
+// environment variable still wins over both.
+var dotEnvFiles = []string{".env.local", ".env"}
+
+// loadDotEnv attempts to load .env.local and .env files from the working
+// directory. Files are applied in dotEnvFiles order and a key is only set when
+// it is still empty, so .env.local takes precedence over .env.
 func loadDotEnv() error {
-	for _, name := range []string{".env", ".env.local"} {
+	for _, name := range dotEnvFiles {
 		if _, err := os.Stat(name); err == nil {
 			data, err := os.ReadFile(name)
 			if err != nil {

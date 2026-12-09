@@ -213,6 +213,100 @@ func TestLoadDotEnvDoesNotOverrideExistingEnv(t *testing.T) {
 	}
 }
 
+func TestLoadDotEnvLocalOverridesEnv(t *testing.T) {
+	tmp := t.TempDir()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer func() { _ = os.Chdir(wd) }()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+
+	const key = "TOPSAILAI_DATA_TEST_DOTENV_PRECEDENCE"
+	_ = os.Unsetenv(key)
+	t.Cleanup(func() { _ = os.Unsetenv(key) })
+
+	if err := os.WriteFile(filepath.Join(tmp, ".env"), []byte(key+"=from-env\n"), 0o644); err != nil {
+		t.Fatalf("write .env: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ".env.local"), []byte(key+"=from-env-local\n"), 0o644); err != nil {
+		t.Fatalf("write .env.local: %v", err)
+	}
+
+	if err := loadDotEnv(); err != nil {
+		t.Fatalf("loadDotEnv failed: %v", err)
+	}
+	if got := os.Getenv(key); got != "from-env-local" {
+		t.Fatalf("expected .env.local to override .env, got %q", got)
+	}
+}
+
+func TestLoadDotEnvFillsKeysMissingFromLocal(t *testing.T) {
+	tmp := t.TempDir()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer func() { _ = os.Chdir(wd) }()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+
+	const localKey = "TOPSAILAI_DATA_TEST_DOTENV_LOCAL_ONLY"
+	const envKey = "TOPSAILAI_DATA_TEST_DOTENV_ENV_ONLY"
+	_ = os.Unsetenv(localKey)
+	_ = os.Unsetenv(envKey)
+	t.Cleanup(func() {
+		_ = os.Unsetenv(localKey)
+		_ = os.Unsetenv(envKey)
+	})
+
+	if err := os.WriteFile(filepath.Join(tmp, ".env"), []byte(envKey+"=from-env\n"), 0o644); err != nil {
+		t.Fatalf("write .env: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ".env.local"), []byte(localKey+"=from-env-local\n"), 0o644); err != nil {
+		t.Fatalf("write .env.local: %v", err)
+	}
+
+	if err := loadDotEnv(); err != nil {
+		t.Fatalf("loadDotEnv failed: %v", err)
+	}
+	if got := os.Getenv(localKey); got != "from-env-local" {
+		t.Fatalf("expected .env.local key to load, got %q", got)
+	}
+	if got := os.Getenv(envKey); got != "from-env" {
+		t.Fatalf("expected .env to fill a key .env.local does not define, got %q", got)
+	}
+}
+
+func TestLoadDotEnvLocalDoesNotOverrideExistingEnv(t *testing.T) {
+	tmp := t.TempDir()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer func() { _ = os.Chdir(wd) }()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+
+	const key = "TOPSAILAI_DATA_TEST_DOTENV_PROCESS_WINS"
+	t.Setenv(key, "from-process")
+
+	if err := os.WriteFile(filepath.Join(tmp, ".env.local"), []byte(key+"=from-env-local\n"), 0o644); err != nil {
+		t.Fatalf("write .env.local: %v", err)
+	}
+
+	if err := loadDotEnv(); err != nil {
+		t.Fatalf("loadDotEnv failed: %v", err)
+	}
+	if got := os.Getenv(key); got != "from-process" {
+		t.Fatalf("expected process environment to win over .env.local, got %q", got)
+	}
+}
+
 func TestConfigValidate(t *testing.T) {
 	cfg := &Config{
 		Root:                t.TempDir(),
