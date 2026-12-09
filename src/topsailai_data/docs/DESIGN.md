@@ -986,7 +986,83 @@ Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error rather than a
 silent fallback to local, because a command that believes it writes to the
 server must never write locally.
 
+A command whose behaviour cannot be expressed in one usage line carries
+`Command.Details`, a list of paragraphs printed between the usage line and the
+global options. `push`, `pull`, and `sync` use it to state three facts a caller
+must know before running them, because each one is silent or surprising:
+
+- **Transfer scope.** Only `<id>.md`, the description, and the tags move. Extra
+  files, subfolders, and the classify path are not transferred, and a newly
+  created copy is placed under a fresh time prefix with no classify
+  directories. The command still reports success, so the loss is silent.
+- **Conflict behaviour, which differs per command.** `push` fails when the
+  remote copy is newer. `pull` does not fail in the mirror case; it prints
+  `object <id> is up to date locally` and exits `0`, so a script that checks
+  only the exit code cannot distinguish a real pull from a skipped one. `sync`
+  always lets the newer side win.
+- **What `--force` overrides.** For `push` and `pull` it overrides the refusal
+  or the no-op. For `sync` it applies only when both timestamps are exactly
+  equal, where it pushes local to remote; it never makes the older side win.
+
+`TestServerCommandHelpDocumentsTransferScope` guards those statements. Each
+assertion mirrors an observed behaviour, so an implementation change that
+contradicts the help fails the test instead of misleading a reader.
+
 `serve`, `push`, `pull`, and `sync` remain local-only: they expose or transfer
 the local store and reach the peer through `TOPSAILAI_DATA_SERVER_URL`
 themselves, so the target flag does not change them.
 
+
+### 21.7 Transfer Semantics of push, pull, and sync
+
+`push`, `pull`, and `sync` move one object between the local store and the peer
+named by `TOPSAILAI_DATA_SERVER_URL`. They are deliberately narrow, and the
+narrowness is part of the contract because every gap is silent.
+
+**Transfer scope.** `pushObject` and `pullObject` read exactly one file, the
+mandatory `<id>.md`, and then reconcile the description and the tags. They never
+enumerate the payload, so extra files and subdirectories stay behind. A newly
+created copy is built from `tarBytes` containing only that one file, and
+`CreateObjectOptions.Classify` is never populated, so the copy lands under a
+fresh time prefix with no classify directories. Both commands print success in
+that case, so a caller that needs the full payload must use the archive
+endpoints instead: `get-archive` on the source side and `put-archive` on the
+destination side, both reachable through `-t server`.
+
+**Conflict behaviour is not uniform.** `runPush` returns an error when the
+remote copy is newer. `runPull` does not: it prints `object <id> is up to date
+locally` and returns nil, so the same situation is an error in one direction and
+a successful no-op in the other. `runSync` never refuses; the newer `UpdatedAt`
+wins, and `--force` applies only to the exactly-equal case, where it pushes
+local to remote. `--force` therefore overrides a refusal or a no-op, never the
+timestamp ordering.
+
+**Timestamp determinism.** The server stamps the remote `UpdatedAt` with its own
+clock, so a successful push always leaves the remote copy newer. An immediate
+second `push` fails with `remote is newer than local` even though the content is
+identical. This is deterministic rather than a race, and it is the reason
+`--force` exists.
+
+**One-sided objects.** `runSync` treats a missing object on either side as a
+copy instruction: missing locally pulls, missing remotely pushes. `runPush` and
+`runPull` do not; each requires the object to exist on the side it reads from.
+
+**Lifecycle visibility.** All three read the peer with `includeDeleted` off, so
+a `deleted` or `ceased` object is invisible. The resulting errors name a
+different cause than the real one: a deleted local object makes `push` report
+`object not found` and makes `pull` report `destination ... is not empty`, while
+a deleted remote object makes `push` report `HTTP 409 Conflict` and makes `pull`
+report `object not found`. The `409` and the "not empty" message mean "a record
+exists but is not visible to this command". Recovery or purge on that side is
+the remedy. A `ceased` record does not block a push, because creation purges a
+ceased record of the same name.
+
+**`--dry-run` suppresses the write, not the decision.** A dry run that reaches a
+refusal reports the same error and exits non-zero, so it cannot preview a push
+the real command would reject. A dry run that reaches a no-op prints the no-op
+message and exits zero.
+
+`TestServerCommandHelpDocumentsTransferScope` guards the help statements that
+describe these behaviours. The behaviours themselves have no unit tests; they
+are verified through the manual live suite, because each one needs a real peer
+store to observe.

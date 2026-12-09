@@ -366,9 +366,9 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `put-archive` | `put-archive <id> <archive\|->` | Replace object actual data from a tar archive. Use `-` to read the archive from stdin. |
 | `file` | `file <subcommand> [arguments] --object <id>` | Read, inspect, and edit files inside one data object. Every subcommand requires `--object <id>`. See the file command group section. |
 | `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server that exposes this store over the REST API. Server-only command; runs in the foreground. |
-| `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Syncs the mandatory `<id>.md` file only. |
-| `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. |
-| `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. |
+| `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the mandatory `<id>.md` file, the description, and the tags only; extra files, subfolders, and the classify path are not transferred. Fails when the remote copy is newer. |
+| `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. Transfers the same three items only. Reports `up to date locally` instead of failing when the local copy is newer. |
+| `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. The newer side always wins; `--force` applies only when both timestamps are equal. |
 
 ### Command examples
 
@@ -1355,17 +1355,44 @@ Global options:
 ```
 
 `serve`, `push`, `pull`, and `sync` always use the local store, so their help
-says so instead of advertising the flag:
+says so instead of advertising the flag. Each of them also prints a behaviour
+block, because a usage line cannot express what a transfer moves or what
+`--force` overrides:
 
 ```
-bin/topsailai-data serve -h
+bin/topsailai-data pull -h
 ```
 
 ```
-Usage: topsailai-data serve [--addr host:port] [--token <token>] [--max-body <MB>]
+Usage: topsailai-data pull <id> [--force] [--dry-run]
+Copy one object from the server named by TOPSAILAI_DATA_SERVER_URL into
+the local store.
+
+What is transferred:
+  the mandatory <id>.md file, the description, and the tags.
+
+What is NOT transferred:
+  every other file and subfolder inside the object, and the classify
+  path. A new local object is created under a fresh time prefix with no
+  classify directories, so the local path differs from the remote one.
+  The command still reports success, so verify the local path when the
+  classify path matters.
+
+Conflict rule:
+  the pull happens only when the remote copy is newer than the local one.
+  When the local copy is newer or the timestamps are equal, the command
+  prints "object <id> is up to date locally" and changes nothing; it
+  does not fail. --force overrides that no-op and pulls anyway, which
+  overwrites the newer local copy with the remote one.
+
+--dry-run prints the decision without changing either side.
 
 This command always uses the local store; -t/--target has no effect.
 ```
+
+`push -h` and `sync -h` follow the same shape. `push` states that it fails
+when the remote copy is newer, and `sync` states that the newer side always
+wins and `--force` applies only when both timestamps are equal.
 
 `TOPSAILAI_DATA_SERVER_USER_ID` is **required** when the server runs in
 multi-space mode. The CLI sends it as the `X-External-User-Id` header, and the
@@ -1394,35 +1421,123 @@ bin/topsailai-data sync my-note
 Flags:
 
 - `--dry-run` reports what would happen without writing anything.
-- `--force` overwrites the newer side with the older one.
+- `--force` overrides the "nothing to do" decision of that command. It never
+  makes the older side win a timestamp comparison for `sync`.
 
-Conflict behaviour: `push` refuses when the remote copy is newer
-(`409`-style error); `pull` refuses to overwrite a newer local copy. Use
-`--force` to override.
+Conflict behaviour differs per command, and the difference matters:
+
+| Command | When the other side is newer | `--force` |
+|---------|------------------------------|-----------|
+| `push` | **Fails** with `remote is newer than local for object <id>; use --force to override` | Pushes anyway, overwriting the newer remote copy |
+| `pull` | **Succeeds silently** with `object <id> is up to date locally` and changes nothing | Pulls anyway, overwriting the newer local copy |
+| `sync` | The newer side always wins, regardless of `--force` | Applies only when both timestamps are exactly equal, where it pushes local to remote |
+
+So `push` reports a conflict as an error, while `pull` reports the same
+situation as a successful no-op. A script that checks only the exit code
+cannot tell a real pull from a skipped one; compare the printed line or the
+object's `UpdatedAt` instead.
 
 Timestamp note: the server stamps the remote `UpdatedAt` with the server
-clock, so immediately after a successful `push` the remote timestamp can be
-a few milliseconds newer than the local one. A second `push` (or
-`push --dry-run`) before any further local edit may therefore report
-"remote is newer" even though the content is identical. Edit locally again
-or use `--force` / `sync` to reconcile.
+clock, so immediately after a successful `push` the remote timestamp is newer
+than the local one. A second `push` (or `push --dry-run`) before any further
+local edit therefore **always** fails with "remote is newer" even though the
+content is identical. This is deterministic, not occasional. Edit locally
+again, or pass `--force`.
 
-### Limitation: marker file only
+### Limitation: marker file only, and the classify path is lost
 
-`push`, `pull`, and `sync` transfer the mandatory `<id>.md` file only.
-Extra files and sub-directories inside the object are **not** synced; the
-commands still report success. To move a full payload, use the archive
-endpoints (`get-archive` / `put-archive` locally, or the archive API on the
-remote server) instead.
+`push`, `pull`, and `sync` transfer the mandatory `<id>.md` file, the
+description, and the tags. Nothing else moves:
+
+- **Extra files and sub-directories are not transferred.** A local object
+  holding `data.bin` and `notes/a.md` arrives on the server with only
+  `<id>.md`. The command still prints `pushed object <id> to remote server`
+  and exits `0`, so the loss is silent. Verify the remote folder tree with
+  `-t server show <id>` when the payload matters.
+- **The classify path is not preserved.** A newly created copy is placed under
+  a fresh time prefix with no classify directories. A local object at
+  `2026/1209/1546/work/2026/x` becomes `2026/1209/0746/x` on the server, and a
+  pulled object likewise loses its classify path locally. The command reports
+  success either way.
+
+To move a full payload, use the archive endpoints instead. Both work through
+`-t server`, so a full transfer is two commands:
+
+```
+bin/topsailai-data get-archive my-note > ./my-note.tar
+bin/topsailai-data -t server put-archive my-note ./my-note.tar
+```
+
+The reverse direction is the same pair with the targets swapped. This carries
+every file and subfolder, but the classify path is still not preserved: the
+archive replaces the payload of an object that already exists at its own path.
+
+`--force` does not delete anything on the other side. A push rewrites the
+marker file, the description, and the tags, and leaves every other remote file
+untouched, so a remote-only file survives a `push --force`.
+
+### One-sided objects
+
+`sync` handles an object that exists on only one side: it copies it to the
+other side instead of comparing timestamps. `push` and `pull` do not; they
+require the object to exist on the side they read from.
+
+```
+bin/topsailai-data sync my-note     # object exists only locally -> pushes it
+bin/topsailai-data sync my-note     # object exists only remotely -> pulls it
+```
+
+### Lifecycle interaction
+
+`push`, `pull`, and `sync` read the other side with `includeDeleted` off, so a
+`deleted` or `ceased` object is invisible to them. The resulting errors are
+confusing because they name a different cause than the real one:
+
+| Situation | Command | Result |
+|-----------|---------|--------|
+| Local object is `deleted` | `push` | `error: push: get local object: object not found: <id>`, exit 1 |
+| Local object is `deleted` | `pull` | `error: pull: create local object: destination "..." is not empty: object already exists`, exit 1 |
+| Remote object is `deleted` | `push` | `error: push: create remote object: HTTP 409 Conflict: object already exists: <id>`, exit 1 |
+| Remote object is `deleted` | `pull` | `error: pull: get remote object: object not found: object not found: <id>`, exit 1 |
+| Remote object is `deleted` | `sync` | same `409 Conflict` as `push`, exit 1 |
+
+The `409` and the "not empty" message mean "a record exists but is not visible
+to this command", not "the path is occupied by a stranger". Recover the object
+on that side first (`recover <id>`), or purge it (`delete <id>` twice, then
+`gc --status ceased`), and retry. A `ceased` object does not block a push,
+because creation purges a ceased record of the same name.
+
+### `--dry-run` does not bypass the conflict check
+
+`--dry-run` suppresses the write, not the decision. When the decision is an
+error, the dry run reports the same error and exits non-zero:
+
+```
+bin/topsailai-data push my-note --dry-run
+```
+
+```
+error: push: remote is newer than local for object my-note; use --force to override
+```
+
+`pull --dry-run` in the same state prints `object my-note is up to date
+locally` and exits `0`, because a skipped pull is not an error. A dry run
+therefore cannot be used to preview a push that the real command would refuse.
 
 ### Errors
 
-- Remote not configured: `push`/`pull`/`sync` fail with a clear error when
-  `TOPSAILAI_DATA_SERVER_URL` is unset.
-- Wrong or missing token: the server answers `401` and the command fails.
-- Missing or invalid `X-External-User-Id`: the server answers `400` and the
-  command fails. Set `TOPSAILAI_DATA_SERVER_USER_ID` to a valid space id.
-- Unknown object on the remote: `404`.
+- Remote not configured: `push`/`pull`/`sync` fail with `remote server not
+  configured (set TOPSAILAI_DATA_SERVER_URL)` when the variable is unset in
+  the process environment and in every dotenv location.
+- Wrong or missing token: the server answers `401 Unauthorized` with `invalid
+  token` or `missing authorization header`, and the command fails.
+- Missing or invalid `X-External-User-Id`: the server answers `400 Bad
+  Request: a valid x-external-user-id header is required`. Set
+  `TOPSAILAI_DATA_SERVER_USER_ID` to a space id matching `[a-z0-9._-]{1,128}`.
+- Unknown object on the remote: `404`, reported as `object not found`.
+- Unreachable server: the command fails with the underlying dial error, for
+  example `dial tcp 127.0.0.1:1: connect: connection refused`.
+- Object in a non-visible lifecycle state: see the lifecycle table above.
 
 ### Container deployment
 
