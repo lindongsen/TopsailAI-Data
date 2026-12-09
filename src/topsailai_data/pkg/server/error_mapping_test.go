@@ -28,6 +28,7 @@ func TestMapErrorToStatus(t *testing.T) {
 		{"invalid tag", apperrors.ErrInvalidTag, http.StatusBadRequest, "invalid_tag"},
 		{"missing markdown", apperrors.ErrMissingMarkdown, http.StatusBadRequest, "missing_markdown"},
 		{"missing description", apperrors.ErrMissingDescription, http.StatusBadRequest, "missing_description"},
+		{"tag not found", apperrors.ErrTagNotFound, http.StatusNotFound, "tag_not_found"},
 		{"unknown error", fmt.Errorf("boom"), http.StatusInternalServerError, "internal_error"},
 	}
 

@@ -255,6 +255,8 @@ func mapErrorToStatus(err error) (int, string) {
 		return http.StatusBadRequest, "missing_markdown"
 	case errors.Is(err, apperrors.ErrMissingDescription):
 		return http.StatusBadRequest, "missing_description"
+	case errors.Is(err, apperrors.ErrTagNotFound):
+		return http.StatusNotFound, "tag_not_found"
 	default:
 		return http.StatusInternalServerError, "internal_error"
 	}
@@ -642,10 +644,29 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGC handles GC operations.
+//
+// The endpoint takes no request body. A caller that sends one, such as
+// {"status":"ceased"}, is rejected instead of silently receiving the default
+// sweep, because a status filter is a client-side concern: the CLI enumerates
+// candidates and calls the per-object endpoints. Ignoring the body would let a
+// caller believe it selected a status while the server swept everything.
 func (s *Server) handleGC(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
+	}
+
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1))
+		if err != nil {
+			s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		if len(body) > 0 {
+			s.errorResponse(w, http.StatusBadRequest,
+				"gc takes no request body; use ?force=true to ignore the retention window")
+			return
+		}
 	}
 
 	force := r.URL.Query().Get("force") == "true"

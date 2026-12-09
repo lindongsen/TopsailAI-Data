@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +164,47 @@ func TestServer_CleanupCreatingObjectMethodNotAllowed(t *testing.T) {
 
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+// TestServer_GCObjectsRejectsRequestBody verifies the GC endpoint refuses a
+// request body instead of silently ignoring it. A caller that sends
+// {"status":"ceased"} must not receive the default sweep while believing it
+// selected a status.
+func TestServer_GCObjectsRejectsRequestBody(t *testing.T) {
+	handler := newTestHandler()
+
+	req := authedReq(http.MethodPost, "/api/v1/gc", strings.NewReader(`{"status":"ceased"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+
+	var resp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	message, _ := resp["message"].(string)
+	if !strings.Contains(message, "takes no request body") {
+		t.Errorf("message = %q, want it to mention the rejected body", message)
+	}
+}
+
+// TestServer_GCObjectsAcceptsEmptyBody verifies the normal call still works:
+// no body and a force query parameter are both accepted.
+func TestServer_GCObjectsAcceptsEmptyBody(t *testing.T) {
+	handler := newTestHandler()
+
+	for _, target := range []string{"/api/v1/gc", "/api/v1/gc?force=true"} {
+		req := authedReq(http.MethodPost, target, nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want %d", target, w.Code, http.StatusOK)
+		}
 	}
 }
