@@ -7,9 +7,9 @@
 #            topsailai-data:latest
 #
 # The server listens on 0.0.0.0:8080 inside the container. Set
-# TOPSAILAI_DATA_SERVER_TOKEN to require authentication; without it the server
-# accepts unauthenticated requests, so always set a token for any deployment
-# reachable beyond localhost.
+# TOPSAILAI_DATA_SERVER_TOKEN to require authentication; the server is
+# fail-closed, so without a token it rejects every data request with 401.
+# Always set a token for any deployment reachable beyond localhost.
 #
 # Base images are configurable so environments behind a registry mirror can
 # build without reaching Docker Hub:
