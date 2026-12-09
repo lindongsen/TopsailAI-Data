@@ -145,6 +145,7 @@ The HTTP status is the reliable signal. The `code` string is diagnostic.
 | 401 | `Unauthorized` | Missing or invalid token, or no token configured on the server |
 | 404 | `object_not_found` | The object does not exist |
 | 404 | `Not Found` | Unknown sub-action under `/objects/{id}/` |
+| 404 | `tag_not_found` | The object does not carry the tag being removed |
 | 405 | `Method Not Allowed` | The endpoint does not accept that HTTP method |
 | 409 | `Conflict` | The destination already exists (create over an existing object) |
 | 409 | `object_exists` | The object already exists |
@@ -157,8 +158,8 @@ A create over an existing object answers `409` with the status text `Conflict`,
 not the stable `object_exists`, because that handler rejects the request
 directly. Both mean the same thing; do not match on one spelling only.
 
-Removing a tag the object does not carry answers `500` with `internal_error`,
-not `404`, because that error is not mapped to a specific status.
+Removing a tag the object does not carry answers `404` with `tag_not_found`, so
+a caller can tell a missing tag from a server fault.
 
 ## Endpoints
 
@@ -517,10 +518,9 @@ Response:
 }
 ```
 
-Removing a tag the object does not carry returns `500` with `code`
-`internal_error` and message `tag not found: tag "<tag>" not found`. The status
-is `500`, not `404`, because the handler maps this error through the generic
-internal-error path.
+Removing a tag the object does not carry returns `404` with `code`
+`tag_not_found` and message `tag not found: tag "<tag>" not found`, so a caller
+can tell a missing tag from a server fault.
 
 ### Search
 
@@ -572,6 +572,15 @@ A missing `q` returns `400` with `code` `Bad Request` and message
 ```
 GET /api/v1/objects/{id}/data/{path}
 ```
+
+`{path}` is the file name **inside the object**, not a local destination. The
+response body is the raw file content, so a client that wants a local copy
+writes the response to a file itself. The CLI's `get <id> <object-file>`
+command mirrors this: its second argument names the file inside the object and
+the content goes to stdout, so saving locally requires a shell redirect.
+
+A path that is not a file inside the object returns `404` with
+`object_not_found`. An absolute path is rejected as an invalid argument.
 
 Response: Raw file content
 
@@ -755,11 +764,13 @@ Query parameters:
   the retention window. Any other value, including an absent parameter, honours
   `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`.
 
-The endpoint takes **no request body**. A JSON body is ignored, so a caller that
-sends `{"status":"ceased"}` expecting a status filter gets the default
-behaviour instead. Status selection is a client-side concern: the CLI's
-`gc --status` flag decides which objects it enumerates and which endpoints it
-calls, and this endpoint only performs the ceased-object sweep.
+The endpoint takes **no request body**. A body is rejected with `400` and the
+message `gc takes no request body; use ?force=true to ignore the retention
+window`, so a caller that sends `{"status":"ceased"}` expecting a status filter
+learns immediately that the filter does not exist here. Status selection is a
+client-side concern: the CLI's `gc --status` flag decides which objects it
+enumerates and which endpoints it calls, and this endpoint only performs the
+ceased-object sweep.
 
 Response:
 

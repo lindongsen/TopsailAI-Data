@@ -157,7 +157,7 @@ registers is listed below; a path not listed returns `404`.
 | POST | `/api/v1/objects/{id}/restore` | Recover a `deleted` object to `active`. |
 | POST | `/api/v1/objects/{id}/move` | Move to a new classify path. |
 | POST | `/api/v1/objects/{id}/tags` | Add a tag. |
-| DELETE | `/api/v1/objects/{id}/tags?tag=<tag>` | Remove a tag. |
+| DELETE | `/api/v1/objects/{id}/tags?tag=<tag>` | Remove a tag. A tag the object does not carry returns `404 tag_not_found`. |
 | GET, HEAD, PUT, DELETE | `/api/v1/objects/{id}/data/{path}` | Read, stat, write, or remove one payload file. |
 | GET, PUT | `/api/v1/objects/{id}/archive` | Export or replace the payload as a tar stream. |
 | GET | `/api/v1/objects/{id}/files` | List payload file names. |
@@ -165,7 +165,7 @@ registers is listed below; a path not listed returns `404`.
 | POST | `/api/v1/objects/{id}/cleanup` | Remove a `creating` object. |
 | GET | `/api/v1/search?q=` | Search objects by name, tag, or classify path. |
 | GET | `/api/v1/stats?by=&order=&limit=` | Rank objects by usage. |
-| POST | `/api/v1/gc?force=` | Sweep ceased objects. |
+| POST | `/api/v1/gc?force=` | Sweep ceased objects. Takes no request body; a body is rejected with `400`. |
 | GET | `/api/v1/creating` | List objects whose creation was interrupted. |
 
 Three routes are easy to get wrong, because a plausible spelling does not exist:

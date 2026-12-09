@@ -312,7 +312,7 @@ The CLI is named `topsailai-data`. Commands include:
 | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | Search objects by name, tag, or classify path. Use `|` in `<query>` for OR logic (e.g. `foo|bar`). Spaces, tabs, and backslash escapes are not supported. The default output format is YAML; use `--format json` for machine-readable JSON. |
 | `tag add <id> <tag>` | Add a tag to an object. |
 | `tag remove <id> <tag>` | Remove a tag from an object. |
-| `get <id> <object-file>` | Read a single actual data file from an object. |
+| `get <id> <object-file>` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination; content goes to stdout, so a local copy requires a shell redirect. |
 | `get-archive <id>` | Output the actual data archive (tar) of an object. |
 | `put <id> <dest-file> [--from <src-file|->]` | Write a single actual data file to an object. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
 | `put-archive <id> <archive>` | Replace object actual data from a tar archive. |
@@ -324,7 +324,36 @@ Search queries are case-insensitive substring matches against object names, tags
 All commands support interactive mode when invoked without inline arguments.
 Write commands always acquire the object lock by default.
 
-### 8.1 Build Version Reporting
+### 8.1 The `get` Argument and Terminal Safety
+
+`get <id> <object-file>` writes one file from an object's actual data to
+standard output. The second argument is the file name **inside the object**, not
+a local destination, and the command never creates or names a local file. A
+caller that wants a local copy redirects the output:
+
+```text
+topsailai-data get <id> <id>.md > ./local-file.md
+```
+
+A local path in the second argument is not treated as a destination. A relative
+path such as `./local.md` is resolved inside the object and fails with
+`object not found: file "./local.md"`; an absolute path fails with
+`filename must be relative`. When the name happens to match a file inside the
+object, the command succeeds and prints that file, which is not the file the
+caller meant. The `get` help text states all three outcomes so the mistake is
+visible before it is made.
+
+Raw bytes are preserved, so a redirect produces an exact copy of a binary file.
+Writing binary content to an interactive terminal is refused instead of printed:
+when stdout is a terminal, the first 8 KiB are inspected, and a NUL byte or a
+sequence that is not valid UTF-8 makes the command fail with
+`"<file>" looks like binary data; redirect stdout to a file instead of printing
+it to the terminal`. Without that guard the command reported success while
+leaving the terminal full of unreadable bytes. A sample cut inside a multi-byte
+rune is not mistaken for binary content, because one incomplete trailing rune is
+dropped before the sample is judged.
+
+### 8.2 Build Version Reporting
 
 The CLI reports the build metadata of the running binary. The values are
 injected at build time through the linker into `pkg/version`, so the binary
@@ -348,7 +377,7 @@ constant.
   `version`, `commit`, and `build_date`. An unsupported format is rejected with
   an error and no output.
 
-### 8.2 Static Linking
+### 8.3 Static Linking
 
 `make build` produces a statically linked binary by default. The Makefile sets
 `CGO_ENABLED=0`, so the compiler emits an executable that links no shared
