@@ -304,10 +304,14 @@ bin/topsailai-data show hello
 
 ## Commands
 
-Every command accepts `-t/--target local|server` (default `local`). The flag
-selects which store the command operates on; the `TOPSAILAI_DATA_SERVER_*`
-environment variables only describe the server. See
+Every command that reads or writes the store accepts `-t/--target local|server`
+(default `local`). The flag selects which store the command operates on; the
+`TOPSAILAI_DATA_SERVER_*` environment variables only describe the server. See
 [Pointing the CLI at a remote server](#pointing-the-cli-at-a-remote-server).
+
+`serve`, `push`, `pull`, and `sync` are the exception: they ignore
+`-t/--target` and always operate on the local store, reaching the peer through
+`TOPSAILAI_DATA_SERVER_URL` themselves.
 
 | Command | Usage | Description |
 |---------|-------|-------------|
