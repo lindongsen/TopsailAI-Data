@@ -366,6 +366,7 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 		Tags        []string `json:"tags"`
 		Classify    []string `json:"classify"`
 		Data        []byte   `json:"data"`
+		UpdatedAt   string   `json:"updated_at"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -380,6 +381,14 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Data) > 0 {
 		opts.Data = bytes.NewReader(req.Data)
+	}
+	if req.UpdatedAt != "" {
+		stamp, err := time.Parse(time.RFC3339Nano, req.UpdatedAt)
+		if err != nil {
+			s.errorResponse(w, http.StatusBadRequest, "invalid updated_at: must be RFC3339")
+			return
+		}
+		opts.UpdatedAt = &stamp
 	}
 
 	obj, err := s.spaceBackend(r).CreateObject(r.Context(), req.Name, opts)
@@ -410,6 +419,7 @@ func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request, id mode
 func (s *Server) handleUpdateObject(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	var req struct {
 		Description string `json:"description"`
+		UpdatedAt   string `json:"updated_at"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -417,9 +427,17 @@ func (s *Server) handleUpdateObject(w http.ResponseWriter, r *http.Request, id m
 		return
 	}
 
-	obj, err := s.spaceBackend(r).UpdateObject(r.Context(), id, manager.UpdateObjectOptions{
-		Description: &req.Description,
-	})
+	opts := manager.UpdateObjectOptions{Description: &req.Description}
+	if req.UpdatedAt != "" {
+		stamp, err := time.Parse(time.RFC3339Nano, req.UpdatedAt)
+		if err != nil {
+			s.errorResponse(w, http.StatusBadRequest, "invalid updated_at: must be RFC3339")
+			return
+		}
+		opts.UpdatedAt = &stamp
+	}
+
+	obj, err := s.spaceBackend(r).UpdateObject(r.Context(), id, opts)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return

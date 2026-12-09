@@ -140,6 +140,12 @@ func (a *MetadataAdapter) findObject(id models.ObjectID) (*models.Object, string
 }
 
 // Update replaces the metadata file with the provided object.
+//
+// The caller owns UpdatedAt: this method persists the value it is given instead
+// of stamping the current time. Every manager call site sets UpdatedAt before
+// calling Update, and a transfer needs to publish the source timestamp so the
+// two sides compare equal afterwards. Stamping here would silently discard that
+// value and make a repeated push or sync reverse direction.
 func (a *MetadataAdapter) Update(ctx context.Context, obj *models.Object) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -150,7 +156,6 @@ func (a *MetadataAdapter) Update(ctx context.Context, obj *models.Object) error 
 	if _, _, err := a.findObject(obj.ID); err != nil {
 		return err
 	}
-	obj.UpdatedAt = time.Now()
 	layout, err := NewStoreLayout(a.root)
 	if err != nil {
 		return err

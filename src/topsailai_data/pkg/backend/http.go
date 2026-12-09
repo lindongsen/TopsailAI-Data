@@ -166,6 +166,9 @@ func (b *HTTPBackend) CreateObject(ctx context.Context, name string, opts manage
 		"classify":    opts.Classify,
 		"data":        dataBytes,
 	}
+	if opts.UpdatedAt != nil {
+		reqBody["updated_at"] = opts.UpdatedAt.Format(time.RFC3339Nano)
+	}
 
 	jsonData, err := json.Marshal(reqBody)
 	if err != nil {
@@ -206,6 +209,9 @@ func (b *HTTPBackend) UpdateObject(ctx context.Context, id models.ObjectID, opts
 	reqBody := map[string]interface{}{}
 	if opts.Description != nil {
 		reqBody["description"] = *opts.Description
+	}
+	if opts.UpdatedAt != nil {
+		reqBody["updated_at"] = opts.UpdatedAt.Format(time.RFC3339Nano)
 	}
 
 	jsonData, err := json.Marshal(reqBody)

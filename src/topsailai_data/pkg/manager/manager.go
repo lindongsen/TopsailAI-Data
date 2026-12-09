@@ -160,6 +160,11 @@ type CreateObjectOptions struct {
 	Classify    []string
 	Tags        []string
 	Data        io.Reader
+	// UpdatedAt overrides the activation timestamp. A transfer sets it to the
+	// source object's UpdatedAt so the two copies compare equal afterwards,
+	// which is what makes a repeated push or sync a no-op instead of a
+	// reversal. When nil the activation time is used.
+	UpdatedAt *time.Time
 }
 
 // CreateObject creates a new object, writes initial actual data, and
@@ -219,6 +224,10 @@ func (m *Manager) GetObject(ctx context.Context, id models.ObjectID, includeDele
 // UpdateObjectOptions controls which metadata fields to update.
 type UpdateObjectOptions struct {
 	Description *string
+	// UpdatedAt overrides the timestamp written to the record. A transfer sets
+	// it to the source object's UpdatedAt so the two copies compare equal
+	// afterwards. When nil the current time is used.
+	UpdatedAt *time.Time
 }
 
 // UpdateObject updates mutable metadata fields of an active object.
@@ -250,8 +259,16 @@ func (m *Manager) UpdateObject(ctx context.Context, id models.ObjectID, opts Upd
 			updated = true
 		}
 	}
-	if updated {
+	// An explicit timestamp is itself a requested change: a transfer publishes
+	// the source timestamp even when the description is already identical, so
+	// the two copies compare equal afterwards.
+	if opts.UpdatedAt != nil {
+		obj.UpdatedAt = *opts.UpdatedAt
+		updated = true
+	} else if updated {
 		obj.UpdatedAt = time.Now()
+	}
+	if updated {
 		if err := m.meta.Update(ctx, obj); err != nil {
 			return nil, fmt.Errorf("update metadata: %w", err)
 		}
@@ -617,6 +634,29 @@ func normalizeClassifyForMove(createdAt time.Time, name string, classify []strin
 	}
 	if len(classify) > 0 && classify[len(classify)-1] == name {
 		classify = classify[:len(classify)-1]
+	}
+	return classify
+}
+
+// ClassifyFromPath returns the classify directories carried by an object path:
+// the segments between the three-level time prefix and the trailing object
+// name. A path without a time prefix yields no classify directories. It is the
+// inverse of the path construction performed by the local adapter, so a
+// transfer can rebuild the same classify path on the destination side.
+func ClassifyFromPath(path, name string) []string {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) < local.TimePrefixDepth+1 {
+		return nil
+	}
+	if !isTimePrefix(parts[0], parts[1], parts[2]) {
+		return nil
+	}
+	classify := parts[local.TimePrefixDepth:]
+	if len(classify) > 0 && classify[len(classify)-1] == name {
+		classify = classify[:len(classify)-1]
+	}
+	if len(classify) == 0 {
+		return nil
 	}
 	return classify
 }

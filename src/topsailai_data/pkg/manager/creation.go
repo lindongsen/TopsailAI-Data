@@ -73,7 +73,11 @@ func (m *Manager) publishCreatedObject(ctx context.Context, name, description st
 		return nil, fmt.Errorf("write creating payload: %w", err)
 	}
 	obj.Status = models.ObjectStatusActive
-	obj.UpdatedAt = time.Now()
+	if opts.UpdatedAt != nil {
+		obj.UpdatedAt = *opts.UpdatedAt
+	} else {
+		obj.UpdatedAt = time.Now()
+	}
 	if err := m.meta.Update(ctx, obj); err != nil {
 		return nil, fmt.Errorf("activate object: %w", err)
 	}
