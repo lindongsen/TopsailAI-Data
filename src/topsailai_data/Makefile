@@ -100,6 +100,12 @@ IMAGE_NAME ?= topsailai-data
 IMAGE_TAG ?= latest
 DEPLOY_HOST ?=
 
+# Module proxy used inside the build stage. The Dockerfile declares this
+# build-arg, so it must be forwarded here or the container falls back to the
+# Dockerfile default and a network that cannot reach proxy.golang.org fails the
+# build. Override with GOPROXY=<mirror>,direct on hosts behind a mirror.
+GOPROXY ?= https://proxy.golang.org,direct
+
 # Build the server container image from docker/Dockerfile.
 .PHONY: docker-build
 docker-build:
@@ -107,6 +113,7 @@ docker-build:
 		--build-arg VERSION=$(VERSION) \
 		--build-arg COMMIT=$(COMMIT) \
 		--build-arg BUILD_DATE=$(BUILD_DATE) \
+		--build-arg GOPROXY=$(GOPROXY) \
 		.
 
 # Run the server container locally. Set TOPSAILAI_DATA_SERVER_TOKEN in the
@@ -117,6 +124,18 @@ docker-run:
 		-e TOPSAILAI_DATA_SERVER_TOKEN \
 		-v topsailai-data-store:/data \
 		$(IMAGE_NAME):$(IMAGE_TAG)
+
+# Debian packaging. The package is built from this repository alone, so the
+# data CLI no longer has to be packaged by the TopsailAI core repository.
+# DEV_TOOLS is an absolute path because dev-tools is not on the non-login PATH.
+DEV_TOOLS ?= /usr/local/sbin/dev-tools
+DEB_OUTPUT_DIR ?= $(CURDIR)/build/output
+
+.PHONY: build-deb
+build-deb: build
+	@mkdir -p $(DEB_OUTPUT_DIR)
+	$(DEV_TOOLS) deb-build-cython-py3 -p $(CURDIR) -o $(DEB_OUTPUT_DIR)
+	@ls -lh $(DEB_OUTPUT_DIR)/*.deb
 
 # Show help
 .PHONY: help
@@ -131,4 +150,5 @@ help:
 	@echo "  install      - Install binary to \$$(GOPATH)/bin"
 	@echo "  docker-build - Build the server container image"
 	@echo "  docker-run   - Run the server container locally"
+	@echo "  build-deb    - Build the Debian package into build/output"
 	@echo "  help         - Show this help message"

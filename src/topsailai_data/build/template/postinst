@@ -1,0 +1,19 @@
+#!/bin/sh
+
+case "$1" in
+    configure)
+        # Expose the bundled data skill through the standard user skill location.
+        SKILL_HOME="${HOME:-/root}/.topsailai/skill"
+        mkdir -p "$SKILL_HOME"
+        ln -sfn '${lib_home}/skills/topsailai-data' "$SKILL_HOME/topsailai-data"
+
+        # The skill ships a relative bin symlink; repoint it at the installed
+        # binary so the skill works regardless of where it is linked from.
+        if [ -d '${lib_home}/skills/topsailai-data/bin' ]; then
+            ln -sfn '${lib_home}/bin/topsailai-data' \
+                    '${lib_home}/skills/topsailai-data/bin/topsailai-data'
+        fi
+    ;;
+esac
+
+exit 0

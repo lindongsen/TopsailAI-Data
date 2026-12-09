@@ -1,0 +1,36 @@
+# Debian packaging for topsailai-data.
+#
+# This package is built from this repository alone, so the data CLI and its
+# skills no longer have to be packaged by the TopsailAI core repository.
+#
+# Build from the repository root:
+#   dev-tools deb-build-cython-py3 -p /TopsailAI/src/topsailai_data -o <output-dir>
+# or through the Makefile target:
+#   make build-deb
+#
+# The package carries no Python sources, so there is no `src` section and no
+# `version_file`; the version is generated at build time as
+# YYYYMMDDHHMMSS+<short-commit>.
+topsailai-data:
+  version: '1.0'
+  non-src:
+    # The compiled Go binary. bin/ is gitignored in this repository, so the
+    # binary must be built before packaging.
+    'bin/topsailai-data': '/TopsailAI/src/topsailai_data/bin/topsailai-data'
+    # The skill definitions shipped with the data CLI.
+    'skills': '/TopsailAI/src/topsailai_data/skills'
+    # This package owns its own PATH entry, so the topsailai core package does
+    # not have to provide one for the data CLI.
+    'build/topsailai-data.sh': '/etc/profile.d/topsailai-data.sh'
+  control:
+    template: 'build/template/control'
+    params:
+      depends: ''
+  postinst:
+    template: 'build/template/postinst'
+    params:
+      lib_home: '/TopsailAI/src/topsailai_data'
+  prerm:
+    template: 'build/template/prerm'
+    params:
+      lib_home: '/TopsailAI/src/topsailai_data'
