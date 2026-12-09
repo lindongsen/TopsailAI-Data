@@ -69,40 +69,136 @@ Default server address: `127.0.0.1:8080`
 
 ## Response Format
 
-All responses are JSON. Successful responses have the following structure:
+All responses are JSON. A successful response has exactly three fields:
 
 ```json
 {
-  "data": { ... },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": { ... }
 }
 ```
 
-Error responses have the following structure:
+`code` is the **number** `0` on success. `data` holds the payload and may be an
+object, an array, or `null`.
+
+An error response has exactly two fields, and `code` is a **string**:
 
 ```json
 {
-  "code": 1001,
-  "message": "Error description",
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": "object_not_found",
+  "message": "metadata for \"nosuch\": object not found"
 }
 ```
+
+Two consequences follow, and both surprise a client written against a
+"unified envelope" assumption:
+
+- **`code` changes type.** It is the number `0` on success and a string on
+  failure. Decode it into a type that accepts both, or branch on the HTTP status
+  first.
+- **There is no `request_id` and no `timestamp`.** Neither field is emitted by
+  this server, so a client must not depend on them for correlation.
+
+The error `code` is either a stable machine-readable identifier
+(`object_not_found`, `missing_markdown`, `internal_error`) or the HTTP status
+text (`Unauthorized`, `Bad Request`, `Conflict`, `Method Not Allowed`). The
+stable identifiers come from the sentinel-error mapping; the status text is used
+where a handler rejects a request directly. Branch on the HTTP status for
+control flow and treat `code` as diagnostic detail.
+
+### Field naming is not uniform
+
+Object payloads serialize with **Go field names**, because the model struct
+carries no JSON tags:
+
+```json
+{"ID":"apidemo","Name":"apidemo","Path":"2026/1209/1738/apidemo",
+ "Description":"api demo","Tags":[],"Status":"active","SchemaVersion":2,
+ "CreatedAt":"2026-12-09T17:38:33.818105247+08:00",
+ "UpdatedAt":"2026-12-09T17:38:33.821420104+08:00",
+ "DeletedAt":null,"CeasedAt":null,"DataRef":"2026/1209/1738/apidemo"}
+```
+
+Statistics payloads serialize with **snake_case** keys, because that struct does
+carry JSON tags:
+
+```json
+{"schema_version":1,"read_count":0,"write_count":1,
+ "last_written_at":"2026-12-09T17:38:33.822375994+08:00"}
+```
+
+Read the field names from the examples in each endpoint section rather than
+assuming one convention applies everywhere.
 
 ## Error Codes
 
-| HTTP Status | Error Code | Description |
-|-------------|------------|-------------|
-| 400 | 1001 | Invalid request (bad name, invalid tag, missing or invalid `x-external-user-id`) |
-| 401 | 1002 | Unauthorized (missing or invalid token) |
-| 404 | 1003 | Object not found |
-| 409 | 1004 | Object already exists |
-| 409 | 1005 | Object is locked |
-| 413 | 1006 | Request body too large |
-| 500 | 1007 | Internal server error |
+The HTTP status is the reliable signal. The `code` string is diagnostic.
+
+| HTTP Status | `code` | Cause |
+|-------------|--------|-------|
+| 400 | `Bad Request` | Malformed request: invalid JSON body, missing or invalid `x-external-user-id`, missing object ID |
+| 400 | `invalid_name` | Object name fails validation |
+| 400 | `invalid_tag` | Tag fails validation |
+| 400 | `missing_markdown` | The archive carries no `<object>.md` |
+| 400 | `missing_description` | No description supplied and none extractable from frontmatter |
+| 401 | `Unauthorized` | Missing or invalid token, or no token configured on the server |
+| 404 | `object_not_found` | The object does not exist |
+| 404 | `Not Found` | Unknown sub-action under `/objects/{id}/` |
+| 405 | `Method Not Allowed` | The endpoint does not accept that HTTP method |
+| 409 | `Conflict` | The destination already exists (create over an existing object) |
+| 409 | `object_exists` | The object already exists |
+| 409 | `object_locked` | Another writer holds the object lock |
+| 409 | `object_not_active` | The operation requires `active` status |
+| 413 | `Request Entity Too Large` | The request body exceeds the configured limit |
+| 500 | `internal_error` | Unrecognized failure |
+
+A create over an existing object answers `409` with the status text `Conflict`,
+not the stable `object_exists`, because that handler rejects the request
+directly. Both mean the same thing; do not match on one spelling only.
+
+Removing a tag the object does not carry answers `500` with `internal_error`,
+not `404`, because that error is not mapped to a specific status.
 
 ## Endpoints
+
+### Route Table
+
+Every route the server registers. A path not listed here returns `404` with
+`code` `Not Found`.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/v1/health` | Liveness probe. Public: no token, no space header. |
+| GET | `/api/v1/objects` | List active objects. |
+| POST | `/api/v1/objects` | Create an object. |
+| GET | `/api/v1/objects/{id}` | Get one object. |
+| PUT | `/api/v1/objects/{id}` | Update the description. |
+| DELETE | `/api/v1/objects/{id}` | Soft-delete: `active` → `deleted`. |
+| POST | `/api/v1/objects/{id}/delete` | Finalize: `deleted` → `ceased`, payload removed. |
+| POST | `/api/v1/objects/{id}/restore` | Recover: `deleted` → `active`. |
+| POST | `/api/v1/objects/{id}/move` | Move to a new classify path. |
+| POST | `/api/v1/objects/{id}/tags` | Add a tag. |
+| DELETE | `/api/v1/objects/{id}/tags?tag=<tag>` | Remove a tag. |
+| GET | `/api/v1/objects/{id}/data/{path}` | Read one payload file. |
+| HEAD | `/api/v1/objects/{id}/data/{path}` | Report size and directory flag in headers. |
+| PUT | `/api/v1/objects/{id}/data/{path}` | Write one payload file. |
+| DELETE | `/api/v1/objects/{id}/data/{path}` | Remove one payload file. |
+| GET | `/api/v1/objects/{id}/archive` | Export the payload as a tar stream. |
+| PUT | `/api/v1/objects/{id}/archive` | Replace the payload from a tar stream. |
+| GET | `/api/v1/objects/{id}/files` | List payload file names. |
+| GET | `/api/v1/objects/{id}/stat` | Read one object's usage statistics. |
+| POST | `/api/v1/objects/{id}/cleanup` | Remove a `creating` object. |
+| GET | `/api/v1/search?q=` | Search by name, tag, or classify path. |
+| GET | `/api/v1/stats?by=&order=&limit=` | Rank objects by usage. |
+| POST | `/api/v1/gc?force=` | Sweep ceased objects. |
+| GET | `/api/v1/creating` | List `creating` objects. |
+
+Three routes are easy to get wrong, because a plausible spelling does not exist:
+
+- Recovery is `/restore`, not `/recover`.
+- Tag removal takes `?tag=`, not a `/tags/{tag}` path segment.
+- Top statistics is `/stats`, not `/stats/top`.
 
 ### Objects
 
@@ -115,33 +211,39 @@ GET /api/v1/objects
 Query parameters:
 - `offset` (int): Pagination offset (default: 0)
 - `limit` (int): Maximum number of objects (default: 1000)
-- `tags` (string): Comma-separated list of tags to filter by
-- `include_deleted` (bool): Include deleted objects (default: false)
+- `tags` (string): Comma-separated list of tags to filter by. Multiple tags are
+  combined with AND.
 
-Response:
+There is **no** `include_deleted` parameter; the endpoint returns active objects
+only.
+
+Response. `data` is a **plain array**, not an object with `objects` and `total`:
+
 ```json
 {
-  "data": {
-    "objects": [
-      {
-        "id": "object-name",
-        "name": "object-name",
-        "path": "2026/1208/1710/object-name",
-        "description": "Object description",
-        "tags": ["tag1", "tag2"],
-        "status": "active",
-        "schema_version": 2,
-        "created_at": "2026-12-08T17:10:00Z",
-        "updated_at": "2026-12-08T17:10:00Z",
-        "data_ref": "2026/1208/1710/object-name"
-      }
-    ],
-    "total": 1
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": [
+    {
+      "ID": "object-name",
+      "Name": "object-name",
+      "Path": "2026/1209/1738/object-name",
+      "Description": "Object description",
+      "Tags": ["tag1", "tag2"],
+      "Status": "active",
+      "SchemaVersion": 2,
+      "CreatedAt": "2026-12-09T17:38:33.818105247+08:00",
+      "UpdatedAt": "2026-12-09T17:38:33.821420104+08:00",
+      "DeletedAt": null,
+      "CeasedAt": null,
+      "DataRef": "2026/1209/1738/object-name"
+    }
+  ]
 }
 ```
+
+There is no total count in the response. To page, keep requesting with an
+increasing `offset` until an empty array comes back.
 
 #### Get Object
 
@@ -149,28 +251,36 @@ Response:
 GET /api/v1/objects/{id}
 ```
 
-Query parameters:
-- `include_deleted` (bool): Include deleted objects (default: false)
+There is **no** `include_deleted` parameter anywhere in the HTTP API. The
+handler calls `GetObject(ctx, id, false)` with a hardcoded `false`, and
+`handleListObjects` never reads the parameter, so a `deleted` or `ceased` object
+is invisible over HTTP. Use the CLI's `show` or `list --include-deleted`, which
+run against the local store, to inspect a non-active object.
 
-Response:
+Response. `data` is the object record, using Go field names:
+
 ```json
 {
+  "code": 0,
+  "message": "success",
   "data": {
-    "id": "object-name",
-    "name": "object-name",
-    "path": "2026/1208/1710/object-name",
-    "description": "Object description",
-    "tags": ["tag1", "tag2"],
-    "status": "active",
-    "schema_version": 2,
-    "created_at": "2026-12-08T17:10:00Z",
-    "updated_at": "2026-12-08T17:10:00Z",
-    "data_ref": "2026/1208/1710/object-name"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+    "ID": "object-name",
+    "Name": "object-name",
+    "Path": "2026/1209/1738/object-name",
+    "Description": "Object description",
+    "Tags": ["tag1", "tag2"],
+    "Status": "active",
+    "SchemaVersion": 2,
+    "CreatedAt": "2026-12-09T17:38:33.818105247+08:00",
+    "UpdatedAt": "2026-12-09T17:38:33.821420104+08:00",
+    "DeletedAt": null,
+    "CeasedAt": null,
+    "DataRef": "2026/1209/1738/object-name"
+  }
 }
 ```
+
+A missing object returns `404` with `code` `object_not_found`.
 
 #### Create Object
 
@@ -178,32 +288,83 @@ Response:
 POST /api/v1/objects
 ```
 
-Request body (multipart/form-data):
-- `name` (string): Object name (required)
-- `description` (string): Object description (required)
-- `tags` (string): Comma-separated list of tags (optional)
-- `classify` (string): Slash-separated classify path (optional)
-- `data` (file): Markdown content (required)
+Request body is **JSON**, not `multipart/form-data`. A multipart request is
+rejected with `400 invalid request body`.
 
-Response:
 ```json
 {
-  "data": {
-    "id": "object-name",
-    "name": "object-name",
-    "path": "2026/1208/1710/object-name",
-    "description": "Object description",
-    "tags": ["tag1", "tag2"],
-    "status": "active",
-    "schema_version": 2,
-    "created_at": "2026-12-08T17:10:00Z",
-    "updated_at": "2026-12-08T17:10:00Z",
-    "data_ref": "2026/1208/1710/object-name"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "name": "object-name",
+  "description": "Object description",
+  "tags": ["tag1", "tag2"],
+  "classify": ["projects", "demo"],
+  "data": "<base64-encoded tar archive>"
 }
 ```
+
+| Field | Type | Required | Meaning |
+|-------|------|----------|---------|
+| `name` | string | yes | Object name. It must also appear as `<name>.md` inside the archive. |
+| `description` | string | yes | Object description. When omitted, the server tries the `description` field in the archive's `<name>.md` frontmatter. |
+| `tags` | array of string | no | Object tags. |
+| `classify` | array of string | no | Classify directories inserted after the time prefix. |
+| `data` | string | yes | **Base64-encoded tar archive** of the object folder. It is not Markdown text. |
+
+`data` is a `[]byte` field, so Go's JSON decoder expects a base64 string. Three
+different failures are possible, and they are not interchangeable:
+
+| Sent | Status | `code` | Message |
+|------|--------|--------|---------|
+| Raw Markdown, not valid base64 | `400` | `Bad Request` | `invalid request body` |
+| Valid base64 that is not a tar stream | `500` | `internal_error` | `parse archive: unexpected EOF` |
+| Valid tar without `<name>.md` | `400` | `missing_markdown` | `markdown content is required: archive must contain <name>.md` |
+
+The first case fails in JSON decoding, before the archive is ever parsed, so it
+is a `400`. Only a payload that decodes as base64 but not as tar reaches the
+archive parser and produces the `500`.
+
+Build the archive and encode it:
+
+```bash
+mkdir -p pack
+printf '# object-name\n\nbody\n' > pack/object-name.md
+tar -cf object.tar -C pack object-name.md
+base64 -w0 object.tar > object.b64
+```
+
+Then post it:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/api/v1/objects \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "X-External-User-Id: alice" \
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"object-name\",\"description\":\"Object description\",\"data\":\"$(cat object.b64)\"}"
+```
+
+Response:
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "ID": "object-name",
+    "Name": "object-name",
+    "Path": "2026/1209/1738/object-name",
+    "Description": "Object description",
+    "Tags": [],
+    "Status": "active",
+    "SchemaVersion": 2,
+    "CreatedAt": "2026-12-09T17:38:33.818105247+08:00",
+    "UpdatedAt": "2026-12-09T17:38:33.821420104+08:00",
+    "DeletedAt": null,
+    "CeasedAt": null,
+    "DataRef": "2026/1209/1738/object-name"
+  }
+}
+```
+
+Creating over an existing object answers `409` with `code` `Conflict`.
 
 #### Update Object
 
@@ -212,29 +373,33 @@ PUT /api/v1/objects/{id}
 ```
 
 Request body (JSON):
+
 ```json
 {
   "description": "New description"
 }
 ```
 
-Response:
+Response. `data` is the full updated object record:
+
 ```json
 {
+  "code": 0,
+  "message": "success",
   "data": {
-    "id": "object-name",
-    "name": "object-name",
-    "path": "2026/1208/1710/object-name",
-    "description": "New description",
-    "tags": ["tag1", "tag2"],
-    "status": "active",
-    "schema_version": 2,
-    "created_at": "2026-12-08T17:10:00Z",
-    "updated_at": "2026-12-08T17:15:00Z",
-    "data_ref": "2026/1208/1710/object-name"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+    "ID": "object-name",
+    "Name": "object-name",
+    "Path": "2026/1209/1744/object-name",
+    "Description": "New description",
+    "Tags": ["tag1", "tag2"],
+    "Status": "active",
+    "SchemaVersion": 2,
+    "CreatedAt": "2026-12-09T17:44:06.65347743+08:00",
+    "UpdatedAt": "2026-12-09T17:44:06.681955175+08:00",
+    "DeletedAt": null,
+    "CeasedAt": null,
+    "DataRef": "2026/1209/1744/object-name"
+  }
 }
 ```
 
@@ -244,33 +409,41 @@ Response:
 DELETE /api/v1/objects/{id}
 ```
 
-Response:
+Soft-deletes an active object: the status becomes `deleted` and the payload is
+retained. Response:
+
 ```json
 {
-  "data": {
-    "message": "object deleted"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
+
+To finalize a `deleted` object, i.e. remove its payload and move it to
+`ceased`, call `POST /api/v1/objects/{id}/delete` instead.
 
 #### Recover Object
 
 ```
-POST /api/v1/objects/{id}/recover
+POST /api/v1/objects/{id}/restore
 ```
 
+The route is `/restore`, **not** `/recover`; the latter returns `404` with
+`code` `Not Found` and message `unknown action`.
+
 Response:
+
 ```json
 {
-  "data": {
-    "message": "object recovered"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
+
+Restoring an object that is not `deleted` returns `409` with `code`
+`object_exists`.
 
 #### Move Object
 
@@ -279,6 +452,7 @@ POST /api/v1/objects/{id}/move
 ```
 
 Request body (JSON):
+
 ```json
 {
   "classify": ["new", "classify", "path"]
@@ -286,15 +460,17 @@ Request body (JSON):
 ```
 
 Response:
+
 ```json
 {
-  "data": {
-    "message": "object moved"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
+
+The object's `ID` and `Name` do not change; only `Path` and `DataRef` gain the
+new classify directories.
 
 ### Tags
 
@@ -305,6 +481,7 @@ POST /api/v1/objects/{id}/tags
 ```
 
 Request body (JSON):
+
 ```json
 {
   "tag": "new-tag"
@@ -312,32 +489,38 @@ Request body (JSON):
 ```
 
 Response:
+
 ```json
 {
-  "data": {
-    "message": "tag added"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
 
 #### Remove Tag
 
 ```
-DELETE /api/v1/objects/{id}/tags/{tag}
+DELETE /api/v1/objects/{id}/tags?tag=<tag>
 ```
 
+The tag is a **query parameter**, not a path segment. `DELETE
+/api/v1/objects/{id}/tags/{tag}` does not match any route and returns `404`.
+
 Response:
+
 ```json
 {
-  "data": {
-    "message": "tag removed"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
+
+Removing a tag the object does not carry returns `500` with `code`
+`internal_error` and message `tag not found: tag "<tag>" not found`. The status
+is `500`, not `404`, because the handler maps this error through the generic
+internal-error path.
 
 ### Search
 
@@ -348,35 +531,39 @@ GET /api/v1/search
 ```
 
 Query parameters:
-- `q` (string): Search query (required)
+- `q` (string): Search query (required). Use `|` for OR logic.
 - `offset` (int): Pagination offset (default: 0)
 - `limit` (int): Maximum number of objects (default: 1000)
-- `include_deleted` (bool): Include deleted objects (default: false)
 
-Response:
+There is **no** `include_deleted` parameter. Search returns active objects only.
+
+Response. `data` is a **plain array**, not an object with `objects` and `total`:
+
 ```json
 {
-  "data": {
-    "objects": [
-      {
-        "id": "object-name",
-        "name": "object-name",
-        "path": "2026/1208/1710/object-name",
-        "description": "Object description",
-        "tags": ["tag1", "tag2"],
-        "status": "active",
-        "schema_version": 2,
-        "created_at": "2026-12-08T17:10:00Z",
-        "updated_at": "2026-12-08T17:10:00Z",
-        "data_ref": "2026/1208/1710/object-name"
-      }
-    ],
-    "total": 1
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": [
+    {
+      "ID": "object-name",
+      "Name": "object-name",
+      "Path": "2026/1209/1744/mv/here/object-name",
+      "Description": "Object description",
+      "Tags": ["tag1", "tag2"],
+      "Status": "active",
+      "SchemaVersion": 2,
+      "CreatedAt": "2026-12-09T17:44:06.65347743+08:00",
+      "UpdatedAt": "2026-12-09T17:44:06.743605059+08:00",
+      "DeletedAt": null,
+      "CeasedAt": null,
+      "DataRef": "2026/1209/1744/mv/here/object-name"
+    }
+  ]
 }
 ```
+
+A missing `q` returns `400` with `code` `Bad Request` and message
+`query required`. No match returns `{"code":0,"message":"success","data":[]}`.
 
 ### Actual Data
 
@@ -414,13 +601,12 @@ PUT /api/v1/objects/{id}/data/{path}
 Request body: Raw file content
 
 Response:
+
 ```json
 {
-  "data": {
-    "message": "file written"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
 
@@ -431,13 +617,12 @@ DELETE /api/v1/objects/{id}/data/{path}
 ```
 
 Response:
+
 ```json
 {
-  "data": {
-    "message": "file deleted"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
 
@@ -458,13 +643,12 @@ PUT /api/v1/objects/{id}/archive
 Request body: Tar archive
 
 Response:
+
 ```json
 {
-  "data": {
-    "message": "archive written"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
 
@@ -477,20 +661,21 @@ GET /api/v1/objects/{id}/files
 Lists the payload file names of an object. This backs the remote
 implementation of the `show` command's folder structure rendering.
 
-Response:
+Response. `data` is a plain array of relative paths:
+
 ```json
 {
+  "code": 0,
+  "message": "success",
   "data": [
     "notes/a.md",
     "notes/b.md",
     "object.md"
-  ],
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  ]
 }
 ```
 
-A missing object returns `404` with the standard error envelope.
+A missing object returns `404` with `code` `object_not_found`.
 
 ### Statistics
 
@@ -500,48 +685,60 @@ A missing object returns `404` with the standard error envelope.
 GET /api/v1/objects/{id}/stat
 ```
 
-Response:
+Response. The statistics payload uses **snake_case** keys, unlike the object
+payload:
+
 ```json
 {
+  "code": 0,
+  "message": "success",
   "data": {
-    "read_count": 10,
-    "last_read_at": "2026-12-08T17:10:00Z",
-    "write_count": 5,
-    "last_written_at": "2026-12-08T17:15:00Z"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+    "schema_version": 1,
+    "read_count": 5,
+    "last_read_at": "2026-12-09T17:44:20.762516997+08:00",
+    "write_count": 4,
+    "last_written_at": "2026-12-09T17:44:20.840558003+08:00"
+  }
 }
 ```
+
+`last_read_at` is omitted when the object has never been read.
 
 #### Top Statistics
 
 ```
-GET /api/v1/stat/top
+GET /api/v1/stats
 ```
+
+The route is `/stats`, **not** `/stats/top`; the latter returns `404`.
 
 Query parameters:
 - `by` (string): Sort by `read`, `write`, or `last_read` (default: `read`)
 - `order` (string): Sort order `asc` or `desc` (default: `desc`)
 - `limit` (int): Maximum number of objects (default: 10)
-- `status` (string): Filter by status `active`, `deleted`, `ceased`, or `all` (default: `active`)
 
-Response:
+There is **no** `status` parameter. The endpoint ranks active objects only.
+
+Response. `data` is a plain array, and each entry nests the statistics under a
+`Stat` key next to the object's `ID` and `Name`:
+
 ```json
 {
-  "data": {
-    "objects": [
-      {
-        "id": "object-name",
-        "read_count": 10,
-        "last_read_at": "2026-12-08T17:10:00Z",
-        "write_count": 5,
-        "last_written_at": "2026-12-08T17:15:00Z"
+  "code": 0,
+  "message": "success",
+  "data": [
+    {
+      "ID": "object-name",
+      "Name": "object-name",
+      "Stat": {
+        "schema_version": 1,
+        "read_count": 5,
+        "last_read_at": "2026-12-09T17:44:20.762516997+08:00",
+        "write_count": 4,
+        "last_written_at": "2026-12-09T17:44:20.840558003+08:00"
       }
-    ]
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+    }
+  ]
 }
 ```
 
@@ -553,22 +750,24 @@ Response:
 POST /api/v1/gc
 ```
 
-Request body (JSON):
-```json
-{
-  "status": "creating|deleted|ceased",
-  "dry_run": false
-}
-```
+Query parameters:
+- `force` (bool): When `true`, ceased objects are removed immediately, ignoring
+  the retention window. Any other value, including an absent parameter, honours
+  `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`.
+
+The endpoint takes **no request body**. A JSON body is ignored, so a caller that
+sends `{"status":"ceased"}` expecting a status filter gets the default
+behaviour instead. Status selection is a client-side concern: the CLI's
+`gc --status` flag decides which objects it enumerates and which endpoints it
+calls, and this endpoint only performs the ceased-object sweep.
 
 Response:
+
 ```json
 {
-  "data": {
-    "message": "gc completed"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
 
@@ -583,17 +782,18 @@ implementation of the `gc --status creating` command. `DELETE` is also
 accepted as an equivalent spelling.
 
 Response:
+
 ```json
 {
-  "data": {
-    "message": "creating object cleaned up"
-  },
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  "code": 0,
+  "message": "success",
+  "data": null
 }
 ```
 
-A missing object returns `404` with the standard error envelope.
+A missing object returns `404` with `code` `object_not_found`. An object that is
+not in `creating` status returns `409` with `code` `object_not_active` and
+message `object is not active: object <id> is <status>, expected creating`.
 
 #### List Creating Objects
 
@@ -605,22 +805,33 @@ Lists objects whose creation was interrupted, i.e. objects in the `creating`
 status. This backs the remote implementation of the `gc --status creating`
 command's candidate enumeration.
 
-Response:
+Response. `data` is a plain array of full object records, using the same Go
+field names as every other object payload:
+
 ```json
 {
+  "code": 0,
+  "message": "success",
   "data": [
     {
-      "id": "half-made",
-      "name": "half-made",
-      "path": "2026/1208/1710/half-made",
-      "status": "creating",
-      "schema_version": 2
+      "ID": "half-made",
+      "Name": "half-made",
+      "Path": "2026/1208/1710/half-made",
+      "Description": "",
+      "Tags": [],
+      "Status": "creating",
+      "SchemaVersion": 2,
+      "CreatedAt": "2026-12-08T17:10:00.000000000+08:00",
+      "UpdatedAt": "2026-12-08T17:10:00.000000000+08:00",
+      "DeletedAt": null,
+      "CeasedAt": null,
+      "DataRef": "2026/1208/1710/half-made"
     }
-  ],
-  "request_id": "req_xxx",
-  "timestamp": 1710000000000
+  ]
 }
 ```
+
+An empty result is `{"code":0,"message":"success","data":[]}`.
 
 ## Client Sync Limitations
 
@@ -664,14 +875,19 @@ The server does not implement CORS. Clients should use a proxy if CORS is needed
 
 ### Create an Object
 
+`data` must be a base64-encoded tar archive, and the request is JSON:
+
 ```bash
+mkdir -p pack
+printf '# my-object\n\nbody\n' > pack/my-object.md
+tar -cf object.tar -C pack my-object.md
+base64 -w0 object.tar > object.b64
+
 curl -X POST http://127.0.0.1:8080/api/v1/objects \
   -H "Authorization: Bearer your-token" \
   -H "X-External-User-Id: your-user-id" \
-  -F "name=my-object" \
-  -F "description=My object description" \
-  -F "tags=tag1,tag2" \
-  -F "data=@object.md"
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"my-object\",\"description\":\"My object description\",\"tags\":[\"tag1\",\"tag2\"],\"data\":\"$(cat object.b64)\"}"
 ```
 
 ### List Objects
@@ -721,8 +937,13 @@ curl -X PUT http://127.0.0.1:8080/api/v1/objects/my-object/data/notes.md \
 1. **Always use HTTPS in production**: The server should be run behind a reverse proxy that provides TLS termination.
 2. **Token security**: Keep the `TOPSAILAI_DATA_SERVER_TOKEN` secret and rotate it regularly.
 3. **Network isolation**: Run the server on a private network or use firewall rules to restrict access.
-4. **Request size limits**: The server enforces a request body size limit (default: 100MB) to prevent abuse.
+4. **Request size limits**: The server enforces a request body size limit. The default is **32 MB**, set by `--max-body` or `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES`. The value is converted to whole megabytes, so a byte value below 1048576 becomes 0 MB and every request carrying a body is rejected with `413`.
 
 ## Versioning
 
-The API is versioned under `/api/v1/`. Future versions will be available under `/api/v2/`, etc. Clients should use the versioned endpoint to ensure compatibility.
+The API has no version negotiation. The path prefix `/api/v1` is fixed, and a
+breaking change to a payload shape or a route is made in place rather than
+introduced as `/api/v2`. Clients should therefore treat the response envelope
+and the route table as the contract and re-verify them against a running server
+after an upgrade, because a field rename or a route move is not announced by a
+version bump.
