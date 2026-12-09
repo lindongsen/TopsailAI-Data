@@ -348,6 +348,23 @@ constant.
   `version`, `commit`, and `build_date`. An unsupported format is rejected with
   an error and no output.
 
+### 8.2 Static Linking
+
+`make build` produces a statically linked binary by default. The Makefile sets
+`CGO_ENABLED=0`, so the compiler emits an executable that links no shared
+library at all: `file` reports `statically linked` and `ldd` reports
+`not a dynamic executable`.
+
+The project imports no cgo package and depends on no cgo-only library, so
+disabling cgo removes no capability. A static binary is the default because it
+runs on any Linux host and inside a minimal container image that ships no libc,
+which is what makes the container image independent of the host's C library.
+
+`CGO_ENABLED` is a Makefile variable, so a future dependency that genuinely
+requires cgo can be built with `make build CGO_ENABLED=1` without editing the
+Makefile. The container image sets `CGO_ENABLED=0` itself in
+`docker/Dockerfile`, so the image build does not depend on the Makefile.
+
 ## 9. Error Handling
 
 The manager and adapters define sentinel errors:

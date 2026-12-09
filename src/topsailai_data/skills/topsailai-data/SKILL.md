@@ -206,6 +206,13 @@ make build
 
 This compiles the CLI to `bin/topsailai-data`.
 
+The build is **static by default**: the Makefile sets `CGO_ENABLED=0`, so the
+binary links no shared library and runs on any Linux host or inside a minimal
+container image without libc. Verify with `file bin/topsailai-data`, which
+reports `statically linked`, or `ldd bin/topsailai-data`, which reports
+`not a dynamic executable`. A future dependency that genuinely needs cgo can be
+built with `make build CGO_ENABLED=1` without editing the Makefile.
+
 Other useful targets:
 
 ```

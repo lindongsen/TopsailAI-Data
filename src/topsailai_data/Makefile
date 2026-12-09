@@ -12,6 +12,13 @@ BIN := $(BIN_DIR)/$(BINARY_NAME)
 GO := go
 GOFLAGS :=
 
+# Static build configuration. CGO_ENABLED=0 makes the compiler produce a binary
+# that links no shared library at all, so it runs on any Linux host and inside a
+# minimal container image without libc. The project imports no cgo package, so
+# disabling cgo removes no capability. Override with CGO_ENABLED=1 only when a
+# future dependency genuinely requires cgo.
+CGO_ENABLED ?= 0
+
 # Installation path configuration
 GOPATH ?= $(shell $(GO) env GOPATH)
 ifeq ($(GOPATH),)
@@ -33,11 +40,13 @@ LDFLAGS := -X $(VERSION_PKG).Version=$(VERSION) \
 # Default target
 .DEFAULT_GOAL := build
 
-# Build the CLI binary
+# Build the CLI binary. The build is static by default: CGO_ENABLED=0 removes
+# every shared-library dependency, so the binary runs on any Linux host and in a
+# minimal container image without libc.
 .PHONY: build
 build:
 	@mkdir -p $(BIN_DIR)
-	$(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $(BIN) $(CMD_PATH)
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o $(BIN) $(CMD_PATH)
 
 # Run all tests
 .PHONY: test
@@ -113,7 +122,7 @@ docker-run:
 .PHONY: help
 help:
 	@echo "Available targets:"
-	@echo "  build        - Compile the CLI binary to bin/topsailai-data"
+	@echo "  build        - Compile the CLI binary to bin/topsailai-data (static)"
 	@echo "  test         - Run go test ./... -count=1"
 	@echo "  vet          - Run go vet ./..."
 	@echo "  fmt          - Run go fmt ./..."
