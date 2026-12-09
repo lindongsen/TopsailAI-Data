@@ -219,7 +219,8 @@ make install
 
 The CLI is invoked through the `bin/topsailai-data` binary. Place or build the binary at `skills/topsailai-data/bin/topsailai-data` (or `bin/topsailai-data` from the project root) before using the skill.
 
-The CLI requires a root directory. Set it through an environment variable or a `.env` file:
+The CLI requires a root directory. Set it through an environment variable or a
+dotenv file:
 
 ```
 export TOPSAILAI_DATA_ROOT=${HOME}/.topsailai/data
@@ -227,6 +228,21 @@ bin/topsailai-data <command> [args]
 ```
 
 If `TOPSAILAI_DATA_ROOT` is not set, the CLI defaults to `${HOME}/.topsailai/data/`.
+
+A setting is resolved from the first source that supplies a non-empty value:
+
+1. the real process environment;
+2. `./.env.local` in the current working directory;
+3. `./.env` in the current working directory;
+4. the built-in default.
+
+`.env.local` therefore overrides `.env`, and a process environment variable
+overrides both. `.env` only fills keys `.env.local` does not define. The dotenv
+files are read from the current working directory only, so a file in a parent
+directory is not discovered. Both files are gitignored.
+
+`docs/Environment_Variables.md` is the authoritative reference for every
+variable, its default, and whether the current implementation consumes it.
 
 Invoke without arguments to show usage and available commands:
 
@@ -1163,6 +1179,12 @@ the object's payload archive.
 
 ## Environment variables
 
+A setting is resolved from the first source that supplies a non-empty value: the
+real process environment, then `./.env.local`, then `./.env`, then the built-in
+default. `.env.local` overrides `.env`, and `.env` only fills keys `.env.local`
+does not define. The dotenv files are read from the current working directory
+only. `docs/Environment_Variables.md` is the authoritative reference.
+
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `TOPSAILAI_DATA_ROOT` | no | `${HOME}/.topsailai/data` | Root directory for local storage. |
@@ -1171,18 +1193,24 @@ the object's payload archive.
 | `TOPSAILAI_DATA_READ_LOCK` | no | `0` | Acquire advisory locks on read operations. |
 | `TOPSAILAI_DATA_INCLUDE_DELETED` | no | `false` | Include `deleted`/`ceased` objects in list/search. |
 | `TOPSAILAI_DATA_CEASED_RETENTION_DAYS` | no | `30` | Retention window for ceased metadata. |
-| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level. |
+| `TOPSAILAI_DATA_TRACK_STAT` | no | `true` | Set to `0` or `false` to stop updating usage statistics. |
+| `TOPSAILAI_DATA_STAT_FLUSH` | no | `sync` | Accepted values are `sync` and `async`. Validated, but statistics are always written synchronously. |
+| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Accepted and upper-cased, but not yet applied to the logger, so it has no effect on output. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit for reading a file whose extension is not whitelisted. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override. `*` disables truncation; `!*` forces it. |
 | `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). It only configures the server; `-t/--target server` is what selects it. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |
 | `TOPSAILAI_DATA_SERVER_ADDR` | no | `127.0.0.1:8080` | Default listen address for `serve`. |
-| `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | `33554432` | Maximum request body size in bytes for the server (32 MiB). |
+| `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | `33554432` | Maximum request body size in bytes for the server (32 MiB), converted to whole megabytes by integer division. A value below `1048576` becomes 0 MB and rejects every request that carries a body. |
 | `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as the `X-External-User-Id` header by remote clients. Required when the server runs in multi-space mode; without it the server rejects data requests with `400`. |
 
 Variables prefixed with `TOPSAILAI_DATA_ADAPTER_` are passed to adapter factories as adapter-specific settings.
 
-Example `.env`:
+Boolean values accept `1`, `true`, `yes`, and `on` as true; every other value,
+including a misspelled one, is false and is not reported as an error.
+
+Example dotenv file. Save it as `.env.local` to override a shared `.env`, or
+export the same names in the process environment to override both files:
 
 ```
 TOPSAILAI_DATA_ROOT=./data

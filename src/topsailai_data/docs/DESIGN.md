@@ -493,28 +493,50 @@ Acquire namespace and object custody, re-read deleted status, verify actual data
 `--dry-run` reports what would be removed without making changes.
 
 ## 13. Configuration and Environment Variables
+
+Every setting is read once by `config.Load` at the CLI boundary and passed
+downward as an explicit value; the manager, adapters, and file tool never read
+the process environment. Two documented exceptions read
+`TOPSAILAI_DATA_SERVER_*` directly, because they need the peer address before a
+manager exists: the `serve`, `push`, `pull`, and `sync` commands in `pkg/cli`,
+and the `-t/--target` selection in `cmd/topsailai-data`.
+
+A setting is resolved from the first source that supplies a non-empty value:
+
+1. the real process environment;
+2. `./.env.local` in the current working directory;
+3. `./.env` in the current working directory;
+4. the built-in default.
+
+`.env.local` therefore overrides `.env`, and a process environment variable
+overrides both. `.env` only fills keys `.env.local` does not define. The dotenv
+files are read from the current working directory only; a file in a parent
+directory is not discovered. Both files are gitignored.
+
+`docs/Environment_Variables.md` is the authoritative reference for every
+variable, its default, and whether the current implementation consumes it.
+
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `TOPSAILAI_DATA_ROOT` | no | `${HOME}/.topsailai/data` | Root directory for the local adapter. |
 | `TOPSAILAI_DATA_METADATA_ADAPTER` | no | `local` | Metadata adapter name. |
 | `TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER` | no | `local` | Actual data adapter name. |
-| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level for the CLI. |
+| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level for the CLI. Accepted and upper-cased, but not yet applied to the logger. |
 | `TOPSAILAI_DATA_READ_LOCK` | no | `0` | If `1`, read operations acquire the object lock. |
 | `TOPSAILAI_DATA_INCLUDE_DELETED` | no | `false` | If `true`, list/search operations include objects with status `deleted` or `ceased`. |
 | `TOPSAILAI_DATA_CEASED_RETENTION_DAYS` | no | `30` | Number of days to retain `ceased` metadata before cleanup. |
+| `TOPSAILAI_DATA_TRACK_STAT` | no | `true` | If `false`, successful operations stop updating usage statistics. |
+| `TOPSAILAI_DATA_STAT_FLUSH` | no | `sync` | Accepted values are `sync` and `async`. Validated, but statistics are always written synchronously. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit applied when reading a file whose extension is not whitelisted. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override for the no-truncate whitelist. `*` disables truncation; `!*` forces it. |
 All paths in configuration are resolved relative to the process working directory or as absolute paths. No hardcoded paths are used.
 
 ## 14. Logging
 
-Logging uses the standard library `log/slog` with JSON output. When logging to a file, rotation is configured via `lumberjack` with the following environment variables:
-
-- `TOPSAILAI_DATA_LOG_MAX_SIZE_MB`
-- `TOPSAILAI_DATA_LOG_MAX_BACKUPS`
-- `TOPSAILAI_DATA_LOG_MAX_AGE_DAYS`
-
-Default rotation limits are provided so the CLI starts safely.
+Logging uses the standard library `log/slog` with its default handler. The CLI
+does not open a log file and does not rotate one, so no log-file size, backup, or
+retention variable exists. A durable log is produced by redirecting standard
+error to a file and rotating it with an external tool.
 
 ## 15. Testing Strategy
 
