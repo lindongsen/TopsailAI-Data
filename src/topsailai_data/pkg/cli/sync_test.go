@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/topsailai/topsailai_data/pkg/adapters/local"
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
@@ -70,14 +71,16 @@ type fakeBackend struct {
 	objects map[models.ObjectID]*models.Object
 	files   map[string][]byte
 
-	getErr       error
-	readErr      error
-	streamErr    error
-	createErr    error
-	writeErr     error
-	updateErr    error
-	addTagErr    error
-	removeTagErr error
+	getErr        error
+	readErr       error
+	streamErr     error
+	createErr     error
+	writeErr      error
+	updateErr     error
+	addTagErr     error
+	removeTagErr  error
+	archiveErr    error
+	updateDataErr error
 
 	created []string
 	written []string
@@ -186,7 +189,10 @@ func (f *fakeBackend) ReadActualFile(_ context.Context, id models.ObjectID, file
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
-// CreateObject stores a new object from a tar archive.
+// CreateObject stores a new object from a tar archive. It mirrors the local
+// adapter: the path is built from the creation time, the classify directories,
+// and the name, and an explicit UpdatedAt is honoured so a transfer can pin the
+// source timestamp.
 func (f *fakeBackend) CreateObject(_ context.Context, name string, opts manager.CreateObjectOptions) (*models.Object, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -207,14 +213,24 @@ func (f *fakeBackend) CreateObject(_ context.Context, name string, opts manager.
 
 	id := models.ObjectID(name)
 	now := time.Now()
+	updatedAt := now
+	if opts.UpdatedAt != nil {
+		updatedAt = *opts.UpdatedAt
+	}
+	path, err := local.BuildObjectPath(now, opts.Classify, name)
+	if err != nil {
+		return nil, err
+	}
 	obj := &models.Object{
 		ID:          id,
 		Name:        name,
+		Path:        path,
+		DataRef:     path,
 		Description: opts.Description,
 		Tags:        append([]string(nil), opts.Tags...),
 		Status:      models.ObjectStatusActive,
 		CreatedAt:   now,
-		UpdatedAt:   now,
+		UpdatedAt:   updatedAt,
 	}
 	f.objects[id] = obj
 	for filename, content := range files {
@@ -225,6 +241,79 @@ func (f *fakeBackend) CreateObject(_ context.Context, name string, opts manager.
 	clone := *obj
 	clone.Tags = append([]string(nil), obj.Tags...)
 	return &clone, nil
+}
+
+// ReadActualArchive returns the object's whole payload as a tar stream.
+func (f *fakeBackend) ReadActualArchive(_ context.Context, id models.ObjectID) (io.ReadCloser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.archiveErr != nil {
+		return nil, f.archiveErr
+	}
+	if _, ok := f.objects[id]; !ok {
+		return nil, fmt.Errorf("%w: %s", apperrors.ErrObjectNotFound, id)
+	}
+	if f.streamErr != nil {
+		return failingReader{err: f.streamErr}, nil
+	}
+	return io.NopCloser(bytes.NewReader(f.archiveBytes(id))), nil
+}
+
+// archiveBytes packs every stored file of one object into a tar archive. The
+// caller must hold the lock.
+func (f *fakeBackend) archiveBytes(id models.ObjectID) []byte {
+	var buf bytes.Buffer
+	writer := tar.NewWriter(&buf)
+	prefix := string(id) + "/"
+	for key, content := range f.files {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		header := &tar.Header{
+			Name:     strings.TrimPrefix(key, prefix),
+			Mode:     0o644,
+			Size:     int64(len(content)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			continue
+		}
+		if _, err := writer.Write(content); err != nil {
+			continue
+		}
+	}
+	_ = writer.Close()
+	return buf.Bytes()
+}
+
+// UpdateActualData replaces the object's whole payload from a tar archive.
+func (f *fakeBackend) UpdateActualData(_ context.Context, id models.ObjectID, r io.Reader) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateDataErr != nil {
+		return f.updateDataErr
+	}
+	if _, ok := f.objects[id]; !ok {
+		return fmt.Errorf("%w: %s", apperrors.ErrObjectNotFound, id)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	files, err := readTarFiles(data)
+	if err != nil {
+		return err
+	}
+	for key := range f.files {
+		if strings.HasPrefix(key, string(id)+"/") {
+			delete(f.files, key)
+		}
+	}
+	for filename, content := range files {
+		f.files[fileKey(id, filename)] = content
+	}
+	f.written = append(f.written, string(id)+":archive")
+	return nil
 }
 
 // WriteActualFile replaces one stored file.
@@ -243,7 +332,9 @@ func (f *fakeBackend) WriteActualFile(_ context.Context, id models.ObjectID, fil
 	return nil
 }
 
-// UpdateObject replaces the description and advances UpdatedAt.
+// UpdateObject replaces the description and publishes UpdatedAt. An explicit
+// UpdatedAt is honoured so a transfer can pin the source timestamp; otherwise
+// the timestamp advances to now.
 func (f *fakeBackend) UpdateObject(_ context.Context, id models.ObjectID, opts manager.UpdateObjectOptions) (*models.Object, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -257,7 +348,11 @@ func (f *fakeBackend) UpdateObject(_ context.Context, id models.ObjectID, opts m
 	if opts.Description != nil {
 		obj.Description = *opts.Description
 	}
-	obj.UpdatedAt = time.Now()
+	if opts.UpdatedAt != nil {
+		obj.UpdatedAt = *opts.UpdatedAt
+	} else {
+		obj.UpdatedAt = time.Now()
+	}
 	f.updated = append(f.updated, string(id))
 
 	clone := *obj
@@ -861,10 +956,10 @@ func TestRunPullRemoteNewerDryRun(t *testing.T) {
 	}
 }
 
-// TestRunPullLocalNewerReportsUpToDate documents the current behaviour: pull
-// has no "local is newer" branch, so a newer local copy silently reports that
-// the object is up to date instead of warning about the divergence.
-func TestRunPullLocalNewerReportsUpToDate(t *testing.T) {
+// TestRunPullLocalNewerIsRefused proves pull refuses to overwrite a newer
+// local copy, mirroring push refusing to overwrite a newer remote copy, so
+// neither direction silently discards the newer side.
+func TestRunPullLocalNewerIsRefused(t *testing.T) {
 	remoteMgr, url := newRemoteServer(t)
 	pointClientAtServer(t, url)
 
@@ -874,12 +969,8 @@ func TestRunPullLocalNewerReportsUpToDate(t *testing.T) {
 	fake := newFakeBackend()
 	fake.seed("obj", "# local\n", nil, time.Now().Add(time.Hour))
 
-	output := captureStdout(t, func() {
-		if err := runPull(ctx, fake, []string{"obj"}); err != nil {
-			t.Fatalf("runPull: %v", err)
-		}
-	})
-	requireOutputContains(t, output, "object obj is up to date locally")
+	err := runPull(ctx, fake, []string{"obj"})
+	requireErrorContains(t, err, "pull: local is newer than remote", "use --force to override")
 
 	if content := fake.file("obj", "obj.md"); content != "# local\n" {
 		t.Fatalf("local markdown = %q, want the newer local copy", content)
@@ -904,6 +995,30 @@ func TestRunPullLocalNewerForce(t *testing.T) {
 
 	if content := fake.file("obj", "obj.md"); content != "# remote\n" {
 		t.Fatalf("local markdown = %q, want %q", content, "# remote\n")
+	}
+}
+
+// TestRunPullEqualTimestampsReportsUpToDate proves a pull whose timestamps are
+// equal reports the object as up to date instead of transferring it again.
+func TestRunPullEqualTimestampsReportsUpToDate(t *testing.T) {
+	remoteMgr, url := newRemoteServer(t)
+	pointClientAtServer(t, url)
+
+	ctx := context.Background()
+	remoteObj := seedRemoteObject(t, remoteMgr, ctx, "obj", "# remote\n", nil)
+
+	fake := newFakeBackend()
+	fake.seed("obj", "# local\n", nil, remoteObj.UpdatedAt)
+
+	out := captureStdout(t, func() {
+		if err := runPull(ctx, fake, []string{"obj"}); err != nil {
+			t.Fatalf("runPull: %v", err)
+		}
+	})
+	requireOutputContains(t, out, "object obj is up to date locally")
+
+	if content := fake.file("obj", "obj.md"); content != "# local\n" {
+		t.Fatalf("local markdown = %q, want the untouched local copy", content)
 	}
 }
 
@@ -1237,19 +1352,19 @@ func TestRunSyncLocalLookupFailureIsReported(t *testing.T) {
 // pushObject and pullObject failure paths
 // ---------------------------------------------------------------------------
 
-// TestPushObjectReadMarkdownFailure proves a local read failure is reported
-// with the push prefix.
-func TestPushObjectReadMarkdownFailure(t *testing.T) {
+// TestPushObjectReadArchiveFailure proves a local archive read failure is
+// reported with the push prefix.
+func TestPushObjectReadArchiveFailure(t *testing.T) {
 	remoteMgr, url := newRemoteServer(t)
 	pointClientAtServer(t, url)
 
 	fake := newFakeBackend()
 	fake.seed("obj", "# obj\n", nil, time.Now())
-	fake.readErr = errors.New("read exploded")
+	fake.archiveErr = errors.New("read exploded")
 
 	obj := fake.object("obj")
 	err := pushObject(context.Background(), fake, getRemoteBackend(), obj)
-	requireErrorContains(t, err, "push: read markdown", "read exploded")
+	requireErrorContains(t, err, "push: read archive", "read exploded")
 
 	if got := remoteObject(t, remoteMgr, context.Background(), "obj"); got != nil {
 		t.Fatal("a failed read still created a remote object")
@@ -1274,7 +1389,8 @@ func TestPushObjectCreateFailure(t *testing.T) {
 	}
 }
 
-// TestPushObjectUpdateFailure proves a remote write failure is reported.
+// TestPushObjectUpdateFailure proves a remote payload write failure is
+// reported and leaves the remote payload untouched.
 func TestPushObjectUpdateFailure(t *testing.T) {
 	local := newFakeBackend()
 	local.seed("obj", "# local\n", nil, time.Now())
@@ -1283,10 +1399,10 @@ func TestPushObjectUpdateFailure(t *testing.T) {
 	// path and the injected write failure is the one under test.
 	remote := newFakeBackend()
 	remote.seed("obj", "# remote\n", nil, time.Now())
-	remote.writeErr = errors.New("write exploded")
+	remote.updateDataErr = errors.New("write exploded")
 
 	err := pushObject(context.Background(), local, remote, local.object("obj"))
-	requireErrorContains(t, err, "push: write remote markdown", "write exploded")
+	requireErrorContains(t, err, "push: write remote archive", "write exploded")
 
 	if content := remote.file("obj", "obj.md"); content != "# remote\n" {
 		t.Fatalf("a failed write changed the remote markdown to %q", content)
@@ -1326,9 +1442,9 @@ func TestPushObjectTagSyncFailure(t *testing.T) {
 	requireErrorContains(t, err, "push: sync remote tags", "tag exploded")
 }
 
-// TestPullObjectReadMarkdownFailure proves a remote read failure is reported
-// with the pull prefix.
-func TestPullObjectReadMarkdownFailure(t *testing.T) {
+// TestPullObjectReadArchiveFailure proves a remote archive read failure is
+// reported with the pull prefix.
+func TestPullObjectReadArchiveFailure(t *testing.T) {
 	remoteMgr, url := newRemoteServer(t)
 	pointClientAtServer(t, url)
 
@@ -1345,7 +1461,7 @@ func TestPullObjectReadMarkdownFailure(t *testing.T) {
 	}
 
 	err := pullObject(ctx, fake, getRemoteBackend(), obj)
-	requireErrorContains(t, err, "pull: read markdown")
+	requireErrorContains(t, err, "pull: read archive")
 
 	if got := fake.object("obj"); got != nil {
 		t.Fatal("a failed read still created a local object")
@@ -1554,22 +1670,24 @@ func TestTransferEndToEndBetweenRealStores(t *testing.T) {
 		t.Fatalf("remote markdown = %q", content)
 	}
 
-	// A second push is refused because creating the remote copy advanced its
-	// UpdatedAt past the local one. This documents the current behaviour: a
-	// push is not idempotent, and the caller must use --force to repeat it.
-	err := runPush(ctx, localBackend, []string{"obj"})
-	requireErrorContains(t, err, "remote is newer than local", "--force")
+	// A second push is a no-op: the remote copy carries the source UpdatedAt,
+	// so both sides compare equal and nothing is transferred again.
+	second := captureStdout(t, func() {
+		if err := runPush(ctx, localBackend, []string{"obj"}); err != nil {
+			t.Fatalf("second runPush: %v", err)
+		}
+	})
+	requireOutputContains(t, second, "object obj is up to date on remote server")
 
-	// --force makes the repeat push succeed.
+	// --force still repeats the transfer when the caller asks for it.
 	if err := runPush(ctx, localBackend, []string{"--force", "obj"}); err != nil {
 		t.Fatalf("runPush --force: %v", err)
 	}
 }
 
-// TestPushLosesTheClassifyPath documents a known defect: a pushed object is
-// created on the remote without its classify directories, so the remote path
-// differs from the local one.
-func TestPushLosesTheClassifyPath(t *testing.T) {
+// TestPushKeepsTheClassifyPath proves a pushed object keeps its classify
+// directories, so the remote path matches the local one.
+func TestPushKeepsTheClassifyPath(t *testing.T) {
 	local, remote, ctx := newRealHarness(t)
 
 	created, err := local.CreateObject(ctx, "obj", manager.CreateObjectOptions{
@@ -1592,14 +1710,17 @@ func TestPushLosesTheClassifyPath(t *testing.T) {
 	if got == nil {
 		t.Fatal("push did not create the remote object")
 	}
-	if strings.Contains(got.Path, "work/2026") {
-		t.Fatalf("remote path %q unexpectedly kept the classify directories; the defect may be fixed, update this test", got.Path)
+	if !strings.Contains(got.Path, "work/2026") {
+		t.Fatalf("remote path %q lost the classify directories", got.Path)
+	}
+	if got.Path != created.Path {
+		t.Fatalf("remote path %q != local path %q", got.Path, created.Path)
 	}
 }
 
-// TestPushTransfersOnlyTheMarkdownFile documents a known defect: the transfer
-// packs exactly one file, so additional payload files are silently dropped.
-func TestPushTransfersOnlyTheMarkdownFile(t *testing.T) {
+// TestPushTransfersTheWholePayload proves the transfer moves every payload
+// file, not only the mandatory Markdown.
+func TestPushTransfersTheWholePayload(t *testing.T) {
 	local, remote, ctx := newRealHarness(t)
 
 	if _, err := local.CreateObject(ctx, "obj", manager.CreateObjectOptions{
@@ -1620,21 +1741,39 @@ func TestPushTransfersOnlyTheMarkdownFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list remote files: %v", err)
 	}
+	found := false
 	for _, name := range files {
 		if name == "notes/a.md" {
-			t.Fatalf("remote files %v unexpectedly include the extra file; the defect may be fixed, update this test", files)
+			found = true
 		}
+	}
+	if !found {
+		t.Fatalf("remote files %v do not include the extra file", files)
+	}
+
+	stream, err := remote.ReadActualFile(ctx, models.ObjectID("obj"), "notes/a.md")
+	if err != nil {
+		t.Fatalf("read remote extra file: %v", err)
+	}
+	content, err := io.ReadAll(stream)
+	if err != nil {
+		t.Fatalf("read remote extra file content: %v", err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatalf("close remote extra file: %v", err)
+	}
+	if string(content) != "extra\n" {
+		t.Fatalf("remote extra file = %q, want %q", content, "extra\n")
 	}
 }
 
-// TestSyncIsNotIdempotent documents a known defect: a push or pull advances the
-// destination's UpdatedAt, so a second sync reverses direction instead of
-// reporting that the object is already synchronized.
-func TestSyncIsNotIdempotent(t *testing.T) {
+// TestSyncIsIdempotent proves a second sync reports the object as already
+// synchronized instead of reversing direction.
+func TestSyncIsIdempotent(t *testing.T) {
 	local, _, ctx := newRealHarness(t)
 
 	if _, err := local.CreateObject(ctx, "obj", manager.CreateObjectOptions{
-		Description: "not idempotent",
+		Description: "idempotent",
 		Data:        tarBytes("obj.md", []byte("# obj\n")),
 	}); err != nil {
 		t.Fatalf("create local object: %v", err)
@@ -1654,17 +1793,14 @@ func TestSyncIsNotIdempotent(t *testing.T) {
 			t.Fatalf("second runSync: %v", err)
 		}
 	})
-	if strings.Contains(second, "already synchronized") {
-		t.Fatalf("second sync reported %q; the defect may be fixed, update this test", second)
-	}
-	requireOutputContains(t, second, "pulled object obj from remote server")
+	requireOutputContains(t, second, "object obj is already synchronized")
 }
 
 // ---------------------------------------------------------------------------
 // Remaining error branches
 // ---------------------------------------------------------------------------
 
-// TestPushObjectStreamFailure proves a failure while reading the markdown
+// TestPushObjectStreamFailure proves a failure while reading the archive
 // stream is reported, not only a failure to open it.
 func TestPushObjectStreamFailure(t *testing.T) {
 	local := newFakeBackend()
@@ -1674,7 +1810,7 @@ func TestPushObjectStreamFailure(t *testing.T) {
 	remote := newFakeBackend()
 
 	err := pushObject(context.Background(), local, remote, local.object("obj"))
-	requireErrorContains(t, err, "push: read markdown content", "stream exploded")
+	requireErrorContains(t, err, "push: read archive", "stream exploded")
 
 	if got := remote.object("obj"); got != nil {
 		t.Fatal("a failed stream read still created a remote object")
@@ -1682,7 +1818,7 @@ func TestPushObjectStreamFailure(t *testing.T) {
 }
 
 // TestPullObjectStreamFailure proves a failure while reading the remote
-// markdown stream is reported.
+// archive stream is reported.
 func TestPullObjectStreamFailure(t *testing.T) {
 	remote := newFakeBackend()
 	remote.seed("obj", "# remote\n", nil, time.Now())
@@ -1691,7 +1827,7 @@ func TestPullObjectStreamFailure(t *testing.T) {
 	local := newFakeBackend()
 
 	err := pullObject(context.Background(), local, remote, remote.object("obj"))
-	requireErrorContains(t, err, "pull: read markdown content", "stream exploded")
+	requireErrorContains(t, err, "pull: read archive", "stream exploded")
 
 	if got := local.object("obj"); got != nil {
 		t.Fatal("a failed stream read still created a local object")
@@ -1724,17 +1860,18 @@ func TestPullObjectLocalLookupFailure(t *testing.T) {
 	requireErrorContains(t, err, "pull: get local object", "lookup exploded")
 }
 
-// TestPullObjectWriteFailure proves a local write failure is reported.
+// TestPullObjectWriteFailure proves a local payload write failure is reported
+// and leaves the local payload untouched.
 func TestPullObjectWriteFailure(t *testing.T) {
 	remote := newFakeBackend()
 	remote.seed("obj", "# remote\n", nil, time.Now())
 
 	local := newFakeBackend()
 	local.seed("obj", "# local\n", nil, time.Now())
-	local.writeErr = errors.New("write exploded")
+	local.updateDataErr = errors.New("write exploded")
 
 	err := pullObject(context.Background(), local, remote, remote.object("obj"))
-	requireErrorContains(t, err, "pull: write local markdown", "write exploded")
+	requireErrorContains(t, err, "pull: write local archive", "write exploded")
 
 	if content := local.file("obj", "obj.md"); content != "# local\n" {
 		t.Fatalf("a failed write changed the local markdown to %q", content)

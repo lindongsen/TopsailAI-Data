@@ -1534,8 +1534,8 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 		out := help(name)
 		for _, want := range []string{
 			"What is transferred:",
-			"the mandatory <id>.md file, the description, and the tags.",
-			"classify",
+			"the whole payload archive, the description, the tags, and the",
+			"classify path",
 			"--dry-run prints the decision without changing either side.",
 			// The transfer scope and the non-transactional write order are part
 			// of the contract, so a reader must not have to infer them.
@@ -1550,12 +1550,16 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 		}
 	}
 
-	// push refuses a newer remote; pull silently reports "up to date" instead.
+	// push refuses a newer remote; pull refuses a newer local. Neither
+	// direction may silently discard the newer side.
 	if out := help("push"); !strings.Contains(out, "the push is refused when the remote copy is newer") {
 		t.Fatalf("push -h must state the refusal: %s", out)
 	}
-	if out := help("pull"); !strings.Contains(out, "is up to date locally") {
-		t.Fatalf("pull -h must state the no-op instead of a refusal: %s", out)
+	if out := help("pull"); !strings.Contains(out, "the pull is refused with") {
+		t.Fatalf("pull -h must state the refusal: %s", out)
+	}
+	if out := help("pull"); !strings.Contains(out, "local is newer than remote") {
+		t.Fatalf("pull -h must name the refusal message: %s", out)
 	}
 
 	// The equal-timestamp branch is a third outcome that is neither a refusal
@@ -1564,16 +1568,19 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 	if out := help("push"); !strings.Contains(out, "is up to date on remote server") {
 		t.Fatalf("push -h must state the equal-timestamp no-op: %s", out)
 	}
-	if out := help("pull"); !strings.Contains(out, "timestamps are equal") {
+	if out := help("pull"); !strings.Contains(out, "timestamps are exactly equal") {
 		t.Fatalf("pull -h must state the equal-timestamp no-op: %s", out)
 	}
 
 	// An existing destination copy is updated in place, so its path survives.
-	// Only a newly created copy loses the classify path, and the help must not
-	// claim the loss unconditionally.
+	// The sentence wraps across lines, so assert two fragments rather than the
+	// whole sentence.
 	for _, name := range []string{"push", "pull"} {
-		if out := help(name); !strings.Contains(out, "updates it in place and its path is") {
-			t.Fatalf("%s -h must state that an existing copy keeps its path: %s", name, out)
+		out := help(name)
+		for _, want := range []string{"updates it in", "place and its path is kept."} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s -h must state that an existing copy keeps its path (%q): %s", name, want, out)
+			}
 		}
 	}
 
@@ -1585,10 +1592,10 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 	if !strings.Contains(out, "both timestamps are exactly equal") {
 		t.Fatalf("sync -h must state when --force applies: %s", out)
 	}
-	// Repeated sync oscillates because each transfer bumps the destination
-	// UpdatedAt, so the help must warn against a retry loop.
-	if !strings.Contains(out, "Repeated sync is not idempotent") {
-		t.Fatalf("sync -h must warn that repeated sync is not idempotent: %s", out)
+	// The destination receives the source UpdatedAt, so a repeated sync is a
+	// no-op rather than a reversal.
+	if !strings.Contains(out, "Repeated sync is idempotent") {
+		t.Fatalf("sync -h must state that repeated sync is idempotent: %s", out)
 	}
 }
 
