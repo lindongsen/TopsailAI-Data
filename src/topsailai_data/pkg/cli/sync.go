@@ -114,17 +114,21 @@ func runPull(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("pull: get local object: %w", err)
 	}
 
-	// Compare timestamps
+	// Compare timestamps. Pull refuses to overwrite a newer local copy, which
+	// mirrors push refusing to overwrite a newer remote copy, so neither
+	// direction can silently discard the newer side.
 	if remoteObj.UpdatedAt.After(localObj.UpdatedAt) || *force {
 		if *dryRun {
 			fmt.Printf("would pull object %s from remote server (remote is newer)\n", id)
 			return nil
 		}
 		return pullObject(ctx, b, remoteBackend, remoteObj)
-	} else {
-		fmt.Printf("object %s is up to date locally\n", id)
-		return nil
 	}
+	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) {
+		return fmt.Errorf("pull: local is newer than remote for object %s; use --force to override", id)
+	}
+	fmt.Printf("object %s is up to date locally\n", id)
+	return nil
 }
 
 // runSync implements the "sync" command.
@@ -214,35 +218,31 @@ func runSync(ctx context.Context, b backend.Backend, args []string) error {
 	}
 }
 
-// pushObject pushes a local object to the remote server. If the object does
-// not exist on the remote it is created; if it already exists the remote copy
-// is updated in place (markdown content, description, and tags).
+// pushObject pushes a local object to the remote server. The whole payload
+// archive is transferred, so extra files and subdirectories arrive too. A new
+// remote copy keeps the source classify path and the source UpdatedAt, so the
+// two sides compare equal afterwards and a repeated push is a no-op.
 func pushObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
-	// Get the object's markdown content
-	markdownReader, err := local.ReadActualFile(ctx, obj.ID, string(obj.ID)+".md")
-	if err != nil {
-		return fmt.Errorf("push: read markdown: %w", err)
-	}
-	defer markdownReader.Close()
-
-	// Read the content
-	markdown, err := io.ReadAll(markdownReader)
-	if err != nil {
-		return fmt.Errorf("push: read markdown content: %w", err)
-	}
-
-	// Determine whether the object already exists on the remote.
+	// Determine whether the object already exists on the remote before reading
+	// the payload, so a lookup failure costs nothing.
 	remoteObj, err := remote.GetObject(ctx, obj.ID, false)
+	if err != nil && !isObjectNotFoundError(err) {
+		return fmt.Errorf("push: get remote object: %w", err)
+	}
+	exists := err == nil
+
+	archive, err := readArchiveBytes(ctx, local, obj.ID)
 	if err != nil {
-		if !isObjectNotFoundError(err) {
-			return fmt.Errorf("push: get remote object: %w", err)
-		}
-		// Object does not exist on remote: create it. The manager requires a
-		// tar archive containing the mandatory {id}.md file.
+		return fmt.Errorf("push: read archive: %w", err)
+	}
+
+	if !exists {
 		_, err = remote.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
 			Description: obj.Description,
+			Classify:    manager.ClassifyFromPath(obj.Path, obj.Name),
 			Tags:        obj.Tags,
-			Data:        tarBytes(string(obj.ID)+".md", markdown),
+			Data:        bytes.NewReader(archive),
+			UpdatedAt:   &obj.UpdatedAt,
 		})
 		if err != nil {
 			return fmt.Errorf("push: create remote object: %w", err)
@@ -251,12 +251,15 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		return nil
 	}
 
-	// Object exists on remote: update it in place.
-	if err := remote.WriteActualFile(ctx, obj.ID, string(obj.ID)+".md", bytes.NewReader(markdown)); err != nil {
-		return fmt.Errorf("push: write remote markdown: %w", err)
+	// Object exists on remote: replace the payload, then publish the metadata.
+	if err := remote.UpdateActualData(ctx, obj.ID, bytes.NewReader(archive)); err != nil {
+		return fmt.Errorf("push: write remote archive: %w", err)
 	}
 	desc := obj.Description
-	if _, err := remote.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{Description: &desc}); err != nil {
+	if _, err := remote.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{
+		Description: &desc,
+		UpdatedAt:   &obj.UpdatedAt,
+	}); err != nil {
 		return fmt.Errorf("push: update remote description: %w", err)
 	}
 	if err := syncTags(ctx, remote, obj.ID, remoteObj.Tags, obj.Tags); err != nil {
@@ -266,9 +269,19 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 	return nil
 }
 
-// syncTags reconciles the remote object's tags to match the desired set: tags
-// present on the remote but not desired are removed, and desired tags missing
-// from the remote are added.
+// readArchiveBytes reads an object's complete payload archive into memory.
+func readArchiveBytes(ctx context.Context, b backend.Backend, id models.ObjectID) ([]byte, error) {
+	rc, err := b.ReadActualArchive(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+
+// syncTags reconciles the destination tag set with the desired one. Tags are
+// removed before they are added, so an interrupted reconciliation can leave
+// fewer tags than either side started with; there is no rollback.
 func syncTags(ctx context.Context, remote backend.Backend, id models.ObjectID, current, desired []string) error {
 	desiredSet := make(map[string]bool, len(desired))
 	for _, t := range desired {
@@ -295,34 +308,31 @@ func syncTags(ctx context.Context, remote backend.Backend, id models.ObjectID, c
 	return nil
 }
 
-// pullObject pulls a remote object to the local store. If the object does not
-// exist locally it is created; if it already exists the local copy is updated
-// in place (markdown content, description, and tags).
+// pullObject pulls a remote object to the local store. The whole payload
+// archive is transferred, so extra files and subdirectories arrive too. A new
+// local copy keeps the source classify path and the source UpdatedAt, so the
+// two sides compare equal afterwards and a repeated pull is a no-op.
 func pullObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
-	// Get the object's markdown content
-	markdownReader, err := remote.ReadActualFile(ctx, obj.ID, string(obj.ID)+".md")
-	if err != nil {
-		return fmt.Errorf("pull: read markdown: %w", err)
-	}
-	defer markdownReader.Close()
-
-	// Read the content
-	markdown, err := io.ReadAll(markdownReader)
-	if err != nil {
-		return fmt.Errorf("pull: read markdown content: %w", err)
-	}
-
-	// Determine whether the object already exists locally.
+	// Determine whether the object already exists locally before reading the
+	// payload, so a lookup failure costs nothing.
 	localObj, err := local.GetObject(ctx, obj.ID, false)
+	if err != nil && !isObjectNotFoundError(err) {
+		return fmt.Errorf("pull: get local object: %w", err)
+	}
+	exists := err == nil
+
+	archive, err := readArchiveBytes(ctx, remote, obj.ID)
 	if err != nil {
-		if !isObjectNotFoundError(err) {
-			return fmt.Errorf("pull: get local object: %w", err)
-		}
-		// Object does not exist locally: create it with a tar archive.
+		return fmt.Errorf("pull: read archive: %w", err)
+	}
+
+	if !exists {
 		_, err = local.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
 			Description: obj.Description,
+			Classify:    manager.ClassifyFromPath(obj.Path, obj.Name),
 			Tags:        obj.Tags,
-			Data:        tarBytes(string(obj.ID)+".md", markdown),
+			Data:        bytes.NewReader(archive),
+			UpdatedAt:   &obj.UpdatedAt,
 		})
 		if err != nil {
 			return fmt.Errorf("pull: create local object: %w", err)
@@ -331,12 +341,15 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		return nil
 	}
 
-	// Object exists locally: update it in place.
-	if err := local.WriteActualFile(ctx, obj.ID, string(obj.ID)+".md", bytes.NewReader(markdown)); err != nil {
-		return fmt.Errorf("pull: write local markdown: %w", err)
+	// Object exists locally: replace the payload, then publish the metadata.
+	if err := local.UpdateActualData(ctx, obj.ID, bytes.NewReader(archive)); err != nil {
+		return fmt.Errorf("pull: write local archive: %w", err)
 	}
 	desc := obj.Description
-	if _, err := local.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{Description: &desc}); err != nil {
+	if _, err := local.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{
+		Description: &desc,
+		UpdatedAt:   &obj.UpdatedAt,
+	}); err != nil {
 		return fmt.Errorf("pull: update local description: %w", err)
 	}
 	if err := syncTags(ctx, local, obj.ID, localObj.Tags, obj.Tags); err != nil {
