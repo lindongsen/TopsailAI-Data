@@ -85,16 +85,10 @@ object. Store all notes for that project as Markdown files inside the object's
 actual data instead of creating one object per note.
 
 Name every project object with its workspace and project names so IDs remain
-clear and globally unique:
-
-```text
-project--{workspace-name}--{project-name}
-```
-
-Use exactly two hyphens (`--`) between components. Keep each component stable,
-lowercase, and concise. For example, the `billing` project in the `acme`
-workspace uses `project--acme--billing`; do not use only `billing` as its
-object ID.
+clear and globally unique. The general rule is in
+[Object naming convention](#object-naming-convention); for a `project` object
+the shape is `project--{scope}--{topic}`, for example `project--acme--billing`.
+Do not use only `billing` as its object ID.
 
 Place all project objects under the same classify path, and use the mandatory
 same-name Markdown file as the project index or home page:
@@ -144,9 +138,8 @@ bin/topsailai-data get project--acme--billing design/architecture.md
 In this model:
 
 - One project equals one object ID.
-- Every project object ID follows
-  `project--{workspace-name}--{project-name}` with exactly two hyphens between
-  components.
+- Every project object ID follows `project--{scope}--{topic}`, where `scope` is
+  the workspace name and `topic` is the project name.
 - The classify path can remain simply `projects`; the workspace-scoped object
   ID distinguishes projects and prevents collisions between workspaces.
 - The mandatory `<object>.md` file is the project's index or home page.
@@ -161,6 +154,121 @@ In this model:
 If the request is about general file-system operations outside the
 `topsailai-data` root, or about editing the source code of topsailai-data
 itself, use the appropriate development tools instead of this skill.
+
+## Object naming convention
+
+An object ID is expensive to change: the CLI has no `rename` command, so a new
+name means deleting, purging, and recreating the object.
+
+### Shape
+
+```text
+{kind}--{scope}--{topic}     preferred
+{kind}--{topic}              when the object belongs to no project or host
+```
+
+- `kind` is a single lowercase word from the list below. It must not contain a
+  hyphen, because `--` is the separator.
+- `scope` is the project, workspace, or host the object belongs to.
+- `topic` is a kebab-case description specific enough to be found by `search`.
+- Separate components with exactly two hyphens (`--`). A single hyphen belongs
+  inside a component, never between them.
+
+This is a suggestion, not a validated rule. Prefer the three-part shape whenever
+a scope exists: `scope` is what makes a name searchable by project.
+
+### Kind vocabulary
+
+Suggested kinds, not an enforced list. Add a new kind when nothing fits, and
+prefer an existing kind over inventing a synonym.
+
+| `kind` | Use for | Prefer over |
+|--------|---------|-------------|
+| `note` | Knowledge, analysis, findings, lessons, records | — |
+| `project` | The entry object of one project | — |
+| `runbook` | A repeatable procedure someone executes | `sop`, `playbook`, `operation` |
+| `credential` | Credentials, keys, tokens, connection secrets | — |
+| `config` | Configuration facts: paths, variables, topology | — |
+| `habit` | A personal working habit or preference | — |
+| `idea` | An idea, proposal, or thing worth trying later | — |
+
+`kind` answers *what the object is*, never *who uses it* or *where it runs*.
+An environment or a role belongs in `scope`:
+
+```text
+note--build-host--deb-deploy-steps   correct: a note about a build host
+dev--deb-deploy-steps                wrong: "dev" is not a kind of document
+```
+
+### Choosing a scope
+
+- **Use the product or project name, not a machine name.** A host name stops
+  meaning anything on another machine; a product name survives a move.
+- **Use one spelling per entity.** Two spellings split an object's results in
+  half, and `search` returns only one half.
+
+A host name is a legitimate scope when the object is genuinely about that
+machine. Prefer a role name over the literal host name:
+
+```text
+runbook--build-host--deb-rebuild     readable on any machine
+runbook--<literal-host-name>--...    breaks when the host is renamed
+```
+
+### Examples
+
+```text
+note--acme--ci-webhook-route-change
+note--acme--packaging-split
+runbook--build-host--deb-rebuild-and-redeploy
+credential--git-example-com
+config--acme--environment-topology
+project--acme--billing
+habit--terminal-workflow
+idea--offline-first-sync
+```
+
+An object that belongs to no project or host drops `scope`:
+
+```text
+note--hmac-request-signing-practice
+runbook--query-token-usage
+habit--commit-message-style
+```
+
+### What the validator does and does not enforce
+
+`ValidateObjectName` in `pkg/adapters/local/path.go` rejects an empty name,
+invalid UTF-8, path separators, NUL bytes, control characters, reserved names,
+leading or trailing spaces, and the `.lock`/`.deleted`/`.ceased` suffixes. It
+does **not** check the `{kind}--` shape.
+
+This is therefore a caller-side rule, not a storage invariant. Do not add the
+shape to the validator: objects created before this convention exists would
+become invalid, and `show`, `get`, and `file` would fail on readable data.
+
+### Existing objects are not renamed
+
+The convention governs new objects only. Renaming requires `delete` twice,
+`gc`, and a fresh `create`, which loses `CreatedAt`, resets the time prefix,
+clears the usage counters, and requires re-uploading the payload. When an old
+object is hard to find, add a tag or update its description instead.
+
+### Verify before creating
+
+`create` fails with `object already exists` when the ID is taken, and the local
+adapter cannot hold two objects with the same name at different paths. Check
+first:
+
+```text
+bin/topsailai-data show <candidate-id>
+bin/topsailai-data search <topic> --include-deleted --format json
+```
+
+Use `show` as the primary check, because it resolves an object in any status.
+Plain `search` hides `deleted` and `ceased` objects, and a `deleted` object
+still blocks `create`, so a search without `--include-deleted` can report no
+match for a name that is in fact taken.
 
 ## Object Markdown frontmatter
 
@@ -1648,6 +1756,7 @@ for any other remote server.
 ## Notes and common pitfalls
 
 - **Object ID equals object name** in the local adapter. Two objects with the same name cannot exist at different paths.
+- **An object ID is expensive to rename.** There is no `rename` command, so a new name means deleting, purging, and recreating the object. Follow [Object naming convention](#object-naming-convention) before the first `create`.
 - **Always create through the CLI** rather than manually creating folders, so metadata and the mandatory `.md` marker are written consistently.
 - **Creating over a ceased object** purges the ceased object (metadata and actual data) and creates the new object with the same name. Creating over `active`, `creating`, or `deleted` objects still returns `ErrObjectExists`.
 - **Tar archives** are extracted into the object folder. Symbolic links inside tar archives are rejected to prevent directory traversal.
