@@ -1415,6 +1415,21 @@ forms work. Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error
 rather than a silent fallback, so a command that believes it writes to the
 server never writes locally.
 
+Lifecycle reads work the same way on a server target. `list --include-deleted`,
+`search --include-deleted`, `show <id>`, and `gc --status deleted` all reach a
+`deleted` or `ceased` record over HTTP, so `recover` and finalization are
+available remotely as well as locally:
+
+```
+bin/topsailai-data -t server list --include-deleted
+bin/topsailai-data -t server show demo
+bin/topsailai-data -t server gc --dry-run --status deleted
+```
+
+`gc --status deleted` enumerates candidates through `GET /api/v1/deleted` rather
+than filtering a page of `list`, so a large store cannot hide a deleted record
+behind the default `limit` of 1000.
+
 The help output documents both the global option and the environment-variable
 precedence order, so `bin/topsailai-data` with no arguments is enough to
 discover them:

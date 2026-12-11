@@ -151,8 +151,8 @@ registers is listed below; a path not listed returns `404`.
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/v1/health` | Public liveness probe. Returns `{"status":"ok"}`. No token, no space id. |
-| GET, POST | `/api/v1/objects` | List active objects, or create one. |
-| GET, PUT, DELETE | `/api/v1/objects/{id}` | Get, update the description, or soft-delete. |
+| GET, POST | `/api/v1/objects` | List objects, or create one. Active only by default; `?include_deleted=true` also returns `deleted` and `ceased`. |
+| GET, PUT, DELETE | `/api/v1/objects/{id}` | Get, update the description, or soft-delete. `?include_deleted=true` makes a non-active object readable. |
 | POST | `/api/v1/objects/{id}/delete` | Finalize a `deleted` object to `ceased`. |
 | POST | `/api/v1/objects/{id}/restore` | Recover a `deleted` object to `active`. |
 | POST | `/api/v1/objects/{id}/move` | Move to a new classify path. |
@@ -167,6 +167,7 @@ registers is listed below; a path not listed returns `404`.
 | GET | `/api/v1/stats?by=&order=&limit=` | Rank objects by usage. |
 | POST | `/api/v1/gc?force=` | Sweep ceased objects. Takes no request body; a body is rejected with `400`. |
 | GET | `/api/v1/creating` | List objects whose creation was interrupted. |
+| GET | `/api/v1/deleted` | List `deleted` objects awaiting finalization. |
 
 Three routes are easy to get wrong, because a plausible spelling does not exist:
 

@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/gc", s.handleGC)
 	mux.HandleFunc("/api/v1/stats", s.handleStats)
 	mux.HandleFunc("/api/v1/creating", s.handleCreatingObjects)
+	mux.HandleFunc("/api/v1/deleted", s.handleDeletedObjects)
 
 	// Admission runs first as the global token gate, then space resolution
 	// routes each request to the caller's own isolated store.
@@ -339,10 +340,17 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleListObjects lists objects.
+//
+// The include_deleted query parameter is opt-in and defaults to false, so the
+// default read path keeps returning active objects only. Without it a
+// soft-deleted record is unreachable over HTTP, which makes the documented
+// two-stage delete unusable on a server target: recover needs the record to be
+// visible first.
 func (s *Server) handleListObjects(w http.ResponseWriter, r *http.Request) {
 	opts := models.ListOptions{
-		Offset: parseIntOrDefault(r.URL.Query().Get("offset"), 0),
-		Limit:  parseIntOrDefault(r.URL.Query().Get("limit"), 1000),
+		Offset:         parseIntOrDefault(r.URL.Query().Get("offset"), 0),
+		Limit:          parseIntOrDefault(r.URL.Query().Get("limit"), 1000),
+		IncludeDeleted: parseBoolOrDefault(r.URL.Query().Get("include_deleted"), false),
 	}
 
 	if tags := r.URL.Query().Get("tags"); tags != "" {
@@ -405,8 +413,13 @@ func (s *Server) handleCreateObject(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGetObject gets a specific object.
+//
+// include_deleted is opt-in and defaults to false. The CLI's "show" command
+// already asks for it, so honoring it here is what makes a soft-deleted record
+// inspectable and therefore recoverable on a server target.
 func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
-	obj, err := s.spaceBackend(r).GetObject(r.Context(), id, false)
+	includeDeleted := parseBoolOrDefault(r.URL.Query().Get("include_deleted"), false)
+	obj, err := s.spaceBackend(r).GetObject(r.Context(), id, includeDeleted)
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return
@@ -639,6 +652,10 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request, id models.Ob
 }
 
 // handleSearch handles search operations.
+//
+// include_deleted is opt-in and defaults to false, matching the list endpoint.
+// The CLI's "search --include-deleted" flag is documented, so the server must
+// honor it or the flag is silently false on a server target.
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("q")
 	if query == "" {
@@ -648,8 +665,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	terms := strings.Split(query, "|")
 	opts := models.ListOptions{
-		Offset: parseIntOrDefault(r.URL.Query().Get("offset"), 0),
-		Limit:  parseIntOrDefault(r.URL.Query().Get("limit"), 1000),
+		Offset:         parseIntOrDefault(r.URL.Query().Get("offset"), 0),
+		Limit:          parseIntOrDefault(r.URL.Query().Get("limit"), 1000),
+		IncludeDeleted: parseBoolOrDefault(r.URL.Query().Get("include_deleted"), false),
 	}
 
 	objects, err := s.spaceBackend(r).SearchObjects(r.Context(), terms, opts)
@@ -714,6 +732,29 @@ func (s *Server) handleCreatingObjects(w http.ResponseWriter, r *http.Request) {
 	s.successResponse(w, objects)
 }
 
+// handleDeletedObjects lists objects in the "deleted" state. It backs the
+// remote implementation of Backend.ListDeletedObjects, which the
+// "gc --status deleted" command uses to find finalization candidates.
+//
+// A dedicated endpoint is used instead of a client-side filter over the list
+// endpoint because the list endpoint paginates with a default limit of 1000.
+// Filtering a truncated page would silently miss deleted records on a large
+// store, which is the same silent-leak class this endpoint exists to fix.
+func (s *Server) handleDeletedObjects(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	objects, err := s.spaceBackend(r).ListDeletedObjects(r.Context())
+	if err != nil {
+		s.errorResponseFor(w, err)
+		return
+	}
+
+	s.successResponse(w, objects)
+}
+
 // handleStats handles stats operations.
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -758,4 +799,24 @@ func parseIntOrDefault(s string, def int) int {
 		return def
 	}
 	return n
+}
+
+// parseBoolOrDefault parses a boolean query parameter or returns a default
+// value. It accepts the same spellings as the configuration loader so a caller
+// does not have to remember a second dialect: 1, true, yes, and on are true,
+// compared case-insensitively after trimming. Every other value, including an
+// empty or misspelled one, yields the default. A misspelled value therefore
+// selects the default rather than silently inverting the caller's intent.
+func parseBoolOrDefault(s string, def bool) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(s))
+	switch trimmed {
+	case "":
+		return def
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
 }

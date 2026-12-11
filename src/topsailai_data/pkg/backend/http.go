@@ -240,7 +240,13 @@ func (b *HTTPBackend) ListObjects(ctx context.Context, opts models.ListOptions) 
 		path += fmt.Sprintf("limit=%d&", opts.Limit)
 	}
 	if len(opts.Tags) > 0 {
-		path += fmt.Sprintf("tags=%s", strings.Join(opts.Tags, ","))
+		path += fmt.Sprintf("tags=%s&", strings.Join(opts.Tags, ","))
+	}
+	// The server defaults include_deleted to false, so the flag must be sent
+	// explicitly or "list --include-deleted" would silently return active
+	// objects only on a server target.
+	if opts.IncludeDeleted {
+		path += "include_deleted=true&"
 	}
 
 	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
@@ -263,6 +269,10 @@ func (b *HTTPBackend) SearchObjects(ctx context.Context, terms []string, opts mo
 	}
 	if opts.Limit > 0 {
 		path += fmt.Sprintf("&limit=%d", opts.Limit)
+	}
+	// Same reason as ListObjects: the server default is active-only.
+	if opts.IncludeDeleted {
+		path += "&include_deleted=true"
 	}
 
 	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
@@ -640,9 +650,24 @@ func (b *HTTPBackend) ListCreatingObjects(ctx context.Context) ([]*models.Object
 	return objects, nil
 }
 
+// ListDeletedObjects returns objects in the "deleted" state.
+//
+// It calls a dedicated endpoint rather than filtering a list response, because
+// the list endpoint paginates with a default limit of 1000 and a client-side
+// filter over one truncated page would silently miss deleted records. A missed
+// record is a payload that can never be collected, which is exactly the leak
+// this method exists to close.
 func (b *HTTPBackend) ListDeletedObjects(ctx context.Context) ([]*models.Object, error) {
-	// For now, return empty; proper implementation would need an endpoint
-	return []*models.Object{}, nil
+	resp, err := b.doRequest(ctx, http.MethodGet, "/api/v1/deleted", nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var objects []*models.Object
+	if err := b.decodeResponse(resp, &objects); err != nil {
+		return nil, err
+	}
+	return objects, nil
 }
 
 func (b *HTTPBackend) ListCeasedObjects(ctx context.Context) ([]*models.Object, error) {

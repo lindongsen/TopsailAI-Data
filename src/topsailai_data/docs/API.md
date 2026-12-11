@@ -194,6 +194,7 @@ Every route the server registers. A path not listed here returns `404` with
 | GET | `/api/v1/stats?by=&order=&limit=` | Rank objects by usage. |
 | POST | `/api/v1/gc?force=` | Sweep ceased objects. |
 | GET | `/api/v1/creating` | List `creating` objects. |
+| GET | `/api/v1/deleted` | List `deleted` objects. |
 
 Three routes are easy to get wrong, because a plausible spelling does not exist:
 
@@ -214,9 +215,10 @@ Query parameters:
 - `limit` (int): Maximum number of objects (default: 1000)
 - `tags` (string): Comma-separated list of tags to filter by. Multiple tags are
   combined with AND.
-
-There is **no** `include_deleted` parameter; the endpoint returns active objects
-only.
+- `include_deleted` (bool): Include `deleted` and `ceased` objects. Defaults to
+  `false`, so the default read path returns active objects only. Accepts `1`,
+  `true`, `yes`, or `on` for true and `0`, `false`, `no`, or `off` for false,
+  case-insensitively; any other value selects the default.
 
 Response. `data` is a **plain array**, not an object with `objects` and `total`:
 
@@ -252,11 +254,11 @@ increasing `offset` until an empty array comes back.
 GET /api/v1/objects/{id}
 ```
 
-There is **no** `include_deleted` parameter anywhere in the HTTP API. The
-handler calls `GetObject(ctx, id, false)` with a hardcoded `false`, and
-`handleListObjects` never reads the parameter, so a `deleted` or `ceased` object
-is invisible over HTTP. Use the CLI's `show` or `list --include-deleted`, which
-run against the local store, to inspect a non-active object.
+Query parameters:
+- `include_deleted` (bool): Include a `deleted` or `ceased` object. Defaults to
+  `false`, so a non-active object returns `404` unless the caller opts in. The
+  CLI's `show` command always opts in, which is what makes a soft-deleted record
+  inspectable and therefore recoverable on a server target.
 
 Response. `data` is the object record, using Go field names:
 
@@ -541,8 +543,9 @@ Query parameters:
 - `q` (string): Search query (required). Use `|` for OR logic.
 - `offset` (int): Pagination offset (default: 0)
 - `limit` (int): Maximum number of objects (default: 1000)
-
-There is **no** `include_deleted` parameter. Search returns active objects only.
+- `include_deleted` (bool): Include `deleted` and `ceased` objects. Defaults to
+  `false`, matching the list endpoint. This backs the CLI's
+  `search --include-deleted` flag.
 
 Response. `data` is a **plain array**, not an object with `objects` and `total`:
 
@@ -850,6 +853,51 @@ field names as every other object payload:
 ```
 
 An empty result is `{"code":0,"message":"success","data":[]}`.
+
+#### List Deleted Objects
+
+```
+GET /api/v1/deleted
+```
+
+Lists objects in the `deleted` status, i.e. objects that were soft-deleted and
+are awaiting finalization. This backs the remote implementation of the
+`gc --status deleted` command's candidate enumeration.
+
+A dedicated endpoint exists instead of a client-side filter over
+`GET /api/v1/objects?include_deleted=true` because the list endpoint paginates
+with a default `limit` of 1000. Filtering one truncated page would silently miss
+deleted records on a large store, and a missed record is a payload that can
+never be collected.
+
+Response. `data` is a plain array of full object records, using the same Go
+field names as every other object payload:
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": [
+    {
+      "ID": "soft-deleted",
+      "Name": "soft-deleted",
+      "Path": "2026/1211/1200/soft-deleted",
+      "Description": "",
+      "Tags": [],
+      "Status": "deleted",
+      "SchemaVersion": 2,
+      "CreatedAt": "2026-12-11T12:00:00.000000000+08:00",
+      "UpdatedAt": "2026-12-11T12:05:00.000000000+08:00",
+      "DeletedAt": "2026-12-11T12:05:00.000000000+08:00",
+      "CeasedAt": null,
+      "DataRef": "2026/1211/1200/soft-deleted"
+    }
+  ]
+}
+```
+
+An empty result is `{"code":0,"message":"success","data":[]}`. A non-`GET`
+method returns `405` with `code` `Method Not Allowed`.
 
 ## Client Sync Limitations
 
