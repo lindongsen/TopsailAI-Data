@@ -6,7 +6,7 @@
 # Build from the repository root:
 #   dev-tools deb-build-cython-py3 -p /TopsailAI/src/topsailai_data -o <output-dir>
 # or through the Makefile target:
-#   make build-deb
+#   make deb
 #
 # The package carries no Python sources, so there is no `src` section and no
 # `version_file`; the version comes from the project-root VERSION file.

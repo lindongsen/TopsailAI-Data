@@ -110,10 +110,16 @@ vet:
 fmt:
 	$(GO) fmt ./...
 
-# Clean build artifacts and test cache
+# Clean build artifacts, packaging output and test cache.
+#
+# The packaging output directory is cleared here as well as in the release
+# target. A stale package left behind by an earlier build is what makes a
+# "newest artifact in this directory" lookup read the wrong version, and the
+# packager's own staging directory (.deb/) lives inside it.
 .PHONY: clean
 clean:
 	rm -rf $(BIN_DIR)
+	rm -rf $(DEB_OUTPUT_DIR)
 	$(GO) clean -testcache
 
 # Build and run the CLI with ARGS
@@ -158,11 +164,11 @@ check-version:
 	@test -n "$(COMMIT_TIME)" || { echo "error: cannot read the commit time of HEAD"; exit 1; }
 	@test -n "$(SHORT_COMMIT)" || { echo "error: cannot read the commit of HEAD"; exit 1; }
 
-# Build the server container image from docker/Dockerfile. The image carries the
-# immutable development tag; pass IMAGE_TAG=latest explicitly to also publish a
-# movable pointer, which a release does and a development build does not.
-.PHONY: docker-build
-docker-build: check-version
+# Build the server container image from docker/Dockerfile. This is a
+# development build: it carries the immutable development tag and does not move
+# `latest`. Only `make release` produces a release version.
+.PHONY: image
+image: check-version
 	docker build -f docker/Dockerfile -t $(IMAGE_NAME):$(IMAGE_TAG) \
 		--build-arg VERSION=$(VERSION) \
 		--build-arg COMMIT=$(COMMIT) \
@@ -185,19 +191,30 @@ docker-run:
 # data CLI no longer has to be packaged by the TopsailAI core repository.
 # DEV_TOOLS is an absolute path because dev-tools is not on the non-login PATH.
 #
-# The package version comes from build/build.yaml `version_scheme: semver-dev`,
-# which reads VERSION and derives the stamp from the commit. The packager is
-# shared by many projects, so the scheme is declared per package rather than
+# This is a development build. The package version comes from build/build.yaml
+# `version_scheme: semver-dev`, which reads VERSION and derives the stamp from
+# the commit, producing 0.x.y-0.dev<YYYYMMDDHHMMSS>.<short-commit>. The packager
+# is shared by many projects, so the scheme is declared per package rather than
 # changed globally.
 DEV_TOOLS ?= /usr/local/sbin/dev-tools
 DEB_OUTPUT_DIR ?= $(CURDIR)/build/output
 
-.PHONY: build-deb
-build-deb: check-version build
+.PHONY: deb
+deb: check-version build
 	@mkdir -p $(DEB_OUTPUT_DIR)
 	@echo "package version: $(DEV_VERSION)"
 	$(DEV_TOOLS) deb-build-cython-py3 -p $(CURDIR) -o $(DEB_OUTPUT_DIR)
 	@ls -lh $(DEB_OUTPUT_DIR)/*.deb
+
+# Release one version. This is the only release entry point: `make deb` and
+# `make image` are development builds and no flag turns either into a release.
+#
+# REVISION is mandatory and has no default. A release needs both a committed
+# VERSION and explicit human approval; the script can enforce the first and can
+# never prove the second, so approval stays a human decision.
+.PHONY: release
+release:
+	@$(CURDIR)/build/release.sh "$(REVISION)"
 
 # Print the version strings this checkout would produce, so a wrong value is
 # visible before an artifact exists.
@@ -217,12 +234,13 @@ help:
 	@echo "  test         - Run go test ./... -count=1"
 	@echo "  vet          - Run go vet ./..."
 	@echo "  fmt          - Run go fmt ./..."
-	@echo "  clean        - Remove bin/ and clear test cache"
+	@echo "  clean        - Remove bin/, packaging output and clear test cache"
 	@echo "  run          - Build and run the CLI (use ARGS=...)"
 	@echo "  install      - Install binary to \$$(GOPATH)/bin"
-	@echo "  docker-build - Build the server container image"
+	@echo "  image        - Build the server container image (development build)"
 	@echo "  docker-run   - Run the server container locally"
-	@echo "  build-deb    - Build the Debian package into build/output"
+	@echo "  deb          - Build the Debian package into build/output (development build)"
+	@echo "  release      - Release one version (use REVISION=<n>; needs human approval)"
 	@echo "  version      - Print the version strings this checkout produces"
 	@echo "  check-version- Refuse to build when VERSION is missing or invalid"
 	@echo "  help         - Show this help message"
