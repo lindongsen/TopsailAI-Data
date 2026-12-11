@@ -152,6 +152,12 @@ DEPLOY_HOST ?=
 # build. Override with GOPROXY=<mirror>,direct on hosts behind a mirror.
 GOPROXY ?= https://proxy.golang.org,direct
 
+# Extra flags for `docker build`. Empty by default, so the target behaves the
+# same everywhere. A host whose containers have no DNS resolver needs
+# DOCKER_BUILD_FLAGS=--network=host; that is an environment property, so it is
+# passed in rather than hardcoded here.
+DOCKER_BUILD_FLAGS ?=
+
 # Refuse to build when VERSION is missing or is not a 0.x.y product version. A
 # build that cannot read the single source of truth must not invent a number,
 # because an invented number is a second answer to a question the file already
@@ -169,7 +175,7 @@ check-version:
 # `latest`. Only `make release` produces a release version.
 .PHONY: image
 image: check-version
-	docker build -f docker/Dockerfile -t $(IMAGE_NAME):$(IMAGE_TAG) \
+	docker build $(DOCKER_BUILD_FLAGS) -f docker/Dockerfile -t $(IMAGE_NAME):$(IMAGE_TAG) \
 		--build-arg VERSION=$(VERSION) \
 		--build-arg COMMIT=$(COMMIT) \
 		--build-arg TREE_STATE=$(TREE_STATE) \
