@@ -9,10 +9,15 @@
 #   make build-deb
 #
 # The package carries no Python sources, so there is no `src` section and no
-# `version_file`; the version is generated at build time as
-# YYYYMMDDHHMMSS+<short-commit>.
+# `version_file`; the version comes from the project-root VERSION file.
+#
+# `version_scheme: semver-dev` selects the contract form: the product version is
+# read from VERSION and the build stamp is derived from the commit, producing
+# 0.x.y-0.dev<YYYYMMDDHHMMSS>.<short-commit>. The packager's default is the
+# legacy bare-timestamp scheme, which is kept for unrelated projects, so the
+# scheme must be declared here rather than assumed.
 topsailai-data:
-  version: '1.0'
+  version_scheme: 'semver-dev'
   non-src:
     # The compiled Go binary. bin/ is gitignored in this repository, so the
     # binary must be built before packaging.

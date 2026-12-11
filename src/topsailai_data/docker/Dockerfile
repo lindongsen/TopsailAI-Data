@@ -32,11 +32,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-ARG VERSION=dev
+ARG VERSION=0.0.0-unpackaged
 ARG COMMIT=unknown
+ARG TREE_STATE=unknown
 ARG BUILD_DATE=unknown
 RUN CGO_ENABLED=0 GOOS=linux go build \
-    -ldflags "-X github.com/topsailai/topsailai_data/pkg/version.Version=${VERSION} -X github.com/topsailai/topsailai_data/pkg/version.Commit=${COMMIT} -X github.com/topsailai/topsailai_data/pkg/version.BuildDate=${BUILD_DATE}" \
+    -ldflags "-X github.com/topsailai/topsailai_data/pkg/version.Version=${VERSION} -X github.com/topsailai/topsailai_data/pkg/version.Commit=${COMMIT} -X github.com/topsailai/topsailai_data/pkg/version.TreeState=${TREE_STATE} -X github.com/topsailai/topsailai_data/pkg/version.BuildDate=${BUILD_DATE}" \
     -o /topsailai-data ./cmd/topsailai-data
 
 # ---- Runtime stage ----
