@@ -105,9 +105,12 @@ release_tag="v$version"
 # A tag is never moved, so an existing tag means this version is already
 # released and a second release of it would rewrite what the tag means. The
 # refusal names the remedy, because a repackaging of an already-released version
-# is a legitimate need: it takes a higher revision and no second tag.
+# is a legitimate need: it takes a higher revision and no second tag. The remedy
+# names the next revision rather than a fixed 2, so the message stays useful when
+# the operator already passed 2.
 if [ -n "$(git tag --list "$release_tag")" ]; then
-    fail "tag [$release_tag] already exists; a tag is never moved. To repackage the already-released version $version, run: make release REVISION=2"
+    next_revision=$((revision + 1))
+    fail "tag [$release_tag] already exists; a tag is never moved. To repackage the already-released version $version, run: make release REVISION=$next_revision"
 fi
 
 commit=$(git rev-parse HEAD)
