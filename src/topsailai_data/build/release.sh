@@ -156,7 +156,7 @@ sed "s/^\( *version_scheme: *\)'semver-dev'/\1'semver-release'/" \
 grep -q "version_scheme: 'semver-release'" "$release_tree/build/build.yaml" || \
     fail "could not select the semver-release scheme in the staged build.yaml"
 
-REVISION="$revision" "$(DEV_TOOLS)" deb-build-cython-py3 \
+REVISION="$revision" "$DEV_TOOLS" deb-build-cython-py3 \
     -p "$release_tree" -o "$deb_output_dir" || fail "the packager failed"
 rm -rf "$release_tree"
 
