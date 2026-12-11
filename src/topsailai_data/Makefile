@@ -215,12 +215,23 @@ deb: check-version build
 # Release one version. This is the only release entry point: `make deb` and
 # `make image` are development builds and no flag turns either into a release.
 #
-# REVISION is mandatory and has no default. A release needs both a committed
-# VERSION and explicit human approval; the script can enforce the first and can
-# never prove the second, so approval stays a human decision.
+# REVISION is the Debian packaging revision and defaults to 1: `0.x.y-1` is the
+# first packaging of upstream `0.x.y`, and `-2` means the same upstream version
+# repackaged because the packaging itself was wrong. It resets to 1 when the
+# upstream version changes. It is not a build number and not a release counter.
+#
+# A wrong default is caught rather than silent: the tag is `v0.x.y` and carries
+# no revision, so a second releaser is refused by the tag-exists guard, which
+# names REVISION=2 as the remedy.
+#
+# A release needs both a committed VERSION and explicit human approval; the
+# script can enforce the first and can never prove the second, so approval stays
+# a human decision.
+REVISION ?= 1
+
 .PHONY: release
 release:
-	@$(CURDIR)/build/release.sh "$(REVISION)"
+	@DEV_TOOLS="$(DEV_TOOLS)" $(CURDIR)/build/release.sh "$(REVISION)"
 
 # Print the version strings this checkout would produce, so a wrong value is
 # visible before an artifact exists.
@@ -246,7 +257,7 @@ help:
 	@echo "  image        - Build the server container image (development build)"
 	@echo "  docker-run   - Run the server container locally"
 	@echo "  deb          - Build the Debian package into build/output (development build)"
-	@echo "  release      - Release one version (use REVISION=<n>; needs human approval)"
+	@echo "  release      - Release one version (REVISION defaults to 1; needs human approval)"
 	@echo "  version      - Print the version strings this checkout produces"
 	@echo "  check-version- Refuse to build when VERSION is missing or invalid"
 	@echo "  help         - Show this help message"

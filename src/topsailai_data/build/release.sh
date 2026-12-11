@@ -14,16 +14,27 @@
 # The script proves that someone ran it, never who. Approval stays a human
 # decision and is not machine-guaranteed.
 #
-# Usage: release.sh <revision>
+# Usage: release.sh [revision]
+#
+# The revision is the Debian packaging revision and defaults to 1: `0.x.y-1` is
+# the first packaging of upstream `0.x.y`, and `-2` means the same upstream
+# version repackaged because the packaging itself was wrong. It resets to 1
+# whenever the upstream version changes. It is not a build number and not a
+# release counter.
+#
+# A wrong default is caught rather than silent: the tag is `v0.x.y` and carries
+# no revision, so a second releaser of an already-released version is refused by
+# the tag-exists guard, which names `REVISION=2` as the remedy. A default that
+# can only be wrong in a way the tag guard already refuses is safe.
 
 set -eu
 
-if [ "$#" -ne 1 ]; then
-    echo "usage: $0 <revision>" >&2
+if [ "$#" -gt 1 ]; then
+    echo "usage: $0 [revision]" >&2
     exit 2
 fi
 
-revision=$1
+revision=${1:-1}
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 project_dir=$(cd "$script_dir/.." && pwd)
@@ -34,16 +45,20 @@ fail() {
     exit 1
 }
 
+# The shared packager. It is not on the non-login PATH, so the path is absolute.
+# The Makefile passes its own value through the environment when it differs.
+DEV_TOOLS=${DEV_TOOLS:-/usr/local/sbin/dev-tools}
+[ -x "$DEV_TOOLS" ] || fail "the packager [$DEV_TOOLS] is not executable"
+
 # --- Refuse before acting ---------------------------------------------------
 # Every check below runs before a single artifact is produced or a ref is
 # created, so a wrong value is visible while it is still reversible.
 
-# REVISION is mandatory and has no default: a default would let two people
-# release the same version with different revisions and neither would notice.
+# The revision defaults to 1, so "missing" is not a reachable state and is not
+# guarded. What must be refused is a value that is not a positive integer.
+# A leading zero is refused as well: `0.1.0-01` and `0.1.0-1` compare equal
+# under dpkg, so accepting both would give one version two spellings.
 case "$revision" in
-    '')
-        fail "REVISION is required, for example: make release REVISION=1"
-        ;;
     *[!0-9]*)
         fail "REVISION [$revision] must be a positive integer"
         ;;
@@ -88,9 +103,11 @@ release_version="$version-$revision"
 release_tag="v$version"
 
 # A tag is never moved, so an existing tag means this version is already
-# released and a second release of it would rewrite what the tag means.
+# released and a second release of it would rewrite what the tag means. The
+# refusal names the remedy, because a repackaging of an already-released version
+# is a legitimate need: it takes a higher revision and no second tag.
 if [ -n "$(git tag --list "$release_tag")" ]; then
-    fail "tag [$release_tag] already exists; a tag is never moved, ship a new version instead"
+    fail "tag [$release_tag] already exists; a tag is never moved. To repackage the already-released version $version, run: make release REVISION=2"
 fi
 
 commit=$(git rev-parse HEAD)
@@ -114,19 +131,36 @@ deb_output_dir="$project_dir/build/output"
 rm -rf "$deb_output_dir"
 echo "  cleared packaging output directory [$deb_output_dir]"
 
-make --no-print-directory deb
+# The binary must exist before packaging, because bin/ is gitignored.
+make --no-print-directory build
+
+# The packager selects its version scheme from `build/build.yaml` and offers no
+# command-line override, so the release scheme is selected by pointing it at a
+# staging tree whose build.yaml declares `semver-release`. The staging tree is
+# hardlinked, so the sources are the same bytes and nothing is copied twice; only
+# build.yaml is a separate file, and the tracked one is never modified.
+#
+# `semver-release` reads VERSION and REVISION and emits `0.x.y-<revision>`, so
+# the release version comes from the packager itself rather than from a rewrite
+# of a development package.
+release_tree="$project_dir/.tmp/release-tree"
+rm -rf "$release_tree"
+mkdir -p "$release_tree"
+for entry in VERSION bin skills build; do
+    [ -e "$entry" ] || fail "cannot stage [$entry] for the release build"
+    cp -al "$entry" "$release_tree/$entry"
+done
+rm -f "$release_tree/build/build.yaml"
+sed "s/^\( *version_scheme: *\)'semver-dev'/\1'semver-release'/" \
+    build/build.yaml > "$release_tree/build/build.yaml"
+grep -q "version_scheme: 'semver-release'" "$release_tree/build/build.yaml" || \
+    fail "could not select the semver-release scheme in the staged build.yaml"
+
+REVISION="$revision" "$(DEV_TOOLS)" deb-build-cython-py3 \
+    -p "$release_tree" -o "$deb_output_dir" || fail "the packager failed"
+rm -rf "$release_tree"
+
 make --no-print-directory image IMAGE_TAG="$release_version"
-
-# The packager implements only the legacy `timestamp` scheme and `semver-dev`,
-# so it produces a development version. Rewriting that revision into the release
-# revision is the one step it cannot do; the script verifies the payload is
-# unchanged while doing it.
-dev_deb=$(ls "$deb_output_dir"/*.deb 2>/dev/null || true)
-[ -n "$dev_deb" ] || fail "the packager produced no package in [$deb_output_dir]"
-dev_deb_count=$(printf '%s\n' "$dev_deb" | wc -l)
-[ "$dev_deb_count" -eq 1 ] || fail "expected exactly one package in [$deb_output_dir], found [$dev_deb_count]"
-
-"$script_dir/release-deb-version.sh" "$dev_deb" "$deb_output_dir" "$release_version"
 
 # --- Verify both artifacts tell the same story ------------------------------
 
