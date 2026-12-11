@@ -16,7 +16,12 @@
 #   --build-arg BUILDER_IMAGE=<golang-image>
 #   --build-arg RUNTIME_IMAGE=<alpine-image>
 
-ARG BUILDER_IMAGE=golang:1.25-alpine
+# The builder is pinned to the exact patch release the host toolchain uses, so the
+# image and the deb are compiled by the same compiler. A floating `golang:1.25-alpine`
+# silently resolves to whatever patch is current, which produced a go1.25.12 image
+# beside a go1.25.14 package for one commit and one version string. Raise this pin
+# when the host Go is upgraded, or the two artifacts diverge again.
+ARG BUILDER_IMAGE=golang:1.25.14-alpine
 ARG RUNTIME_IMAGE=alpine:3.20
 
 # ---- Build stage ----
@@ -42,6 +47,24 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 
 # ---- Runtime stage ----
 FROM ${RUNTIME_IMAGE}
+
+# Build metadata is re-declared here because an ARG declared in the builder stage
+# is not visible in a later stage. The values are the same ones injected into the
+# binary, so the image's labels and its `--version` output cannot disagree.
+ARG VERSION=0.0.0-unpackaged
+ARG COMMIT=unknown
+ARG BUILD_DATE=unknown
+
+# OCI image labels, so the image can be traced back to source without running it.
+# `version` is the product version, matching what the binary reports; the build
+# stamp lives in the image tag, and `revision` carries the full commit.
+LABEL org.opencontainers.image.title="topsailai-data" \
+      org.opencontainers.image.description="Local-first store for notes, documents and files" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.source="https://github.com/lindongsen/TopsailAI-Data" \
+      org.opencontainers.image.licenses="MIT"
 
 # Run as an unprivileged user; the data directory must be writable by it.
 RUN addgroup -g 10001 -S app \
