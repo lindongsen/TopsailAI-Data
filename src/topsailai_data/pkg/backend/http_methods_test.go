@@ -1,0 +1,245 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
+)
+
+// TestHTTPBackend_ListActualFiles verifies the request path and the decoded
+// payload file list.
+func TestHTTPBackend_ListActualFiles(t *testing.T) {
+	var capturedPath, capturedMethod string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPath = r.URL.Path
+		capturedMethod = r.Method
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":    0,
+			"message": "success",
+			"data":    []string{"demo.md", "notes/a.md"},
+		})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "test-token", "")
+	files, err := b.ListActualFiles(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("ListActualFiles: %v", err)
+	}
+
+	if capturedMethod != http.MethodGet {
+		t.Errorf("method = %q, want GET", capturedMethod)
+	}
+	if capturedPath != "/api/v1/objects/demo/files" {
+		t.Errorf("path = %q, want /api/v1/objects/demo/files", capturedPath)
+	}
+	if len(files) != 2 || files[0] != "demo.md" || files[1] != "notes/a.md" {
+		t.Errorf("files = %v, want [demo.md notes/a.md]", files)
+	}
+}
+
+// TestHTTPBackend_ListActualFilesNotFound verifies a 404 maps to the
+// ErrObjectNotFound sentinel.
+func TestHTTPBackend_ListActualFilesNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":    "object_not_found",
+			"message": "object not found",
+		})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	_, err := b.ListActualFiles(context.Background(), "nope")
+	if err == nil {
+		t.Fatal("expected error but got none")
+	}
+	if !errors.Is(err, apperrors.ErrObjectNotFound) {
+		t.Errorf("error = %v, want ErrObjectNotFound", err)
+	}
+}
+
+// TestHTTPBackend_StatActualFile verifies HEAD is used and the size and
+// directory flag are read from the response headers.
+func TestHTTPBackend_StatActualFile(t *testing.T) {
+	var capturedMethod, capturedPath string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedMethod = r.Method
+		capturedPath = r.URL.Path
+		w.Header().Set("X-File-Size", "1234")
+		w.Header().Set("X-Is-Dir", "false")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	info, err := b.StatActualFile(context.Background(), "demo", "notes/a.md")
+	if err != nil {
+		t.Fatalf("StatActualFile: %v", err)
+	}
+
+	if capturedMethod != http.MethodHead {
+		t.Errorf("method = %q, want HEAD", capturedMethod)
+	}
+	if capturedPath != "/api/v1/objects/demo/data/notes/a.md" {
+		t.Errorf("path = %q, want /api/v1/objects/demo/data/notes/a.md", capturedPath)
+	}
+	if info.Size != 1234 {
+		t.Errorf("size = %d, want 1234", info.Size)
+	}
+	if info.IsDir {
+		t.Error("IsDir = true, want false")
+	}
+}
+
+// TestHTTPBackend_StatActualFileNotFound verifies a 404 maps to the sentinel.
+func TestHTTPBackend_StatActualFileNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	_, err := b.StatActualFile(context.Background(), "demo", "missing.md")
+	if err == nil {
+		t.Fatal("expected error but got none")
+	}
+	if !errors.Is(err, apperrors.ErrObjectNotFound) {
+		t.Errorf("error = %v, want ErrObjectNotFound", err)
+	}
+}
+
+// TestHTTPBackend_ListCreatingObjects verifies the creating endpoint path and
+// the decoded object list.
+func TestHTTPBackend_ListCreatingObjects(t *testing.T) {
+	var capturedPath string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":    0,
+			"message": "success",
+			"data": []map[string]interface{}{
+				{"id": "half", "name": "half", "status": "creating"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	objects, err := b.ListCreatingObjects(context.Background())
+	if err != nil {
+		t.Fatalf("ListCreatingObjects: %v", err)
+	}
+
+	if capturedPath != "/api/v1/creating" {
+		t.Errorf("path = %q, want /api/v1/creating", capturedPath)
+	}
+	if len(objects) != 1 || string(objects[0].ID) != "half" {
+		t.Fatalf("objects = %v, want one object with id half", objects)
+	}
+}
+
+// TestHTTPBackend_CleanupCreatingObject verifies the cleanup endpoint path and
+// method.
+func TestHTTPBackend_CleanupCreatingObject(t *testing.T) {
+	var capturedPath, capturedMethod string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPath = r.URL.Path
+		capturedMethod = r.Method
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{"code": 0, "message": "success"})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	if err := b.CleanupCreatingObject(context.Background(), "half"); err != nil {
+		t.Fatalf("CleanupCreatingObject: %v", err)
+	}
+
+	if capturedMethod != http.MethodPost {
+		t.Errorf("method = %q, want POST", capturedMethod)
+	}
+	if capturedPath != "/api/v1/objects/half/cleanup" {
+		t.Errorf("path = %q, want /api/v1/objects/half/cleanup", capturedPath)
+	}
+}
+
+// TestHTTPBackend_ErrorCodeMapping verifies that each server error code maps to
+// the matching sentinel error so callers can inspect the cause.
+func TestHTTPBackend_ErrorCodeMapping(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     int
+		code       string
+		wantTarget error
+	}{
+		{"not found", http.StatusNotFound, "object_not_found", apperrors.ErrObjectNotFound},
+		{"exists", http.StatusConflict, "object_exists", apperrors.ErrObjectExists},
+		{"locked", http.StatusConflict, "object_locked", apperrors.ErrObjectLocked},
+		{"not active", http.StatusConflict, "object_not_active", apperrors.ErrObjectNotActive},
+		{"invalid name", http.StatusBadRequest, "invalid_name", apperrors.ErrInvalidName},
+		{"invalid tag", http.StatusBadRequest, "invalid_tag", apperrors.ErrInvalidTag},
+		{"missing markdown", http.StatusBadRequest, "missing_markdown", apperrors.ErrMissingMarkdown},
+		{"missing description", http.StatusBadRequest, "missing_description", apperrors.ErrMissingDescription},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				json.NewEncoder(w).Encode(map[string]interface{}{
+					"code":    tc.code,
+					"message": "server said no",
+				})
+			}))
+			defer server.Close()
+
+			b := NewHTTPBackend(server.URL, "", "")
+			_, err := b.GetObject(context.Background(), "demo", false)
+			if err == nil {
+				t.Fatal("expected error but got none")
+			}
+			if !errors.Is(err, tc.wantTarget) {
+				t.Errorf("error = %v, want %v", err, tc.wantTarget)
+			}
+		})
+	}
+}
+
+// TestHTTPBackend_NumericErrorCodeStillDecodes verifies a numeric error code is
+// still tolerated, so an older server response does not break the client.
+func TestHTTPBackend_NumericErrorCodeStillDecodes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":    500,
+			"message": "boom",
+		})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	_, err := b.GetObject(context.Background(), "demo", false)
+	if err == nil {
+		t.Fatal("expected error but got none")
+	}
+	if !strings.Contains(err.Error(), "boom") {
+		t.Errorf("error = %v, want it to contain boom", err)
+	}
+}

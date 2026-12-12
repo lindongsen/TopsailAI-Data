@@ -167,6 +167,11 @@ func TestMetadataAdapterUpdate(t *testing.T) {
 
 	obj.Tags = []string{"new"}
 	obj.Description = "updated description"
+	// The caller owns UpdatedAt: the adapter must persist the supplied value
+	// instead of stamping its own, so a transfer can publish the source
+	// timestamp and both sides compare equal afterwards.
+	callerStamp := now.Add(2 * time.Hour)
+	obj.UpdatedAt = callerStamp
 	if err := adapter.Update(ctx, obj); err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
@@ -181,8 +186,8 @@ func TestMetadataAdapterUpdate(t *testing.T) {
 	if got.Description != "updated description" {
 		t.Fatalf("description not updated: got %q, want %q", got.Description, "updated description")
 	}
-	if !got.UpdatedAt.After(now) {
-		t.Fatal("UpdatedAt was not advanced")
+	if !got.UpdatedAt.Equal(callerStamp) {
+		t.Fatalf("UpdatedAt = %v, want the caller value %v", got.UpdatedAt, callerStamp)
 	}
 }
 

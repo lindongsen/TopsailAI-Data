@@ -1,0 +1,396 @@
+// Package cli implements the push, pull, and sync commands.
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/spf13/pflag"
+	"github.com/topsailai/topsailai_data/pkg/backend"
+	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
+	"github.com/topsailai/topsailai_data/pkg/manager"
+	"github.com/topsailai/topsailai_data/pkg/models"
+)
+
+// declarePushFlags declares the flags of the "push" command. The run function
+// and the version scan both call it, so the set of value-consuming options is
+// derived from the declaration the parser actually uses rather than from a
+// second hand-maintained list.
+func declarePushFlags(fs *pflag.FlagSet) (force, dryRun *bool) {
+	return fs.Bool("force", false, "force push even if remote is newer"),
+		fs.Bool("dry-run", false, "show what would be pushed without making changes")
+}
+
+// runPush implements the "push" command.
+// It pushes a local object to the remote server.
+func runPush(ctx context.Context, b backend.Backend, args []string) error {
+	fs := newFlagSet("push")
+	force, dryRun := declarePushFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("push: %w", err)
+	}
+
+	id := models.ObjectID(remaining[0])
+
+	// Get local object
+	localObj, err := b.GetObject(ctx, id, false)
+	if err != nil {
+		return fmt.Errorf("push: get local object: %w", err)
+	}
+
+	// Check if remote backend is available
+	remoteBackend := getRemoteBackend()
+	if remoteBackend == nil {
+		return fmt.Errorf("push: remote server not configured (set TOPSAILAI_DATA_SERVER_URL)")
+	}
+
+	// Get remote object
+	remoteObj, err := remoteBackend.GetObject(ctx, id, false)
+	if err != nil {
+		// Object doesn't exist on remote, create it
+		if isObjectNotFoundError(err) {
+			if *dryRun {
+				fmt.Printf("would push object %s to remote server (new object)\n", id)
+				return nil
+			}
+			return pushObject(ctx, b, remoteBackend, localObj)
+		}
+		return fmt.Errorf("push: get remote object: %w", err)
+	}
+
+	// Compare timestamps
+	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) || *force {
+		if *dryRun {
+			fmt.Printf("would push object %s to remote server (local is newer)\n", id)
+			return nil
+		}
+		return pushObject(ctx, b, remoteBackend, localObj)
+	} else if remoteObj.UpdatedAt.After(localObj.UpdatedAt) {
+		return fmt.Errorf("push: remote is newer than local for object %s; use --force to override", id)
+	} else {
+		fmt.Printf("object %s is up to date on remote server\n", id)
+		return nil
+	}
+}
+
+// declarePullFlags declares the flags of the "pull" command.
+func declarePullFlags(fs *pflag.FlagSet) (force, dryRun *bool) {
+	return fs.Bool("force", false, "force pull even if local is newer"),
+		fs.Bool("dry-run", false, "show what would be pulled without making changes")
+}
+
+// runPull implements the "pull" command.
+// It pulls a remote object to the local store.
+func runPull(ctx context.Context, b backend.Backend, args []string) error {
+	fs := newFlagSet("pull")
+	force, dryRun := declarePullFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("pull: %w", err)
+	}
+
+	id := models.ObjectID(remaining[0])
+
+	// Check if remote backend is available
+	remoteBackend := getRemoteBackend()
+	if remoteBackend == nil {
+		return fmt.Errorf("pull: remote server not configured (set TOPSAILAI_DATA_SERVER_URL)")
+	}
+
+	// Get remote object
+	remoteObj, err := remoteBackend.GetObject(ctx, id, false)
+	if err != nil {
+		return fmt.Errorf("pull: get remote object: %w", err)
+	}
+
+	// Get local object
+	localObj, err := b.GetObject(ctx, id, false)
+	if err != nil {
+		// Object doesn't exist locally, create it
+		if isObjectNotFoundError(err) {
+			if *dryRun {
+				fmt.Printf("would pull object %s from remote server (new object)\n", id)
+				return nil
+			}
+			return pullObject(ctx, b, remoteBackend, remoteObj)
+		}
+		return fmt.Errorf("pull: get local object: %w", err)
+	}
+
+	// Compare timestamps. Pull refuses to overwrite a newer local copy, which
+	// mirrors push refusing to overwrite a newer remote copy, so neither
+	// direction can silently discard the newer side.
+	if remoteObj.UpdatedAt.After(localObj.UpdatedAt) || *force {
+		if *dryRun {
+			fmt.Printf("would pull object %s from remote server (remote is newer)\n", id)
+			return nil
+		}
+		return pullObject(ctx, b, remoteBackend, remoteObj)
+	}
+	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) {
+		return fmt.Errorf("pull: local is newer than remote for object %s; use --force to override", id)
+	}
+	fmt.Printf("object %s is up to date locally\n", id)
+	return nil
+}
+
+// declareSyncFlags declares the flags of the "sync" command.
+func declareSyncFlags(fs *pflag.FlagSet) (force, dryRun *bool) {
+	return fs.Bool("force", false, "force sync even if timestamps are equal"),
+		fs.Bool("dry-run", false, "show what would be synced without making changes")
+}
+
+// runSync implements the "sync" command.
+// It synchronizes an object between local and remote, using timestamps to determine direction.
+func runSync(ctx context.Context, b backend.Backend, args []string) error {
+	fs := newFlagSet("sync")
+	force, dryRun := declareSyncFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("sync: %w", err)
+	}
+
+	id := models.ObjectID(remaining[0])
+
+	// Check if remote backend is available
+	remoteBackend := getRemoteBackend()
+	if remoteBackend == nil {
+		return fmt.Errorf("sync: remote server not configured (set TOPSAILAI_DATA_SERVER_URL)")
+	}
+
+	// Get local object
+	localObj, localErr := b.GetObject(ctx, id, false)
+
+	// Get remote object
+	remoteObj, remoteErr := remoteBackend.GetObject(ctx, id, false)
+
+	// Handle cases where object doesn't exist on one side
+	if localErr != nil && remoteErr != nil {
+		return fmt.Errorf("sync: object not found on local or remote: %w", localErr)
+	}
+
+	if localErr != nil {
+		// Only exists on remote, pull it
+		if isObjectNotFoundError(localErr) {
+			if *dryRun {
+				fmt.Printf("would pull object %s from remote server (new object)\n", id)
+				return nil
+			}
+			return pullObject(ctx, b, remoteBackend, remoteObj)
+		}
+		return fmt.Errorf("sync: get local object: %w", localErr)
+	}
+
+	if remoteErr != nil {
+		// Only exists locally, push it
+		if isObjectNotFoundError(remoteErr) {
+			if *dryRun {
+				fmt.Printf("would push object %s to remote server (new object)\n", id)
+				return nil
+			}
+			return pushObject(ctx, b, remoteBackend, localObj)
+		}
+		return fmt.Errorf("sync: get remote object: %w", remoteErr)
+	}
+
+	// Both exist, compare timestamps
+	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) {
+		// Local is newer, push
+		if *dryRun {
+			fmt.Printf("would push object %s to remote server (local is newer)\n", id)
+			return nil
+		}
+		return pushObject(ctx, b, remoteBackend, localObj)
+	} else if remoteObj.UpdatedAt.After(localObj.UpdatedAt) {
+		// Remote is newer, pull
+		if *dryRun {
+			fmt.Printf("would pull object %s from remote server (remote is newer)\n", id)
+			return nil
+		}
+		return pullObject(ctx, b, remoteBackend, remoteObj)
+	} else {
+		// Timestamps are equal
+		if *force {
+			// Force sync: push local to remote
+			if *dryRun {
+				fmt.Printf("would push object %s to remote server (force)\n", id)
+				return nil
+			}
+			return pushObject(ctx, b, remoteBackend, localObj)
+		}
+		fmt.Printf("object %s is already synchronized\n", id)
+		return nil
+	}
+}
+
+// pushObject pushes a local object to the remote server. The whole payload
+// archive is transferred, so extra files and subdirectories arrive too. A new
+// remote copy keeps the source classify path and the source UpdatedAt, so the
+// two sides compare equal afterwards and a repeated push is a no-op.
+func pushObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
+	// Determine whether the object already exists on the remote before reading
+	// the payload, so a lookup failure costs nothing.
+	remoteObj, err := remote.GetObject(ctx, obj.ID, false)
+	if err != nil && !isObjectNotFoundError(err) {
+		return fmt.Errorf("push: get remote object: %w", err)
+	}
+	exists := err == nil
+
+	archive, err := readArchiveBytes(ctx, local, obj.ID)
+	if err != nil {
+		return fmt.Errorf("push: read archive: %w", err)
+	}
+
+	if !exists {
+		_, err = remote.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
+			Description: obj.Description,
+			Classify:    manager.ClassifyFromPath(obj.Path, obj.Name),
+			Tags:        obj.Tags,
+			Data:        bytes.NewReader(archive),
+			UpdatedAt:   &obj.UpdatedAt,
+		})
+		if err != nil {
+			return fmt.Errorf("push: create remote object: %w", err)
+		}
+		fmt.Printf("pushed object %s to remote server\n", obj.ID)
+		return nil
+	}
+
+	// Object exists on remote: replace the payload, then publish the metadata.
+	if err := remote.UpdateActualData(ctx, obj.ID, bytes.NewReader(archive)); err != nil {
+		return fmt.Errorf("push: write remote archive: %w", err)
+	}
+	desc := obj.Description
+	if _, err := remote.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{
+		Description: &desc,
+		UpdatedAt:   &obj.UpdatedAt,
+	}); err != nil {
+		return fmt.Errorf("push: update remote description: %w", err)
+	}
+	if err := syncTags(ctx, remote, obj.ID, remoteObj.Tags, obj.Tags); err != nil {
+		return fmt.Errorf("push: sync remote tags: %w", err)
+	}
+	fmt.Printf("pushed object %s to remote server\n", obj.ID)
+	return nil
+}
+
+// readArchiveBytes reads an object's complete payload archive into memory.
+func readArchiveBytes(ctx context.Context, b backend.Backend, id models.ObjectID) ([]byte, error) {
+	rc, err := b.ReadActualArchive(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+
+// syncTags reconciles the destination tag set with the desired one. Tags are
+// removed before they are added, so an interrupted reconciliation can leave
+// fewer tags than either side started with; there is no rollback.
+func syncTags(ctx context.Context, remote backend.Backend, id models.ObjectID, current, desired []string) error {
+	desiredSet := make(map[string]bool, len(desired))
+	for _, t := range desired {
+		desiredSet[t] = true
+	}
+	currentSet := make(map[string]bool, len(current))
+	for _, t := range current {
+		currentSet[t] = true
+	}
+	for _, t := range current {
+		if !desiredSet[t] {
+			if err := remote.RemoveTag(ctx, id, t); err != nil {
+				return err
+			}
+		}
+	}
+	for _, t := range desired {
+		if !currentSet[t] {
+			if err := remote.AddTag(ctx, id, t); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// pullObject pulls a remote object to the local store. The whole payload
+// archive is transferred, so extra files and subdirectories arrive too. A new
+// local copy keeps the source classify path and the source UpdatedAt, so the
+// two sides compare equal afterwards and a repeated pull is a no-op.
+func pullObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
+	// Determine whether the object already exists locally before reading the
+	// payload, so a lookup failure costs nothing.
+	localObj, err := local.GetObject(ctx, obj.ID, false)
+	if err != nil && !isObjectNotFoundError(err) {
+		return fmt.Errorf("pull: get local object: %w", err)
+	}
+	exists := err == nil
+
+	archive, err := readArchiveBytes(ctx, remote, obj.ID)
+	if err != nil {
+		return fmt.Errorf("pull: read archive: %w", err)
+	}
+
+	if !exists {
+		_, err = local.CreateObject(ctx, string(obj.ID), manager.CreateObjectOptions{
+			Description: obj.Description,
+			Classify:    manager.ClassifyFromPath(obj.Path, obj.Name),
+			Tags:        obj.Tags,
+			Data:        bytes.NewReader(archive),
+			UpdatedAt:   &obj.UpdatedAt,
+		})
+		if err != nil {
+			return fmt.Errorf("pull: create local object: %w", err)
+		}
+		fmt.Printf("pulled object %s from remote server\n", obj.ID)
+		return nil
+	}
+
+	// Object exists locally: replace the payload, then publish the metadata.
+	if err := local.UpdateActualData(ctx, obj.ID, bytes.NewReader(archive)); err != nil {
+		return fmt.Errorf("pull: write local archive: %w", err)
+	}
+	desc := obj.Description
+	if _, err := local.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{
+		Description: &desc,
+		UpdatedAt:   &obj.UpdatedAt,
+	}); err != nil {
+		return fmt.Errorf("pull: update local description: %w", err)
+	}
+	if err := syncTags(ctx, local, obj.ID, localObj.Tags, obj.Tags); err != nil {
+		return fmt.Errorf("pull: sync local tags: %w", err)
+	}
+	fmt.Printf("pulled object %s from remote server\n", obj.ID)
+	return nil
+}
+
+// getRemoteBackend returns a backend for the remote server, or nil if not configured.
+func getRemoteBackend() backend.Backend {
+	serverURL := os.Getenv("TOPSAILAI_DATA_SERVER_URL")
+	if serverURL == "" {
+		return nil
+	}
+
+	token := os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN")
+	userID := os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID")
+	return backend.NewHTTPBackend(serverURL, token, userID)
+}
+
+// isObjectNotFoundError checks if an error is an object not found error.
+func isObjectNotFoundError(err error) bool {
+	return errors.Is(err, apperrors.ErrObjectNotFound)
+}

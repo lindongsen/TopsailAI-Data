@@ -1,0 +1,96 @@
+---
+maintainer: AI
+workspace: /opt/git/ai/lindongsen/TopsailAI-Data/src/topsailai_data
+ProjectFolder: /opt/git/ai/lindongsen/TopsailAI-Data/src/topsailai_data
+ProjectRootFolder: /opt/git/ai/lindongsen/TopsailAI-Data
+ProjectCode: topsailai_data
+programming_language: go
+author: DawsonLin
+---
+
+# topsailai-data Engineering Contract
+
+This is the principle-layer shelf entry for engineering boundaries. It records
+where the system is cut, what crosses each cut, ownership, invariants, and
+forbidden crossings. Requirements live in `docs/PRD.md`; implementation detail
+lives in `docs/DESIGN.md` and `docs/API.md`.
+
+## Boundary map
+
+The product has three principal boundaries:
+
+1. **Client ↔ Server**: an HTTP/JSON REST surface. Admission and space
+   selection cross here as request headers.
+2. **Server ↔ Space storage**: the server routes each request to exactly one
+   per-caller space store. Isolation crosses here.
+3. **Core ↔ Authorization provider**: the core delegates any authorization
+   decision to an external provider. No permission logic lives in the core.
+
+## Seams
+
+| ID | Both sides | Direction | Protocol class | Exchanged semantics | Error behavior | Timeout/retry | Compatibility | Owner |
+|----|------------|-----------|----------------|---------------------|----------------|---------------|---------------|-------|
+| S-01 | CLI/HTTP client ↔ `pkg/server` | client → server | HTTP/JSON | Admission token (`Authorization: Bearer`), space selector (`x-external-user-id`), object operations | Missing/invalid token → `401`; missing/invalid `x-external-user-id` → `400`; no token configured → reject all data requests | Client-defined; server has no retry | Breaking: `x-external-user-id` is now required on every data request | `pkg/server` |
+| S-02 | `pkg/server` ↔ per-space store (`pkg/backend` local) | server → storage | In-process / filesystem | One resolved space per request; all object operations scoped to that space | Space resolution failure → `5xx`; cross-space access is impossible by construction | N/A | Each space is an independent store root under `{ROOT}/spaces/{user-id}/` | `pkg/server`, `pkg/backend` |
+| S-03 | Core ↔ external authorization provider | core → provider | Defined interface seam (no concrete provider this phase) | A future provider would receive a subject/action and return allow/deny | Fail-closed: a missing or erroring provider denies | Provider-defined | Seam only; no provider is wired in this phase | `pkg/server` (seam), future provider (impl) |
+
+## Ownership and write model
+
+- **Object data**: one authoritative writer per object within a space. The
+  manager serializes mutations with the object's meta lock. No cross-space
+  writer exists.
+- **Space routing**: the server is the sole resolver of `x-external-user-id`
+  to a space. Clients never select a space by path or identifier other than the
+  header.
+- **Admission**: the server is the sole enforcer of the admission token. No
+  component below the server boundary re-checks the token.
+- **Authorization**: owned by the external provider, never by the core. The
+  core holds only the seam (S-03).
+
+## Invariants
+
+- **Fail-closed admission**: when no admission token is configured, the server
+  rejects every data request. The public health endpoint is the only exception
+  and reveals no object data.
+- **Admission independence**: the admission token and `x-external-user-id` are
+  unrelated. The token never selects a space; the header never grants or
+  denies admission.
+- **Required space selector**: every data request must carry a valid
+  `x-external-user-id`. There is no default space and no anonymous space.
+- **Space isolation**: a request observes and mutates only objects in the space
+  named by its `x-external-user-id`. No query, list, search, stat, or GC
+  operation can reach another space's objects.
+- **Thin core**: the core contains no authorization, role, tenant, or
+  permission logic. Authorization is reachable only through the S-03 seam.
+- **Space name safety**: a space name matches `[a-z0-9._-]`, contains no path
+  separator and no `..`, and is at most 128 characters, so it can never escape
+  its storage directory.
+
+## Forbidden crossings
+
+- The core MUST NOT implement authorization, roles, tenants, or per-object
+  permissions. Such logic belongs to an external provider behind S-03.
+- No code path may resolve a space from anything other than the validated
+  `x-external-user-id` header; caller-supplied paths or object identifiers must
+  never select or escape a space.
+- The admission token MUST NOT be coupled to, derived from, or compared against
+  `x-external-user-id`.
+- A space store MUST NOT be constructed from an unvalidated space name.
+- The health endpoint MUST NOT expose object data or require a space.
+
+## Failure and compatibility principles
+
+- Admission and space-selection failures are rejected before any storage
+  access; no partial read or write occurs.
+- The multi-space cutover is a clean start: pre-multi-space stores are not
+  migrated or imported. A store created before this change is not a valid
+  multi-space root.
+- Adding a concrete authorization provider later MUST NOT change core object
+  logic; it plugs into S-03 and fails closed when unavailable.
+
+## Non-goals
+
+- No tenant management, organizations, or account database.
+- No roles or complex permission management in the core.
+- No user registration or login.
+- No migration tooling for pre-multi-space stores.

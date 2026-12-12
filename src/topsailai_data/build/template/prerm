@@ -1,0 +1,18 @@
+#!/bin/sh
+
+case "$1" in
+    # called when:
+    #   debian: upgrade and remove
+    #   centos: remove only
+    remove|upgrade|0)
+        # Drop the skill link this package created, so a removed package leaves
+        # no dangling entry behind.
+        SKILL_HOME="${HOME:-/root}/.topsailai/skill"
+        if [ -L "$SKILL_HOME/topsailai-data" ]; then
+            rm -f "$SKILL_HOME/topsailai-data"
+            echo "removed skill link $SKILL_HOME/topsailai-data"
+        fi
+    ;;
+esac
+
+exit 0

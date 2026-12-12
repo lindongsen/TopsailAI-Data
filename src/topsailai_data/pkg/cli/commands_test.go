@@ -1398,6 +1398,207 @@ func TestHelpPrintsUsage(t *testing.T) {
 	}
 }
 
+// TestHelpDocumentsTargetFlag guards the global -t/--target option. The flag is
+// parsed in cmd/topsailai-data before the CLI dispatcher runs, so nothing in
+// this package would otherwise reveal it; a user reading the help output must
+// still be able to discover it.
+func TestHelpDocumentsTargetFlag(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"help"}); err != nil {
+			t.Fatalf("help: %v", err)
+		}
+	})
+
+	for _, want := range []string{
+		"Global options:",
+		"-t, --target <local|server>",
+		"default: local",
+		"TOPSAILAI_DATA_SERVER_URL",
+		// The sentence wraps across two lines in the rendered help, so assert
+		// the two fragments instead of the joined sentence.
+		"serve, push, pull, and sync ignore it and always",
+		"use the local store.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("help output missing %q: %s", want, out)
+		}
+	}
+}
+
+// TestHelpDocumentsEnvPrecedence guards the documented environment-variable
+// precedence. The order is implemented in pkg/config, but a user reading the
+// help output must be able to see it without opening the source.
+func TestHelpDocumentsEnvPrecedence(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"help"}); err != nil {
+			t.Fatalf("help: %v", err)
+		}
+	})
+
+	for _, want := range []string{
+		"Environment variable precedence (highest first):",
+		"1. the real process environment",
+		"2. ./.env.local",
+		"3. ./.env",
+		"4. <executable dir>/.env.local",
+		"5. <executable dir>/.env",
+		"6. <store root>/.env.local",
+		"7. <store root>/.env",
+		"8. built-in defaults",
+		"The first source that defines a key wins",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("help output missing %q: %s", want, out)
+		}
+	}
+}
+
+// TestCommandHelpDocumentsTargetFlag guards that every command help repeats the
+// global -t/--target option. A reader who runs "topsailai-data list -h" must be
+// able to discover the flag without going back to the top-level help, and the
+// server group must say the flag has no effect instead of advertising it.
+func TestCommandHelpDocumentsTargetFlag(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	for _, name := range []string{"list", "create", "show", "get", "put", "gc", "file"} {
+		out := captureStdout(t, func() {
+			if err := Run(ctx, mgr, []string{name, "-h"}); err != nil {
+				t.Fatalf("%s -h: %v", name, err)
+			}
+		})
+		if !strings.Contains(out, "-t, --target <local|server>") {
+			t.Fatalf("%s -h missing the global target option: %s", name, out)
+		}
+		if !strings.Contains(out, "default: local") {
+			t.Fatalf("%s -h missing the default target: %s", name, out)
+		}
+	}
+
+	for _, name := range []string{"serve", "push", "pull", "sync"} {
+		out := captureStdout(t, func() {
+			if err := Run(ctx, mgr, []string{name, "-h"}); err != nil {
+				t.Fatalf("%s -h: %v", name, err)
+			}
+		})
+		if !strings.Contains(out, "-t/--target has no effect") {
+			t.Fatalf("%s -h must state that the target flag has no effect: %s", name, out)
+		}
+		if strings.Contains(out, "-t, --target <local|server>") {
+			t.Fatalf("%s -h must not advertise the target flag: %s", name, out)
+		}
+	}
+}
+
+// TestFileSubcommandHelpDocumentsTargetFlag guards the "file" group, whose
+// subcommands print their own flags instead of the group usage.
+func TestFileSubcommandHelpDocumentsTargetFlag(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"file", "read", "-h"}); err != nil {
+			t.Fatalf("file read -h: %v", err)
+		}
+	})
+	for _, want := range []string{
+		"Usage: topsailai-data file read",
+		"--seek n",
+		"-t, --target <local|server>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("file read -h missing %q: %s", want, out)
+		}
+	}
+}
+
+// TestServerCommandHelpDocumentsTransferScope guards the behaviour that a usage
+// line cannot express: which data push, pull, and sync actually move, and what
+// --force overrides. Each assertion mirrors an observed behaviour, so a change
+// in the implementation that contradicts the help fails here instead of
+// misleading a reader.
+func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	help := func(name string) string {
+		return captureStdout(t, func() {
+			if err := Run(ctx, mgr, []string{name, "-h"}); err != nil {
+				t.Fatalf("%s -h: %v", name, err)
+			}
+		})
+	}
+
+	for _, name := range []string{"push", "pull", "sync"} {
+		out := help(name)
+		for _, want := range []string{
+			"What is transferred:",
+			"the whole payload archive, the description, the tags, and the",
+			"classify path",
+			"--dry-run prints the decision without changing either side.",
+			// The transfer scope and the non-transactional write order are part
+			// of the contract, so a reader must not have to infer them.
+			"usage",
+			"CreatedAt",
+			"exactly one object id per call; there is no bulk mode and no --all.",
+			"a failure part-way leaves a partial update rather than",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s -h missing %q: %s", name, want, out)
+			}
+		}
+	}
+
+	// push refuses a newer remote; pull refuses a newer local. Neither
+	// direction may silently discard the newer side.
+	if out := help("push"); !strings.Contains(out, "the push is refused when the remote copy is newer") {
+		t.Fatalf("push -h must state the refusal: %s", out)
+	}
+	if out := help("pull"); !strings.Contains(out, "the pull is refused with") {
+		t.Fatalf("pull -h must state the refusal: %s", out)
+	}
+	if out := help("pull"); !strings.Contains(out, "local is newer than remote") {
+		t.Fatalf("pull -h must name the refusal message: %s", out)
+	}
+
+	// The equal-timestamp branch is a third outcome that is neither a refusal
+	// nor a transfer, and each command prints a different line for it. A reader
+	// who only knows about "newer" and "older" would misread the exit code.
+	if out := help("push"); !strings.Contains(out, "is up to date on remote server") {
+		t.Fatalf("push -h must state the equal-timestamp no-op: %s", out)
+	}
+	if out := help("pull"); !strings.Contains(out, "timestamps are exactly equal") {
+		t.Fatalf("pull -h must state the equal-timestamp no-op: %s", out)
+	}
+
+	// An existing destination copy is updated in place, so its path survives.
+	// The sentence wraps across lines, so assert two fragments rather than the
+	// whole sentence.
+	for _, name := range []string{"push", "pull"} {
+		out := help(name)
+		for _, want := range []string{"updates it in", "place and its path is kept."} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s -h must state that an existing copy keeps its path (%q): %s", name, want, out)
+			}
+		}
+	}
+
+	// sync --force must not be described as overwriting the newer side.
+	out := help("sync")
+	if !strings.Contains(out, "--force does NOT change this") {
+		t.Fatalf("sync -h must state that --force does not override the newer side: %s", out)
+	}
+	if !strings.Contains(out, "both timestamps are exactly equal") {
+		t.Fatalf("sync -h must state when --force applies: %s", out)
+	}
+	// The destination receives the source UpdatedAt, so a repeated sync is a
+	// no-op rather than a reversal.
+	if !strings.Contains(out, "Repeated sync is idempotent") {
+		t.Fatalf("sync -h must state that repeated sync is idempotent: %s", out)
+	}
+}
+
 func TestInvalidListFormat(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 
@@ -2008,5 +2209,112 @@ func TestListRejectsNegativePagination(t *testing.T) {
 		if !strings.Contains(err.Error(), "offset") && !strings.Contains(err.Error(), "limit") {
 			t.Fatalf("error for %v does not name the invalid option: %v", args, err)
 		}
+	}
+}
+
+// TestLooksBinary verifies the binary detector used before writing to a
+// terminal. Text must pass, and a sample cut inside a multi-byte rune must not
+// be mistaken for binary content.
+func TestLooksBinary(t *testing.T) {
+	cases := []struct {
+		name   string
+		sample []byte
+		want   bool
+	}{
+		{"empty", nil, false},
+		{"ascii", []byte("plain text\n"), false},
+		{"utf8", []byte("中文内容\n"), false},
+		{"nul byte", []byte("text\x00more"), true},
+		{"png header", []byte("\x89PNG\r\n\x1a\n"), true},
+		{"truncated utf8 tail", []byte("中文"), false},
+		{"invalid utf8", []byte{0xff, 0xfe, 0xfd}, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := looksBinary(tc.sample); got != tc.want {
+				t.Fatalf("looksBinary(%q) = %v, want %v", tc.sample, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestGetRejectsLocalPathAsFilename verifies the second argument is treated as
+// a file name inside the object. A relative local path is looked up inside the
+// object and fails, and an absolute path is rejected outright, so a caller
+// cannot mistake the argument for a destination.
+func TestGetRejectsLocalPathAsFilename(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	createObjectWithFiles(t, ctx, mgr, "gp", map[string]string{"gp.md": "# gp\n"})
+
+	cases := []struct {
+		name     string
+		filename string
+		want     string
+	}{
+		{"relative local path", "./local.md", "object not found"},
+		{"absolute local path", "/tmp/local.md", "must be relative"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Run(ctx, mgr, []string{"get", "gp", tc.filename})
+			if err == nil {
+				t.Fatalf("expected an error for %q", tc.filename)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestGetWritesContentToStdoutOnly verifies get never creates a local file. The
+// content goes to stdout, so a caller that wants a file must redirect.
+func TestGetWritesContentToStdoutOnly(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	createObjectWithFiles(t, ctx, mgr, "gp", map[string]string{"gp.md": "# gp\n"})
+
+	dir := t.TempDir()
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer func() {
+		if err := os.Chdir(oldWD); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	}()
+
+	var buf bytes.Buffer
+	oldStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	os.Stdout = w
+	runErr := Run(ctx, mgr, []string{"get", "gp", "gp.md"})
+	w.Close()
+	os.Stdout = oldStdout
+	if runErr != nil {
+		t.Fatalf("get: %v", runErr)
+	}
+	_, _ = buf.ReadFrom(r)
+
+	if buf.String() != "# gp\n" {
+		t.Fatalf("stdout = %q, want %q", buf.String(), "# gp\n")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("get created %d local entries, want none", len(entries))
 	}
 }

@@ -312,7 +312,7 @@ The CLI is named `topsailai-data`. Commands include:
 | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | Search objects by name, tag, or classify path. Use `|` in `<query>` for OR logic (e.g. `foo|bar`). Spaces, tabs, and backslash escapes are not supported. The default output format is YAML; use `--format json` for machine-readable JSON. |
 | `tag add <id> <tag>` | Add a tag to an object. |
 | `tag remove <id> <tag>` | Remove a tag from an object. |
-| `get <id> <object-file>` | Read a single actual data file from an object. |
+| `get <id> <object-file>` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination; content goes to stdout, so a local copy requires a shell redirect. |
 | `get-archive <id>` | Output the actual data archive (tar) of an object. |
 | `put <id> <dest-file> [--from <src-file|->]` | Write a single actual data file to an object. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
 | `put-archive <id> <archive>` | Replace object actual data from a tar archive. |
@@ -324,7 +324,36 @@ Search queries are case-insensitive substring matches against object names, tags
 All commands support interactive mode when invoked without inline arguments.
 Write commands always acquire the object lock by default.
 
-### 8.1 Build Version Reporting
+### 8.1 The `get` Argument and Terminal Safety
+
+`get <id> <object-file>` writes one file from an object's actual data to
+standard output. The second argument is the file name **inside the object**, not
+a local destination, and the command never creates or names a local file. A
+caller that wants a local copy redirects the output:
+
+```text
+topsailai-data get <id> <id>.md > ./local-file.md
+```
+
+A local path in the second argument is not treated as a destination. A relative
+path such as `./local.md` is resolved inside the object and fails with
+`object not found: file "./local.md"`; an absolute path fails with
+`filename must be relative`. When the name happens to match a file inside the
+object, the command succeeds and prints that file, which is not the file the
+caller meant. The `get` help text states all three outcomes so the mistake is
+visible before it is made.
+
+Raw bytes are preserved, so a redirect produces an exact copy of a binary file.
+Writing binary content to an interactive terminal is refused instead of printed:
+when stdout is a terminal, the first 8 KiB are inspected, and a NUL byte or a
+sequence that is not valid UTF-8 makes the command fail with
+`"<file>" looks like binary data; redirect stdout to a file instead of printing
+it to the terminal`. Without that guard the command reported success while
+leaving the terminal full of unreadable bytes. A sample cut inside a multi-byte
+rune is not mistaken for binary content, because one incomplete trailing rune is
+dropped before the sample is judged.
+
+### 8.2 Build Version Reporting
 
 The CLI reports the build metadata of the running binary. The values are
 injected at build time through the linker into `pkg/version`, so the binary
@@ -347,6 +376,23 @@ constant.
   `--format yaml` and `--format json` print the three fields with the stable keys
   `version`, `commit`, and `build_date`. An unsupported format is rejected with
   an error and no output.
+
+### 8.3 Static Linking
+
+`make build` produces a statically linked binary by default. The Makefile sets
+`CGO_ENABLED=0`, so the compiler emits an executable that links no shared
+library at all: `file` reports `statically linked` and `ldd` reports
+`not a dynamic executable`.
+
+The project imports no cgo package and depends on no cgo-only library, so
+disabling cgo removes no capability. A static binary is the default because it
+runs on any Linux host and inside a minimal container image that ships no libc,
+which is what makes the container image independent of the host's C library.
+
+`CGO_ENABLED` is a Makefile variable, so a future dependency that genuinely
+requires cgo can be built with `make build CGO_ENABLED=1` without editing the
+Makefile. The container image sets `CGO_ENABLED=0` itself in
+`docker/Dockerfile`, so the image build does not depend on the Makefile.
 
 ## 9. Error Handling
 
@@ -493,28 +539,61 @@ Acquire namespace and object custody, re-read deleted status, verify actual data
 `--dry-run` reports what would be removed without making changes.
 
 ## 13. Configuration and Environment Variables
+
+Every setting is read once by `config.Load` at the CLI boundary and passed
+downward as an explicit value; the manager, adapters, and file tool never read
+the process environment. Two documented exceptions read
+`TOPSAILAI_DATA_SERVER_*` directly, because they need the peer address before a
+manager exists: the `serve`, `push`, `pull`, and `sync` commands in `pkg/cli`,
+and the `-t/--target` selection in `cmd/topsailai-data`.
+
+A setting is resolved from the first source that supplies a non-empty value:
+
+1. the real process environment;
+2. `./.env.local` in the current working directory;
+3. `./.env` in the current working directory;
+4. `<executable dir>/.env.local`;
+5. `<executable dir>/.env`;
+6. `<store root>/.env.local`;
+7. `<store root>/.env`;
+8. the built-in default.
+
+`.env.local` therefore overrides `.env` inside one location, and a process
+environment variable overrides every file. `.env` only fills keys `.env.local`
+does not define. The dotenv files are read from three locations in order: the
+current working directory, the directory holding the running executable after
+symlinks are resolved, and the store root. The first location that defines a key
+wins. A parent directory is never searched. The store root is resolved only
+after the first two locations are applied, because either may declare
+`TOPSAILAI_DATA_ROOT`; when no source declares it, the built-in default is used
+as the third location. A missing location is skipped and a directory reached
+twice is read once, so the store-root location contributes only for an existing
+store. Both files are gitignored.
+
+`docs/Environment_Variables.md` is the authoritative reference for every
+variable, its default, and whether the current implementation consumes it.
+
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `TOPSAILAI_DATA_ROOT` | no | `${HOME}/.topsailai/data` | Root directory for the local adapter. |
 | `TOPSAILAI_DATA_METADATA_ADAPTER` | no | `local` | Metadata adapter name. |
 | `TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER` | no | `local` | Actual data adapter name. |
-| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level for the CLI. |
+| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level for the CLI. Accepted and upper-cased, but not yet applied to the logger. |
 | `TOPSAILAI_DATA_READ_LOCK` | no | `0` | If `1`, read operations acquire the object lock. |
 | `TOPSAILAI_DATA_INCLUDE_DELETED` | no | `false` | If `true`, list/search operations include objects with status `deleted` or `ceased`. |
 | `TOPSAILAI_DATA_CEASED_RETENTION_DAYS` | no | `30` | Number of days to retain `ceased` metadata before cleanup. |
+| `TOPSAILAI_DATA_TRACK_STAT` | no | `true` | If `false`, successful operations stop updating usage statistics. |
+| `TOPSAILAI_DATA_STAT_FLUSH` | no | `sync` | Accepted values are `sync` and `async`. Validated, but statistics are always written synchronously. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit applied when reading a file whose extension is not whitelisted. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override for the no-truncate whitelist. `*` disables truncation; `!*` forces it. |
 All paths in configuration are resolved relative to the process working directory or as absolute paths. No hardcoded paths are used.
 
 ## 14. Logging
 
-Logging uses the standard library `log/slog` with JSON output. When logging to a file, rotation is configured via `lumberjack` with the following environment variables:
-
-- `TOPSAILAI_DATA_LOG_MAX_SIZE_MB`
-- `TOPSAILAI_DATA_LOG_MAX_BACKUPS`
-- `TOPSAILAI_DATA_LOG_MAX_AGE_DAYS`
-
-Default rotation limits are provided so the CLI starts safely.
+Logging uses the standard library `log/slog` with its default handler. The CLI
+does not open a log file and does not rotate one, so no log-file size, backup, or
+retention variable exists. A durable log is produced by redirecting standard
+error to a file and rotating it with an external tool.
 
 ## 15. Testing Strategy
 
@@ -548,7 +627,10 @@ project/
 │   ├── manager/
 │   ├── models/
 │   └── objectfs/
-├── skills/topsailai-data/
+├── skills/
+│   ├── README.md
+│   ├── topsailai-data/
+│   └── topsailai-data-server/
 └── tests/bdd/
 ```
 
@@ -820,3 +902,235 @@ object folder. A folder that still holds another file is retained. The reserved
 `.topsailai-data-write-*` namespace stays rejected by the existing filename
 validation, so a caller cannot remove a temporary file that a concurrent write
 may be publishing.
+
+## 21. HTTP Server and Multi-Space Isolation
+
+The CLI can run as an HTTP server (`serve`) that exposes the object store over
+REST, and remote clients (`push`, `pull`, `sync`, and the HTTP backend) talk to
+that server. This section defines the server's admission model and its
+multi-space isolation model.
+
+### 21.1 Fail-Closed Admission
+
+Admission is controlled by a single shared token supplied with
+`TOPSAILAI_DATA_SERVER_TOKEN` (or the `serve --token` flag). The model is
+fail-closed:
+
+- When no token is configured, the server rejects **every** data request with
+  `401 Unauthorized`. There is no anonymous mode.
+- When a token is configured, a request must present it (via the
+  `Authorization: Bearer <token>` header) or it is rejected with
+  `401 Unauthorized`.
+- The health endpoint (`GET /health`) is always public and never requires a
+  token, so liveness probes work regardless of admission configuration.
+
+The token is a **global admission gate only**. It decides whether a request is
+allowed to reach the server at all. It carries no per-space identity, no
+roles, and no permission semantics.
+
+### 21.2 Multi-Space Isolation via x-external-user-id
+
+Space selection is controlled by a separate, mandatory request header
+`X-External-User-Id`:
+
+- The header is **required** on every data request. A request without it, or
+  with an invalid value, is rejected with `400 Bad Request` before any store is
+  touched.
+- A valid space id matches `[a-z0-9._-]{1,128}`, contains no `..`, and has no
+  path separators.
+- The health endpoint is exempt from this header.
+
+Each space is an **independent data root** under the server's configured root:
+
+```text
+{ROOT}/spaces/{user-id}/
+```
+
+The server reuses the existing local adapter, manager, and backend for every
+space; it only constructs them pointed at a different root directory. Space
+isolation is therefore pure directory isolation: a request's manager is bound
+to exactly one space root, and there is no code path that can reach another
+space's directory. The server caches one manager/backend per space root so a
+space is not rebuilt on every request.
+
+### 21.3 Admission and Space Are Unrelated
+
+The admission token and the space selector are completely independent:
+
+- The token decides **whether** a request is admitted (global gate).
+- The `X-External-User-Id` header decides **which space** the admitted request
+  operates on.
+
+A valid token does not imply any particular space, and a valid space id does
+not grant admission. Both must be satisfied for a data request to succeed.
+
+### 21.4 No Tenant Management, No Permission Logic
+
+This design deliberately adds **no tenant management and no permission
+logic**. There is no user registry, no role model, no per-space ACL, and no
+authorization decision beyond the global admission gate. The
+`AuthorizationProvider` seam exists as a future extension point only; it is not
+wired into the request path and performs no checks by default.
+
+### 21.5 Server Environment Variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `TOPSAILAI_DATA_SERVER_ADDR` | no | `:8080` | Listen address for `serve`. |
+| `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared admission token. Unset means fail-closed: all data requests are rejected. |
+| `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | built-in | Maximum request body size. |
+| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server URL for `push`/`pull`/`sync` and the HTTP backend. It only configures the server; `-t/--target server` selects it. |
+| `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as `X-External-User-Id` by remote clients. Required when talking to a multi-space server. |
+
+A remote client must set `TOPSAILAI_DATA_SERVER_USER_ID` when connecting to a
+multi-space server; without it the server rejects data requests with
+`400 Bad Request`.
+
+### 21.6 Target Selection: Configured Is Not Enabled
+
+The `TOPSAILAI_DATA_SERVER_*` variables describe a server; they do not select
+it. Every command defaults to the local store, and `-t/--target server` is what
+routes it through the HTTP backend. `-t/--target local` is the default and
+explicitly pins a command to the local store even when the server environment is
+fully configured.
+
+`parseTarget` in `cmd/topsailai-data/main.go` extracts the flag before dispatch
+and removes it from the argument list, so no subcommand parser needs to know
+about it. Both `-t server` and `-t=server` forms are accepted, and the flag may
+appear before or after the subcommand. An unknown value, or a missing value, is
+rejected.
+
+Because the flag is removed before dispatch, `pkg/cli` cannot discover it from
+the argument list. `printUsage` therefore documents it explicitly as a global
+option, together with the environment-variable precedence order, so a user who
+reads only the help output can still find both. `printCommandUsage` repeats the
+same global block in every command help, because a reader who runs
+`topsailai-data list -h` must not have to go back to the top-level help to learn
+that the flag exists; the `file` group repeats it in both its group usage and
+each subcommand help. The server group instead states that the flag has no
+effect, so the help never advertises a flag that cannot change the command.
+`TestHelpDocumentsTargetFlag`, `TestHelpDocumentsEnvPrecedence`,
+`TestCommandHelpDocumentsTargetFlag`, and
+`TestFileSubcommandHelpDocumentsTargetFlag` in `pkg/cli/commands_test.go` guard
+that documentation against removal.
+
+Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error rather than a
+silent fallback to local, because a command that believes it writes to the
+server must never write locally.
+
+A command whose behaviour cannot be expressed in one usage line carries
+`Command.Details`, a list of paragraphs printed between the usage line and the
+global options. `push`, `pull`, and `sync` use it to state three facts a caller
+must know before running them, because each one is silent or surprising:
+
+- **Transfer scope.** Only `<id>.md`, the description, and the tags move. Extra
+  files, subfolders, and the classify path are not transferred, and a newly
+  created copy is placed under a fresh time prefix with no classify
+  directories. The command still reports success, so the loss is silent.
+- **Conflict behaviour, which differs per command.** `push` fails when the
+  remote copy is newer. `pull` does not fail in the mirror case; it prints
+  `object <id> is up to date locally` and exits `0`, so a script that checks
+  only the exit code cannot distinguish a real pull from a skipped one. `sync`
+  always lets the newer side win.
+- **What `--force` overrides.** For `push` and `pull` it overrides the refusal
+  or the no-op. For `sync` it applies only when both timestamps are exactly
+  equal, where it pushes local to remote; it never makes the older side win.
+
+`TestServerCommandHelpDocumentsTransferScope` guards those statements. Each
+assertion mirrors an observed behaviour, so an implementation change that
+contradicts the help fails the test instead of misleading a reader.
+
+`serve`, `push`, `pull`, and `sync` remain local-only: they expose or transfer
+the local store and reach the peer through `TOPSAILAI_DATA_SERVER_URL`
+themselves, so the target flag does not change them.
+
+
+### 21.7 Transfer Semantics of push, pull, and sync
+
+`push`, `pull`, and `sync` move one object between the local store and the peer
+named by `TOPSAILAI_DATA_SERVER_URL`. They are deliberately narrow, and the
+narrowness is part of the contract because every gap is silent.
+
+**Transfer scope.** `pushObject` and `pullObject` read the whole payload archive
+with `ReadActualArchive` and write it with `CreateObject` or `UpdateActualData`,
+so every file and subdirectory travels. A copy that does not exist on the
+destination side is created with `CreateObjectOptions.Classify` derived from the
+source `Path` by `manager.ClassifyFromPath`, which strips the three-segment time
+prefix and the trailing object name. The destination therefore keeps the same
+classify directories as the source. A copy that already exists on the
+destination side is updated in place, so its path is kept as well.
+
+**Timestamp ownership.** `MetadataAdapter.Update` no longer stamps `UpdatedAt`;
+the caller owns the value. Every manager call site already sets it before
+calling `m.meta.Update`, and the transfer commands publish the **source**
+timestamp on the destination. Both sides therefore compare equal after a
+transfer, which is what makes a repeated command a genuine no-op instead of a
+reversal.
+
+**Conflict behaviour is symmetric.** `runPush` returns an error when the remote
+copy is newer, and `runPull` returns an error when the local copy is newer, so
+neither direction can silently discard the newer side. Both messages name
+`--force` as the override. `runSync` never refuses; the newer `UpdatedAt` wins,
+and `--force` applies only to the exactly-equal case, where it pushes local to
+remote.
+
+**Equal timestamps.** All three commands skip the transfer and exit zero, but
+each prints its own line: `push` prints `object <id> is up to date on remote
+server`, `pull` prints `object <id> is up to date locally`, and `sync` prints
+`object <id> is already synchronized`. `--force` turns each of those no-ops
+into a transfer, and for `sync` the equal case is the only situation where
+`--force` has any effect.
+
+**Idempotence.** Because the destination receives the source `UpdatedAt`, an
+immediate second `push`, `pull`, or `sync` on an unchanged object reports the
+no-op line and exits zero. Repeated `sync` no longer oscillates: the first call
+transfers, every later call reports `already synchronized`.
+
+**Fields that stay behind.** Usage statistics are not transferred, so `stat`
+reports different `read_count` and `write_count` on the two sides for the same
+object. `CreatedAt` is not preserved either: the destination object is created at
+transfer time, so its `CreatedAt` is the transfer time. That is the same reason
+the time prefix changes, because the prefix is derived from `CreatedAt`. The
+classify directories are preserved separately, so the destination path keeps its
+classify segments even though the time prefix differs.
+
+**Scope and atomicity.** Every transfer command accepts exactly one object id;
+there is no bulk mode and no `--all` flag, so a caller that needs many objects
+must loop over `list --format json` and check each exit code. A transfer writes
+the payload archive, then the description, then the tags. Each write is
+individually atomic, but the three are not one transaction, so a failure
+part-way leaves the destination with the new payload and the old description or
+tags and the command reports the error without rolling back. `syncTags` is
+likewise not atomic: it removes the tags that should disappear one by one and
+then adds the missing ones one by one, so a failure in the middle leaves a
+partial tag set. Because the successful payload write already published the
+source `UpdatedAt`, a plain re-run reports the no-op line; the retry needs
+`--force`.
+
+**One-sided objects.** `runSync` treats a missing object on either side as a
+copy instruction: missing locally pulls, missing remotely pushes. `runPush` and
+`runPull` do not; each requires the object to exist on the side it reads from.
+
+**Lifecycle visibility.** All three read the peer with `includeDeleted` off, so
+a `deleted` or `ceased` object is invisible. The resulting errors name a
+different cause than the real one: a deleted local object makes `push` report
+`object not found` and makes `pull` report `destination ... is not empty`, while
+a deleted remote object makes `push` report `HTTP 409 Conflict` and makes `pull`
+report `object not found`. The `409` and the "not empty" message mean "a record
+exists but is not visible to this command". Recovery or purge on that side is
+the remedy. A `ceased` record does not block a push, because creation purges a
+ceased record of the same name.
+
+**`--dry-run` suppresses the write, not the decision.** A dry run that reaches a
+refusal reports the same error and exits non-zero, so it cannot preview a push
+the real command would reject. A dry run that reaches a no-op prints the no-op
+message and exits zero.
+
+`TestServerCommandHelpDocumentsTransferScope` guards the help statements that
+describe these behaviours. The behaviours themselves are covered by
+`pkg/cli/sync_test.go`, which drives the real command functions against an
+`httptest` server backed by a real manager, so the HTTP transport, the archive
+round trip, and the timestamp comparison are all exercised. `sync.go` reports
+100% statement coverage. `TestPushKeepsTheClassifyPath`,
+`TestPushTransfersTheWholePayload`, and `TestSyncIsIdempotent` pin the three
+properties described above.

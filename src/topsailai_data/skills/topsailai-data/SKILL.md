@@ -85,26 +85,20 @@ object. Store all notes for that project as Markdown files inside the object's
 actual data instead of creating one object per note.
 
 Name every project object with its workspace and project names so IDs remain
-clear and globally unique:
-
-```text
-project--{workspace-name}--{project-name}
-```
-
-Use exactly two hyphens (`--`) between components. Keep each component stable,
-lowercase, and concise. For example, the `skill-hub` project in the `qrew`
-workspace uses `project--qrew--skill-hub`; do not use only `skill-hub` as its
-object ID.
+clear and globally unique. The general rule is in
+[Object naming convention](#object-naming-convention); for a `project` object
+the shape is `project--{scope}--{topic}`, for example `project--acme--billing`.
+Do not use only `billing` as its object ID.
 
 Place all project objects under the same classify path, and use the mandatory
 same-name Markdown file as the project index or home page:
 
 ```text
-Object ID: project--qrew--skill-hub
+Object ID: project--acme--billing
 Classify: projects
 
-project--qrew--skill-hub/
-├── project--qrew--skill-hub.md
+project--acme--billing/
+├── project--acme--billing.md
 ├── overview.md
 ├── decisions.md
 ├── deployment.md
@@ -120,33 +114,32 @@ Create one object for each project. Each project object needs markdown
 content and a description:
 
 ```
-bin/topsailai-data create project--qrew--data-hub --classify projects --description "Data hub project notes" --from ./projects/qrew/data-hub/project.md
-bin/topsailai-data create project--qrew--qguard --classify projects --description "QGuard project notes" --from ./projects/qrew/qguard/project.md
-bin/topsailai-data create project--qrew--skill-hub --classify projects --description "Skill hub project notes" --from ./projects/qrew/skill-hub/project.md
+bin/topsailai-data create project--acme--reporting --classify projects --description "Reporting project notes" --from ./projects/acme/reporting/project.md
+bin/topsailai-data create project--acme--gateway --classify projects --description "Gateway project notes" --from ./projects/acme/gateway/project.md
+bin/topsailai-data create project--acme--billing --classify projects --description "Billing project notes" --from ./projects/acme/billing/project.md
 ```
 
 Add or replace an individual project note with `put`. When the source already
 exists as a file, always use `--from`:
 
 ```
-bin/topsailai-data put project--qrew--skill-hub overview.md --from ./notes/overview.md
-bin/topsailai-data put project--qrew--skill-hub design/architecture.md --from ./notes/architecture.md
-bin/topsailai-data put project--qrew--skill-hub meetings/2026-07-23.md --from ./notes/2026-07-23.md
+bin/topsailai-data put project--acme--billing overview.md --from ./notes/overview.md
+bin/topsailai-data put project--acme--billing design/architecture.md --from ./notes/architecture.md
+bin/topsailai-data put project--acme--billing meetings/2026-07-23.md --from ./notes/2026-07-23.md
 ```
 
 Inspect the project and read a specific note through the CLI:
 
 ```
-bin/topsailai-data show project--qrew--skill-hub
-bin/topsailai-data get project--qrew--skill-hub design/architecture.md
+bin/topsailai-data show project--acme--billing
+bin/topsailai-data get project--acme--billing design/architecture.md
 ```
 
 In this model:
 
 - One project equals one object ID.
-- Every project object ID follows
-  `project--{workspace-name}--{project-name}` with exactly two hyphens between
-  components.
+- Every project object ID follows `project--{scope}--{topic}`, where `scope` is
+  the workspace name and `topic` is the project name.
 - The classify path can remain simply `projects`; the workspace-scoped object
   ID distinguishes projects and prevents collisions between workspaces.
 - The mandatory `<object>.md` file is the project's index or home page.
@@ -161,6 +154,121 @@ In this model:
 If the request is about general file-system operations outside the
 `topsailai-data` root, or about editing the source code of topsailai-data
 itself, use the appropriate development tools instead of this skill.
+
+## Object naming convention
+
+An object ID is expensive to change: the CLI has no `rename` command, so a new
+name means deleting, purging, and recreating the object.
+
+### Shape
+
+```text
+{kind}--{scope}--{topic}     preferred
+{kind}--{topic}              when the object belongs to no project or host
+```
+
+- `kind` is a single lowercase word from the list below. It must not contain a
+  hyphen, because `--` is the separator.
+- `scope` is the project, workspace, or host the object belongs to.
+- `topic` is a kebab-case description specific enough to be found by `search`.
+- Separate components with exactly two hyphens (`--`). A single hyphen belongs
+  inside a component, never between them.
+
+This is a suggestion, not a validated rule. Prefer the three-part shape whenever
+a scope exists: `scope` is what makes a name searchable by project.
+
+### Kind vocabulary
+
+Suggested kinds, not an enforced list. Add a new kind when nothing fits, and
+prefer an existing kind over inventing a synonym.
+
+| `kind` | Use for | Prefer over |
+|--------|---------|-------------|
+| `note` | Knowledge, analysis, findings, lessons, records | — |
+| `project` | The entry object of one project | — |
+| `runbook` | A repeatable procedure someone executes | `sop`, `playbook`, `operation` |
+| `credential` | Credentials, keys, tokens, connection secrets | — |
+| `config` | Configuration facts: paths, variables, topology | — |
+| `habit` | A personal working habit or preference | — |
+| `idea` | An idea, proposal, or thing worth trying later | — |
+
+`kind` answers *what the object is*, never *who uses it* or *where it runs*.
+An environment or a role belongs in `scope`:
+
+```text
+note--build-host--deb-deploy-steps   correct: a note about a build host
+dev--deb-deploy-steps                wrong: "dev" is not a kind of document
+```
+
+### Choosing a scope
+
+- **Use the product or project name, not a machine name.** A host name stops
+  meaning anything on another machine; a product name survives a move.
+- **Use one spelling per entity.** Two spellings split an object's results in
+  half, and `search` returns only one half.
+
+A host name is a legitimate scope when the object is genuinely about that
+machine. Prefer a role name over the literal host name:
+
+```text
+runbook--build-host--deb-rebuild     readable on any machine
+runbook--<literal-host-name>--...    breaks when the host is renamed
+```
+
+### Examples
+
+```text
+note--acme--ci-webhook-route-change
+note--acme--packaging-split
+runbook--build-host--deb-rebuild-and-redeploy
+credential--git-example-com
+config--acme--environment-topology
+project--acme--billing
+habit--terminal-workflow
+idea--offline-first-sync
+```
+
+An object that belongs to no project or host drops `scope`:
+
+```text
+note--hmac-request-signing-practice
+runbook--query-token-usage
+habit--commit-message-style
+```
+
+### What the validator does and does not enforce
+
+`ValidateObjectName` in `pkg/adapters/local/path.go` rejects an empty name,
+invalid UTF-8, path separators, NUL bytes, control characters, reserved names,
+leading or trailing spaces, and the `.lock`/`.deleted`/`.ceased` suffixes. It
+does **not** check the `{kind}--` shape.
+
+This is therefore a caller-side rule, not a storage invariant. Do not add the
+shape to the validator: objects created before this convention exists would
+become invalid, and `show`, `get`, and `file` would fail on readable data.
+
+### Existing objects are not renamed
+
+The convention governs new objects only. Renaming requires `delete` twice,
+`gc`, and a fresh `create`, which loses `CreatedAt`, resets the time prefix,
+clears the usage counters, and requires re-uploading the payload. When an old
+object is hard to find, add a tag or update its description instead.
+
+### Verify before creating
+
+`create` fails with `object already exists` when the ID is taken, and the local
+adapter cannot hold two objects with the same name at different paths. Check
+first:
+
+```text
+bin/topsailai-data show <candidate-id>
+bin/topsailai-data search <topic> --include-deleted --format json
+```
+
+Use `show` as the primary check, because it resolves an object in any status.
+Plain `search` hides `deleted` and `ceased` objects, and a `deleted` object
+still blocks `create`, so a search without `--include-deleted` can report no
+match for a name that is in fact taken.
 
 ## Object Markdown frontmatter
 
@@ -186,7 +294,7 @@ Example:
 ---
 name: architecture
 description: |
-  High-level architecture decisions for the skill-hub project.
+  High-level architecture decisions for the billing project.
   Use this document to understand service boundaries and data flow.
 ---
 ```
@@ -206,6 +314,13 @@ make build
 
 This compiles the CLI to `bin/topsailai-data`.
 
+The build is **static by default**: the Makefile sets `CGO_ENABLED=0`, so the
+binary links no shared library and runs on any Linux host or inside a minimal
+container image without libc. Verify with `file bin/topsailai-data`, which
+reports `statically linked`, or `ldd bin/topsailai-data`, which reports
+`not a dynamic executable`. A future dependency that genuinely needs cgo can be
+built with `make build CGO_ENABLED=1` without editing the Makefile.
+
 Other useful targets:
 
 ```
@@ -219,7 +334,8 @@ make install
 
 The CLI is invoked through the `bin/topsailai-data` binary. Place or build the binary at `skills/topsailai-data/bin/topsailai-data` (or `bin/topsailai-data` from the project root) before using the skill.
 
-The CLI requires a root directory. Set it through an environment variable or a `.env` file:
+The CLI requires a root directory. Set it through an environment variable or a
+dotenv file:
 
 ```
 export TOPSAILAI_DATA_ROOT=${HOME}/.topsailai/data
@@ -227,6 +343,33 @@ bin/topsailai-data <command> [args]
 ```
 
 If `TOPSAILAI_DATA_ROOT` is not set, the CLI defaults to `${HOME}/.topsailai/data/`.
+
+A setting is resolved from the first source that supplies a non-empty value:
+
+1. the real process environment;
+2. `./.env.local` in the current working directory;
+3. `./.env` in the current working directory;
+4. `<executable dir>/.env.local`;
+5. `<executable dir>/.env`;
+6. `<store root>/.env.local`;
+7. `<store root>/.env`;
+8. the built-in default.
+
+`.env.local` therefore overrides `.env` inside one location, and a process
+environment variable overrides every file. `.env` only fills keys `.env.local`
+does not define. The dotenv files are read from three locations in order: the
+current working directory, the directory holding the running executable after
+symlinks are resolved, and the store root. The first location that defines a key
+wins, so a file beside the binary applies even when the command runs from another
+directory. A parent directory is never searched. The store root is resolved only
+after the first two locations are applied, because either may declare
+`TOPSAILAI_DATA_ROOT`; when no source declares it, the built-in default is used
+as the third location. A missing location is skipped and a directory reached
+twice is read once, so the store-root location contributes only for an existing
+store. Both files are gitignored.
+
+`docs/Environment_Variables.md` is the authoritative reference for every
+variable, its default, and whether the current implementation consumes it.
 
 Invoke without arguments to show usage and available commands:
 
@@ -304,6 +447,15 @@ bin/topsailai-data show hello
 
 ## Commands
 
+Every command that reads or writes the store accepts `-t/--target local|server`
+(default `local`). The flag selects which store the command operates on; the
+`TOPSAILAI_DATA_SERVER_*` environment variables only describe the server. See
+[Pointing the CLI at a remote server](#pointing-the-cli-at-a-remote-server).
+
+`serve`, `push`, `pull`, and `sync` are the exception: they ignore
+`-t/--target` and always operate on the local store, reaching the peer through
+`TOPSAILAI_DATA_SERVER_URL` themselves.
+
 | Command | Usage | Description |
 |---------|-------|-------------|
 | `create` | `create <object> [--classify dir1/dir2/...] [--description <text>] [--tag t1,t2] [--from <file\|archive\|->]` | Create a new object. **Markdown content is required** and must contain the mandatory `<object>.md` file; it can be supplied via `--from` or stdin. **A description is required** and may be provided with `--description` or extracted from the `description` field in the YAML frontmatter of `<object>.md`. If neither source provides a description, the command fails. `--from` accepts a plain file, a tar archive, or `-` for stdin; when omitted, content is read from stdin. If an object with the same name already exists in `ceased` status, the ceased object is purged and the new object is created; `active`, `creating`, and `deleted` objects cause `ErrObjectExists`. |
@@ -316,11 +468,15 @@ bin/topsailai-data show hello
 | `delete` | `delete <id>` | Soft-delete an active object. Marks the object as `deleted` but preserves actual data so it can be recovered. Finalization removes actual data and transitions the object to `ceased`. |
 | `recover` | `recover <id> [--from <archive\|->]` | Restore a `deleted` object back to `active`. The object's actual data must still exist, or be re-supplied with `--from`. Returns an error for `creating`, `active`, or `ceased` objects. |
 | `gc` | `gc [--dry-run] [--status creating\|deleted\|ceased]` | Clean up `creating` objects, finalize `deleted` objects to `ceased`, or remove `ceased` objects. Default `gc` honors `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`. When `--status ceased` is explicitly provided, all ceased objects are removed immediately. |
-| `get` | `get <id> <object-file>` | Read a single actual-data file to stdout. The raw byte stream is preserved, so this works for binary files such as images, videos, and compiled executables. |
+| `get` | `get <id> <object-file>` | Read a single actual-data file to stdout. The second argument is the file name **inside the object**, not a local destination; the command never creates a local file, so redirect stdout to save a copy. The raw byte stream is preserved, so this works for binary files such as images, videos, and compiled executables. |
 | `get-archive` | `get-archive <id>` | Output the object's actual data as a tar archive to stdout. |
 | `put` | `put <id> <dest-file> [--from <file\|->]` | Write a single file into the object's actual data. `<dest-file>` is the name inside the object; `--from` accepts a local file or `-` for stdin; when omitted, content is read from stdin. |
 | `put-archive` | `put-archive <id> <archive\|->` | Replace object actual data from a tar archive. Use `-` to read the archive from stdin. |
 | `file` | `file <subcommand> [arguments] --object <id>` | Read, inspect, and edit files inside one data object. Every subcommand requires `--object <id>`. See the file command group section. |
+| `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server. Server-side operation; see the `topsailai-data-server` skill for its flags, authentication, spaces, and deployment. |
+| `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the remote copy is newer. A repeated push on an unchanged object reports `up to date on remote server` and exits zero. |
+| `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the local copy is newer, mirroring `push`. |
+| `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. The newer side always wins; `--force` applies only when both timestamps are equal. |
 
 ### Command examples
 
@@ -771,11 +927,22 @@ error: create: object already exists: demo
 
 #### Read and write actual data
 
-Read one file to stdout:
+Read one file to stdout. The second argument is the file name **inside the
+object**, not a local destination. The command never creates a local file, so
+redirect stdout when you want a copy on disk:
 
 ```
 bin/topsailai-data get demo demo.md
+bin/topsailai-data get demo demo.md > ./demo-copy.md
 ```
+
+A local path in the second argument is not a destination. A relative path such
+as `./demo-copy.md` is looked up as a file inside the object and fails with
+`object not found: file "./demo-copy.md"`; an absolute path fails with
+`filename must be relative`. When the name happens to match a file inside the
+object, the command succeeds and prints that file, which is not the file you
+meant. Use `file read <path> --object <id>` to read a file inside an object
+without touching stdout.
 
 Write one file into the object. The destination name is relative to the object
 folder, and missing parent folders are created:
@@ -843,6 +1010,18 @@ error: move: object is not active: object demo is deleted
 #### Binary files with `get`
 
 `get` writes the file's raw bytes to stdout without any text conversion, line-ending changes, or truncation. This makes it suitable for binary payloads such as images, videos, compiled executables, compressed archives, or PDFs.
+
+Writing binary content to an interactive terminal is refused instead of printed. When stdout is a terminal, the first 8 KiB are inspected, and a NUL byte or a sequence that is not valid UTF-8 makes the command fail:
+
+```
+bin/topsailai-data get myobj photo.png
+```
+
+```
+error: get: "photo.png" looks like binary data; redirect stdout to a file instead of printing it to the terminal
+```
+
+The guard exists because printing raw bytes corrupts the terminal while the command still reports success. Redirect the output and the bytes pass through untouched.
 
 To save the binary data to a file, redirect stdout directly to a file:
 
@@ -1150,6 +1329,19 @@ the object's payload archive.
 
 ## Environment variables
 
+A setting is resolved from the first source that supplies a non-empty value: the
+real process environment, then `./.env.local`, then `./.env`, then
+`<executable dir>/.env.local`, then `<executable dir>/.env`, then
+`<store root>/.env.local`, then `<store root>/.env`, then the built-in default.
+`.env.local` overrides `.env` inside one location, and `.env` only fills keys
+`.env.local` does not define. The dotenv files are read from three locations in
+order: the current working directory, the directory holding the running
+executable after symlinks are resolved, and the store root. The first location
+that defines a key wins. The store root is resolved only after the first two
+locations are applied, because either may declare `TOPSAILAI_DATA_ROOT`; when no
+source declares it, the built-in default is used as the third location.
+`docs/Environment_Variables.md` is the authoritative reference.
+
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `TOPSAILAI_DATA_ROOT` | no | `${HOME}/.topsailai/data` | Root directory for local storage. |
@@ -1158,13 +1350,25 @@ the object's payload archive.
 | `TOPSAILAI_DATA_READ_LOCK` | no | `0` | Acquire advisory locks on read operations. |
 | `TOPSAILAI_DATA_INCLUDE_DELETED` | no | `false` | Include `deleted`/`ceased` objects in list/search. |
 | `TOPSAILAI_DATA_CEASED_RETENTION_DAYS` | no | `30` | Retention window for ceased metadata. |
-| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Log level. |
+| `TOPSAILAI_DATA_TRACK_STAT` | no | `true` | Set to `0` or `false` to stop updating usage statistics. |
+| `TOPSAILAI_DATA_STAT_FLUSH` | no | `sync` | Accepted values are `sync` and `async`. Validated, but statistics are always written synchronously. |
+| `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Accepted and upper-cased, but not yet applied to the logger, so it has no effect on output. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit for reading a file whose extension is not whitelisted. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override. `*` disables truncation; `!*` forces it. |
+| `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). It only configures the server; `-t/--target server` is what selects it. |
+| `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |
+| `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as the `X-External-User-Id` header by remote clients. Required when the server runs in multi-space mode; without it the server rejects data requests with `400`. |
+
+`TOPSAILAI_DATA_SERVER_ADDR` and `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` are
+**server** settings and are documented in the `topsailai-data-server` skill.
 
 Variables prefixed with `TOPSAILAI_DATA_ADAPTER_` are passed to adapter factories as adapter-specific settings.
 
-Example `.env`:
+Boolean values accept `1`, `true`, `yes`, and `on` as true; every other value,
+including a misspelled one, is false and is not reported as an error.
+
+Example dotenv file. Save it as `.env.local` to override a shared `.env`, or
+export the same names in the process environment to override both files:
 
 ```
 TOPSAILAI_DATA_ROOT=./data
@@ -1174,9 +1378,400 @@ TOPSAILAI_DATA_INCLUDE_DELETED=false
 TOPSAILAI_DATA_CEASED_RETENTION_DAYS=30
 ```
 
+## Remote server and sync
+
+The same binary can act as a server or as a client of another store.
+
+### The server is documented separately
+
+Starting, configuring, deploying, and operating the server is **not** covered
+here. The `topsailai-data-server` skill owns that subject: the `serve` flags,
+the fail-closed token, the space header, the body limit, the container image,
+health checks, and the operational failure table.
+
+This skill covers the **client** side only: how to point the CLI at a server
+that is already running, and how to move objects between the local store and
+that server.
+
+### Pointing the CLI at a remote server
+
+Configuring the server environment only *describes* the server; it does not
+select it. Every command defaults to the local store, and `-t/--target server`
+is what makes it operate on the remote server:
+
+```
+export TOPSAILAI_DATA_SERVER_URL=http://127.0.0.1:8080
+export TOPSAILAI_DATA_SERVER_TOKEN=my-secret-token
+export TOPSAILAI_DATA_SERVER_USER_ID=alice
+
+bin/topsailai-data list                       # local store
+bin/topsailai-data -t server list             # remote server
+bin/topsailai-data --target server show demo  # remote server
+```
+
+`-t/--target` accepts `local` or `server` and defaults to `local`. It may
+appear before or after the subcommand, and both `-t server` and `-t=server`
+forms work. Selecting `server` without `TOPSAILAI_DATA_SERVER_URL` is an error
+rather than a silent fallback, so a command that believes it writes to the
+server never writes locally.
+
+Lifecycle reads work the same way on a server target. `list --include-deleted`,
+`search --include-deleted`, `show <id>`, and `gc --status deleted` all reach a
+`deleted` or `ceased` record over HTTP, so `recover` and finalization are
+available remotely as well as locally:
+
+```
+bin/topsailai-data -t server list --include-deleted
+bin/topsailai-data -t server show demo
+bin/topsailai-data -t server gc --dry-run --status deleted
+```
+
+`gc --status deleted` enumerates candidates through `GET /api/v1/deleted` rather
+than filtering a page of `list`, so a large store cannot hide a deleted record
+behind the default `limit` of 1000.
+
+The help output documents both the global option and the environment-variable
+precedence order, so `bin/topsailai-data` with no arguments is enough to
+discover them:
+
+```
+bin/topsailai-data
+```
+
+```
+Global options:
+  -t, --target <local|server>  store to operate on (default: local)
+                               ...
+
+Environment variable precedence (highest first):
+  1. the real process environment
+  2. ./.env.local                  current working directory
+  3. ./.env                        current working directory
+  4. <executable dir>/.env.local   directory of the running binary
+  5. <executable dir>/.env         directory of the running binary
+  6. <store root>/.env.local       TOPSAILAI_DATA_ROOT
+  7. <store root>/.env             TOPSAILAI_DATA_ROOT
+  8. built-in defaults
+```
+
+Every command help repeats the global option, so the flag is discoverable from
+the command a reader is already looking at:
+
+```
+bin/topsailai-data list -h
+```
+
+```
+Usage: topsailai-data list [--tag tag1,tag2] [--include-deleted] ...
+
+Global options:
+  -t, --target <local|server>  which store to operate on (default: local)
+                               local   the local store under TOPSAILAI_DATA_ROOT
+                               server  the server named by TOPSAILAI_DATA_SERVER_URL
+                               Also accepted as -t=server and --target=server, and
+                               before or after the command name.
+```
+
+The `file` group repeats it too, in both the group usage and each subcommand
+help:
+
+```
+bin/topsailai-data file read -h
+```
+
+```
+Usage: topsailai-data file read <file_path> --object <id> [--seek n] [--size n]
+
+Global options:
+  -t, --target <local|server>  which store to operate on (default: local)
+                               ...
+```
+
+`serve`, `push`, `pull`, and `sync` always use the local store, so their help
+says so instead of advertising the flag. Each of them also prints a behaviour
+block, because a usage line cannot express what a transfer moves or what
+`--force` overrides:
+
+```
+bin/topsailai-data pull -h
+```
+
+```
+Usage: topsailai-data pull <id> [--force] [--dry-run]
+Copy one object from the server named by TOPSAILAI_DATA_SERVER_URL into
+the local store.
+
+What is transferred:
+  the whole payload archive, the description, the tags, and the
+  classify path.
+
+What is NOT transferred:
+  the usage statistics and CreatedAt. The local copy is created at
+  transfer time, so its time prefix differs from the remote one, but
+  the classify directories are preserved. When the object already
+  exists locally the pull updates it in place and its path is kept.
+
+Conflict rule:
+  the pull happens only when the remote copy is newer than the local one.
+  When the local copy is newer the pull is refused with
+  "local is newer than remote"; --force overrides that refusal and
+  overwrites the newer local copy with the remote one.
+  When both timestamps are exactly equal the pull is skipped with
+  "object <id> is up to date locally" and exits 0; --force pulls
+  anyway.
+  The destination receives the source UpdatedAt, so an immediate second
+  pull on an unchanged object is a no-op rather than a refusal.
+
+Scope:
+  exactly one object id per call; there is no bulk mode and no --all.
+  The payload archive, the description, and the tags are written in
+  sequence, so a failure part-way leaves a partial update rather than
+  rolling back.
+
+--dry-run prints the decision without changing either side.
+
+This command always uses the local store; -t/--target has no effect.
+```
+
+`push -h` and `sync -h` follow the same shape. `push` states that it fails
+when the remote copy is newer, `pull` states the mirror-image refusal, and
+`sync` states that the newer side always wins and `--force` applies only when
+both timestamps are equal.
+
+`TOPSAILAI_DATA_SERVER_USER_ID` is **required** when the server runs in
+multi-space mode. The CLI sends it as the `X-External-User-Id` header, and the
+server routes the request to that user's isolated space
+(`{ROOT}/spaces/{user-id}/`). Without it the server rejects data requests with
+`400`. The space id must match `[a-z0-9._-]{1,128}` with no `..` and no path
+separators. The token and the space id are unrelated: the token is the global
+admission gate, the space id selects which space you operate on.
+
+`serve`, `push`, `pull`, and `sync` always operate on the local store
+regardless of `-t/--target`; they reach the peer through
+`TOPSAILAI_DATA_SERVER_URL` themselves.
+
+### push, pull, sync
+
+`push <id>` uploads a local object to the remote server. `pull <id>`
+downloads one. `sync <id>` compares `UpdatedAt` on both sides and pushes or
+pulls whichever side is newer.
+
+```
+bin/topsailai-data push my-note
+bin/topsailai-data pull my-note
+bin/topsailai-data sync my-note
+```
+
+Flags:
+
+- `--dry-run` reports what would happen without writing anything.
+- `--force` overrides the "nothing to do" decision of that command. It never
+  makes the older side win a timestamp comparison for `sync`.
+
+Conflict behaviour is symmetric: neither direction silently discards the newer
+side.
+
+| Command | When the other side is newer | `--force` |
+|---------|------------------------------|-----------|
+| `push` | **Fails** with `remote is newer than local for object <id>; use --force to override` | Pushes anyway, overwriting the newer remote copy |
+| `pull` | **Fails** with `local is newer than remote for object <id>; use --force to override` | Pulls anyway, overwriting the newer local copy |
+| `sync` | The newer side always wins, regardless of `--force` | Applies only when both timestamps are exactly equal, where it pushes local to remote |
+
+When both timestamps are exactly equal, all three commands skip the transfer
+and exit `0`, but they print different lines:
+
+| Command | Equal timestamps, no `--force` | Equal timestamps, `--force` |
+|---------|--------------------------------|-----------------------------|
+| `push` | `object <id> is up to date on remote server`, nothing written | Pushes |
+| `pull` | `object <id> is up to date locally`, nothing written | Pulls |
+| `sync` | `object <id> is already synchronized`, nothing written | Pushes local to remote |
+
+A skipped transfer is not an error, so a script that checks only the exit code
+cannot tell a real transfer from a skipped one; compare the printed line or the
+object's `UpdatedAt` instead.
+
+Timestamp ownership: the transfer publishes the **source** `UpdatedAt` on the
+destination instead of stamping it with the destination clock. Both sides
+therefore compare equal immediately after a transfer, so a second `push`,
+`pull`, or `sync` on an unchanged object is a no-op rather than a refusal or a
+reversal. `sync` is idempotent: repeating it converges instead of oscillating.
+
+### What a transfer moves
+
+`push`, `pull`, and `sync` move the **whole payload archive**, the description,
+the tags, and the classify path. A local object holding `data.bin` and
+`notes/a.md` arrives on the server with both files intact.
+
+Two things are deliberately not carried:
+
+- **The usage statistics.** They describe how one store was used, so copying
+  them would attribute another store's reads to this one.
+- **`CreatedAt`.** The destination copy is created at transfer time, so its
+  time prefix differs from the source one. A local object at
+  `2026/1209/1546/work/2026/x` becomes `2026/1209/0746/work/2026/x` on the
+  server: the time prefix is new, the classify directories are preserved.
+
+A copy that already exists on the destination side is updated in place, so its
+path is kept unchanged.
+
+`--force` does not delete anything on the other side. A push replaces the
+payload archive, the description, and the tags, and a remote-only file that the
+archive does not contain is removed by the archive replacement, so verify the
+remote folder tree with `-t server show <id>` when the payload matters.
+
+The transfer is not a transaction. The payload archive, the description, and
+the tags are written in sequence, so a failure part-way leaves a partial update
+rather than rolling back.
+
+### One-sided objects
+
+`sync` handles an object that exists on only one side: it copies it to the
+other side instead of comparing timestamps. `push` and `pull` do not; they
+require the object to exist on the side they read from.
+
+```
+bin/topsailai-data sync my-note     # object exists only locally -> pushes it
+bin/topsailai-data sync my-note     # object exists only remotely -> pulls it
+```
+
+`--dry-run` reports the one-sided decision without writing anything:
+
+```
+bin/topsailai-data push my-note --dry-run   # would push object my-note to remote server (new object)
+bin/topsailai-data pull my-note --dry-run   # would pull object my-note from remote server (new object)
+bin/topsailai-data sync my-note --dry-run   # would push object my-note to remote server (new object)
+```
+
+When the object exists on neither side, `sync` fails instead of creating
+anything:
+
+```
+bin/topsailai-data sync nosuchobject
+```
+
+```
+error: sync: object not found on local or remote: metadata for "nosuchobject": object not found
+```
+
+### One object at a time
+
+Every transfer command takes exactly one object id. There is no bulk mode and
+no `--all` flag:
+
+```
+bin/topsailai-data push a b
+```
+
+```
+error: push: expected at most 1 argument(s), got 2
+```
+
+```
+bin/topsailai-data push
+```
+
+```
+error: push: expected at least 1 argument(s), got 0
+```
+
+To move many objects, loop over `list --format json` yourself. A loop is
+sequential and stops at the first failure, so check each exit code.
+
+### What a transfer does not carry
+
+Besides the payload and the classify path, two more fields stay behind:
+
+- **Usage statistics are not transferred.** The destination starts its own
+  counters, so `stat` on the two sides reports different `read_count` and
+  `write_count` for the same object.
+- **`CreatedAt` is not preserved.** The destination object is created at
+  transfer time, so its `CreatedAt` is the transfer time, not the original
+  creation time. Because the time path is derived from `CreatedAt`, this is
+  the same reason the time prefix changes.
+
+### A transfer is not a transaction
+
+A transfer writes three things in sequence: the marker file, then the
+description, then the tags. Each write is individually atomic, but the three
+are not one transaction. A failure part-way leaves the destination with the
+new marker file and the old description or tags, and the command reports the
+error without rolling back.
+
+Tag reconciliation is also not atomic: it removes the tags that should
+disappear one by one, then adds the missing ones one by one, so a failure in
+the middle leaves a partial tag set.
+
+Because the successful marker write already bumped the destination
+`UpdatedAt`, a plain re-run is then refused as "remote is newer" (for `push`)
+or skipped as "up to date locally" (for `pull`). Re-run with `--force` after
+fixing the cause.
+
+### Lifecycle interaction
+
+`push`, `pull`, and `sync` read the other side with `includeDeleted` off, so a
+`deleted` or `ceased` object is invisible to them. The resulting errors are
+confusing because they name a different cause than the real one:
+
+| Situation | Command | Result |
+|-----------|---------|--------|
+| Local object is `deleted` | `push` | `error: push: get local object: object not found: <id>`, exit 1 |
+| Local object is `deleted` | `pull` | `error: pull: create local object: destination "..." is not empty: object already exists`, exit 1 |
+| Remote object is `deleted` | `push` | `error: push: create remote object: HTTP 409 Conflict: object already exists: <id>`, exit 1 |
+| Remote object is `deleted` | `pull` | `error: pull: get remote object: object not found: object not found: <id>`, exit 1 |
+| Remote object is `deleted` | `sync` | same `409 Conflict` as `push`, exit 1 |
+
+The `409` and the "not empty" message mean "a record exists but is not visible
+to this command", not "the path is occupied by a stranger". Recover the object
+on that side first (`recover <id>`), or purge it (`delete <id>` twice, then
+`gc --status ceased`), and retry. A `ceased` object does not block a push,
+because creation purges a ceased record of the same name.
+
+### `--dry-run` does not bypass the conflict check
+
+`--dry-run` suppresses the write, not the decision. When the decision is an
+error, the dry run reports the same error and exits non-zero:
+
+```
+bin/topsailai-data push my-note --dry-run
+```
+
+```
+error: push: remote is newer than local for object my-note; use --force to override
+```
+
+`pull --dry-run` in the same state prints `object my-note is up to date
+locally` and exits `0`, because a skipped pull is not an error. A dry run
+therefore cannot be used to preview a push that the real command would refuse.
+
+### Errors
+
+- Remote not configured: `pull` and `sync` fail immediately with `remote server
+  not configured (set TOPSAILAI_DATA_SERVER_URL)` when the variable is unset in
+  the process environment and in every dotenv location. `push` reads the local
+  object first, so a missing local object reports `push: get local object:
+  metadata for "<id>": object not found` instead, and only an existing local
+  object reaches the `remote server not configured` error.
+- Wrong or missing token: the server answers `401 Unauthorized` with `invalid
+  token` or `missing authorization header`, and the command fails.
+- Missing or invalid `X-External-User-Id`: the server answers `400 Bad
+  Request: a valid x-external-user-id header is required`. Set
+  `TOPSAILAI_DATA_SERVER_USER_ID` to a space id matching `[a-z0-9._-]{1,128}`.
+- Unknown object on the remote: `404`, reported as `object not found`.
+- Unreachable server: the command fails with the underlying dial error, for
+  example `dial tcp 127.0.0.1:1: connect: connection refused`.
+- Object in a non-visible lifecycle state: see the lifecycle table above.
+
+### Container deployment
+
+Container deployment of the server is documented in the `topsailai-data-server`
+skill. A client only needs the container's address and token, which are set
+through `TOPSAILAI_DATA_SERVER_URL` and `TOPSAILAI_DATA_SERVER_TOKEN` exactly as
+for any other remote server.
+
 ## Notes and common pitfalls
 
 - **Object ID equals object name** in the local adapter. Two objects with the same name cannot exist at different paths.
+- **An object ID is expensive to rename.** There is no `rename` command, so a new name means deleting, purging, and recreating the object. Follow [Object naming convention](#object-naming-convention) before the first `create`.
 - **Always create through the CLI** rather than manually creating folders, so metadata and the mandatory `.md` marker are written consistently.
 - **Creating over a ceased object** purges the ceased object (metadata and actual data) and creates the new object with the same name. Creating over `active`, `creating`, or `deleted` objects still returns `ErrObjectExists`.
 - **Tar archives** are extracted into the object folder. Symbolic links inside tar archives are rejected to prevent directory traversal.
@@ -1239,7 +1834,7 @@ mode: a file command without `--object` is rejected.
 
 ### Examples
 
-Most examples below use one object id, `project--qrew--skill-hub`; the folder
+Most examples below use one object id, `project--acme--billing`; the folder
 examples use a second object, `demo`, so their output stays short. Every example
 was run against a real store, and the output is copied from the actual command
 output.
@@ -1247,7 +1842,7 @@ output.
 #### Read a whole file
 
 ```
-bin/topsailai-data file read notes/design.md --object project--qrew--skill-hub
+bin/topsailai-data file read notes/design.md --object project--acme--billing
 ```
 
 ```text
@@ -1267,8 +1862,8 @@ line eight
 of the file, and `--size -1` reads to the end.
 
 ```
-bin/topsailai-data file read logs/big.log --object project--qrew--skill-hub --seek 0 --size 10
-bin/topsailai-data file read logs/big.log --object project--qrew--skill-hub --seek -5
+bin/topsailai-data file read logs/big.log --object project--acme--billing --seek 0 --size 10
+bin/topsailai-data file read logs/big.log --object project--acme--billing --seek -5
 ```
 
 ```text
@@ -1282,7 +1877,7 @@ Rows are printed as `{line_number}-{content}`. `--end 0` reads only `--start`,
 and `--end -1` reads through the end of the file.
 
 ```
-bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill-hub --start 3 --end 5
+bin/topsailai-data file read-lines notes/design.md --object project--acme--billing --start 3 --end 5
 ```
 
 ```text
@@ -1296,7 +1891,7 @@ bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill
 The target line is marked `:` and context lines `-`.
 
 ```
-bin/topsailai-data file read-around notes/design.md 5 --object project--qrew--skill-hub --context 1
+bin/topsailai-data file read-around notes/design.md 5 --object project--acme--billing --context 1
 ```
 
 ```text
@@ -1311,7 +1906,7 @@ bin/topsailai-data file read-around notes/design.md 5 --object project--qrew--sk
 `--case-sensitive` is passed.
 
 ```
-bin/topsailai-data file read-context notes/design.md "line (four|six)" --object project--qrew--skill-hub --context 1
+bin/topsailai-data file read-context notes/design.md "line (four|six)" --object project--acme--billing --context 1
 ```
 
 ```text
@@ -1328,7 +1923,7 @@ bin/topsailai-data file read-context notes/design.md "line (four|six)" --object 
 recorded as an `Error: ...` value instead of failing the whole command.
 
 ```
-bin/topsailai-data file read-files notes/design.md notes/2026/AGENTS.md --object project--qrew--skill-hub --format json
+bin/topsailai-data file read-files notes/design.md notes/2026/AGENTS.md --object project--acme--billing --format json
 ```
 
 ```json
@@ -1344,8 +1939,8 @@ bin/topsailai-data file read-files notes/design.md notes/2026/AGENTS.md --object
 standard input is used when neither is given. A whole-file write prints `OK`.
 
 ```
-bin/topsailai-data file write notes/new.md --object project--qrew--skill-hub --content "# Title"
-bin/topsailai-data file write notes/design.md --object project--qrew--skill-hub --from ./draft.md
+bin/topsailai-data file write notes/new.md --object project--acme--billing --content "# Title"
+bin/topsailai-data file write notes/design.md --object project--acme--billing --from ./draft.md
 ```
 
 ```text
@@ -1359,8 +1954,8 @@ OK
 overwriting. A seek past the end of the file appends.
 
 ```
-bin/topsailai-data file write notes/pos.txt --object project--qrew--skill-hub --seek 3 --content "ABC"
-bin/topsailai-data file write notes/pos.txt --object project--qrew--skill-hub --seek 3 --insert --content "XY"
+bin/topsailai-data file write notes/pos.txt --object project--acme--billing --seek 3 --content "ABC"
+bin/topsailai-data file write notes/pos.txt --object project--acme--billing --seek 3 --insert --content "XY"
 ```
 
 Starting from `0123456789`, the first command produces `012ABC6789` and the
@@ -1371,8 +1966,8 @@ second produces `012XYABC6789`.
 `append` creates the file when it does not exist yet.
 
 ```
-bin/topsailai-data file append notes/log.md --object project--qrew--skill-hub --content "one more line"
-bin/topsailai-data file append notes/new-log.md --object project--qrew--skill-hub --content "first line"
+bin/topsailai-data file append notes/log.md --object project--acme--billing --content "one more line"
+bin/topsailai-data file append notes/new-log.md --object project--acme--billing --content "first line"
 ```
 
 ```text
@@ -1386,7 +1981,7 @@ OK
 already changed when the diff is printed.
 
 ```
-bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--qrew--skill-hub --end 5 --content "line four replaced"
+bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--acme--billing --end 5 --content "line four replaced"
 ```
 
 ```text
@@ -1409,7 +2004,7 @@ bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--qrew
 Passing an empty `--content ""` deletes the addressed range:
 
 ```
-bin/topsailai-data file overwrite-lines notes/small.md 2 --object project--qrew--skill-hub --content ""
+bin/topsailai-data file overwrite-lines notes/small.md 2 --object project--acme--billing --content ""
 ```
 
 Starting from `alpha`, `beta`, `gamma`, the result is `alpha`, `gamma`.
@@ -1420,8 +2015,8 @@ Starting from `alpha`, `beta`, `gamma`, the result is `alpha`, `gamma`.
 inserts before it.
 
 ```
-bin/topsailai-data file insert notes/design.md 2 --object project--qrew--skill-hub --content "inserted after two"
-bin/topsailai-data file insert notes/small.md 1 --object project--qrew--skill-hub --before --content "header"
+bin/topsailai-data file insert notes/design.md 2 --object project--acme--billing --content "inserted after two"
+bin/topsailai-data file insert notes/small.md 1 --object project--acme--billing --before --content "header"
 ```
 
 ```text
@@ -1441,7 +2036,7 @@ bin/topsailai-data file insert notes/small.md 1 --object project--qrew--skill-hu
 `exists` requires `name=path` pairs and accepts files and folders alike.
 
 ```
-bin/topsailai-data file exists design=notes/design.md missing=notes/nope.md dir=notes/2026 --object project--qrew--skill-hub
+bin/topsailai-data file exists design=notes/design.md missing=notes/nope.md dir=notes/2026 --object project--acme--billing
 ```
 
 ```text
@@ -1453,7 +2048,7 @@ missing: false
 #### Create folders
 
 ```
-bin/topsailai-data file mkdirs notes/2026 --object project--qrew--skill-hub
+bin/topsailai-data file mkdirs notes/2026 --object project--acme--billing
 ```
 
 ```text
@@ -1463,13 +2058,13 @@ OK
 #### List folders
 
 ```
-bin/topsailai-data file list-dirs . notes notes/2026 --object project--qrew--skill-hub
+bin/topsailai-data file list-dirs . notes notes/2026 --object project--acme--billing
 ```
 
 ```text
 .:
     - notes
-    - project--qrew--skill-hub.md
+    - project--acme--billing.md
 notes:
     - "2026"
     - AGENTS.md
@@ -1481,7 +2076,7 @@ notes/2026:
 #### Report a file size
 
 ```
-bin/topsailai-data file size notes/design.md --object project--qrew--skill-hub
+bin/topsailai-data file size notes/design.md --object project--acme--billing
 ```
 
 ```text
@@ -1494,7 +2089,7 @@ bin/topsailai-data file size notes/design.md --object project--qrew--skill-hub
 a file without exporting and re-importing the whole payload.
 
 ```
-bin/topsailai-data file delete notes/old.md --object project--qrew--skill-hub
+bin/topsailai-data file delete notes/old.md --object project--acme--billing
 ```
 
 ```text
@@ -1517,7 +2112,7 @@ Parent folders that become empty are removed up to, but never including, the
 object folder. A folder that still holds another file is kept.
 
 ```
-bin/topsailai-data file delete demo.md --object project--qrew--skill-hub
+bin/topsailai-data file delete demo.md --object project--acme--billing
 ```
 
 ```text
@@ -1525,7 +2120,7 @@ error: file delete: delete file: invalid argument: "demo.md" marks the object bo
 ```
 
 ```
-bin/topsailai-data file delete notes --object project--qrew--skill-hub
+bin/topsailai-data file delete notes --object project--acme--billing
 ```
 
 ```text
@@ -1533,7 +2128,7 @@ error: file delete: delete file: invalid argument: "notes" is a folder, only fil
 ```
 
 ```
-bin/topsailai-data file delete . --object project--qrew--skill-hub
+bin/topsailai-data file delete . --object project--acme--billing
 ```
 
 ```text
@@ -1546,9 +2141,9 @@ The `file` group exists so a small edit does not need a full round trip. Read
 the region, edit it, and confirm the result:
 
 ```
-bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill-hub --start 1 --end 5
-bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--qrew--skill-hub --content "line four replaced"
-bin/topsailai-data file read-lines notes/design.md --object project--qrew--skill-hub --start 1 --end 5
+bin/topsailai-data file read-lines notes/design.md --object project--acme--billing --start 1 --end 5
+bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--acme--billing --content "line four replaced"
+bin/topsailai-data file read-lines notes/design.md --object project--acme--billing --start 1 --end 5
 ```
 
 Re-read after every `overwrite-lines` or `insert` call, because the line numbers
@@ -1560,8 +2155,8 @@ Use `file` for reading and editing inside an object, and `get`/`put` when the
 whole file must leave or enter the store as a stream:
 
 ```
-bin/topsailai-data get project--qrew--skill-hub notes/design.md > ./design.md
-bin/topsailai-data put project--qrew--skill-hub notes/design.md --from ./design.md
+bin/topsailai-data get project--acme--billing notes/design.md > ./design.md
+bin/topsailai-data put project--acme--billing notes/design.md --from ./design.md
 ```
 
 `get` preserves raw bytes, so it is the right choice for binary files. `file
@@ -1636,16 +2231,16 @@ The four content-writing subcommands (`write`, `append`, `overwrite-lines`,
 is given. Piping content is therefore enough; no extra flag is required.
 
 ```
-printf 'piped content\n' | bin/topsailai-data file write notes/from-stdin.md --object project--qrew--skill-hub
-printf 'one more line\n' | bin/topsailai-data file append notes/log.md --object project--qrew--skill-hub
-printf 'TWO\n' | bin/topsailai-data file overwrite-lines notes/design.md 2 --object project--qrew--skill-hub
-printf 'inserted\n' | bin/topsailai-data file insert notes/design.md 5 --object project--qrew--skill-hub
+printf 'piped content\n' | bin/topsailai-data file write notes/from-stdin.md --object project--acme--billing
+printf 'one more line\n' | bin/topsailai-data file append notes/log.md --object project--acme--billing
+printf 'TWO\n' | bin/topsailai-data file overwrite-lines notes/design.md 2 --object project--acme--billing
+printf 'inserted\n' | bin/topsailai-data file insert notes/design.md 5 --object project--acme--billing
 ```
 
 The explicit `--from -` form keeps working and is equivalent:
 
 ```
-printf 'dash content\n' | bin/topsailai-data file write notes/from-dash.md --object project--qrew--skill-hub --from -
+printf 'dash content\n' | bin/topsailai-data file write notes/from-dash.md --object project--acme--billing --from -
 ```
 
 Content sources are resolved in this order:
@@ -1705,9 +2300,9 @@ waiting, so an interactive invocation never hangs.
 and does not recurse, so each deeper level must be named explicitly:
 
 ```
-bin/topsailai-data file list-dirs . --object project--qrew--skill-hub
-bin/topsailai-data file list-dirs notes --object project--qrew--skill-hub
-bin/topsailai-data file list-dirs notes/archive --object project--qrew--skill-hub
+bin/topsailai-data file list-dirs . --object project--acme--billing
+bin/topsailai-data file list-dirs notes --object project--acme--billing
+bin/topsailai-data file list-dirs notes/archive --object project--acme--billing
 ```
 
 Real output for the first two commands:
@@ -1715,7 +2310,7 @@ Real output for the first two commands:
 ```text
 .:
     - notes
-    - project--qrew--skill-hub.md
+    - project--acme--billing.md
 notes:
     - "2026"
     - AGENTS.md

@@ -141,8 +141,71 @@ run_cfg_05() {
     ( cd "${base}/cwd" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${ML_HOME}" LANG=C.UTF-8 \
         "${ML_BIN}" list > "${out}-dotenv.stdout" 2> "${out}-dotenv.stderr" ) || code=$?
     ml_expect "dotenv-only run succeeds" "0" "${code}"
-    ml_expect_file ".env supplies the root when env is empty" "${dotenv_root}/topsailai_data.json" file
-    ml_note "loader fills .env first and only then missing .env.local keys; .env.local does not override .env"
+    ml_expect_file ".env.local supplies the root when env is empty" "${local_root}/topsailai_data.json" file
+    ml_expect_file ".env does not override .env.local" "${dotenv_root}/topsailai_data.json" absent
+    ml_note "loader applies .env.local first and only then fills keys .env.local does not define; .env.local overrides .env"
+
+    # Executable-directory fallback. The binary is copied into an isolated
+    # directory so the dotenv files beside it cannot leak into other cases.
+    local exe_dir="${base}/exe"
+    local exe_bin="${exe_dir}/topsailai-data"
+    local exe_root="${base}/from-exe"
+    local exe_local_root="${base}/from-exe-local"
+    local empty_cwd="${base}/cwd-empty"
+    mkdir -p "${exe_dir}" "${empty_cwd}"
+    cp "${ML_BIN}" "${exe_bin}"
+    chmod +x "${exe_bin}"
+    printf 'TOPSAILAI_DATA_ROOT=%s\n' "${exe_root}" > "${exe_dir}/.env"
+    printf 'TOPSAILAI_DATA_ROOT=%s\n' "${exe_local_root}" > "${exe_dir}/.env.local"
+    code=0
+    ( cd "${empty_cwd}" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${ML_HOME}" LANG=C.UTF-8 \
+        "${exe_bin}" list > "${out}-exe.stdout" 2> "${out}-exe.stderr" ) || code=$?
+    ml_expect "executable-directory fallback run succeeds" "0" "${code}"
+    ml_expect_file "executable directory supplies the root when cwd has no dotenv" \
+        "${exe_local_root}/topsailai_data.json" file
+    ml_expect_file "executable-directory .env does not override its .env.local" \
+        "${exe_root}/topsailai_data.json" absent
+    # A second executable directory with a never-initialized root proves that a
+    # working-directory dotenv wins: the executable-directory root must stay
+    # absent because the key was already supplied by the working directory.
+    local exe2_dir="${base}/exe2"
+    local exe2_bin="${exe2_dir}/topsailai-data"
+    local exe2_root="${base}/from-exe2"
+    mkdir -p "${exe2_dir}"
+    cp "${ML_BIN}" "${exe2_bin}"
+    chmod +x "${exe2_bin}"
+    printf 'TOPSAILAI_DATA_ROOT=%s\n' "${exe2_root}" > "${exe2_dir}/.env"
+    code=0
+    ( cd "${base}/cwd" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${ML_HOME}" LANG=C.UTF-8 \
+        "${exe2_bin}" list > "${out}-cwd-wins.stdout" 2> "${out}-cwd-wins.stderr" ) || code=$?
+    ml_expect "cwd-precedence run succeeds" "0" "${code}"
+    ml_expect_file "working directory wins over the executable directory" \
+        "${local_root}/topsailai_data.json" file
+    ml_expect_file "executable-directory root unused when cwd defines the key" \
+        "${exe2_root}/topsailai_data.json" absent
+    ml_note "dotenv locations are applied in order cwd, executable directory, store root; the first location defining a key wins"
+
+    # Store-root fallback. The root must exist before it can carry dotenv
+    # files, because a nonempty root without a layout marker is refused.
+    local root_dir="${base}/from-root"
+    code=0
+    ( cd "${empty_cwd}" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${ML_HOME}" LANG=C.UTF-8 \
+        TOPSAILAI_DATA_ROOT="${root_dir}" "${exe_bin}" list > "${out}-root-init.stdout" 2> "${out}-root-init.stderr" ) || code=$?
+    ml_expect "store-root fixture initializes" "0" "${code}"
+    ml_expect_file "store-root fixture has a layout marker" "${root_dir}/topsailai_data.json" file
+    printf 'TOPSAILAI_DATA_FILE_MAX_BYTES=0\n' > "${root_dir}/.env"
+    code=0
+    ( cd "${empty_cwd}" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${ML_HOME}" LANG=C.UTF-8 \
+        TOPSAILAI_DATA_ROOT="${root_dir}" "${exe_bin}" list > "${out}-root-bad.stdout" 2> "${out}-root-bad.stderr" ) || code=$?
+    ml_expect "store-root dotenv is applied" "1" "${code}"
+    ml_expect_contains "store-root dotenv rejection is reported" \
+        "${out}-root-bad.stderr" "invalid TOPSAILAI_DATA_FILE_MAX_BYTES"
+    printf 'TOPSAILAI_DATA_FILE_MAX_BYTES=777\n' > "${root_dir}/.env"
+    code=0
+    ( cd "${empty_cwd}" && env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="${ML_HOME}" LANG=C.UTF-8 \
+        TOPSAILAI_DATA_ROOT="${root_dir}" "${exe_bin}" list > "${out}-root-ok.stdout" 2> "${out}-root-ok.stderr" ) || code=$?
+    ml_expect "store-root dotenv with a valid value succeeds" "0" "${code}"
+    ml_note "store root is resolved after cwd and the executable directory, so either may declare TOPSAILAI_DATA_ROOT and select the third location"
     end_case
 }
 

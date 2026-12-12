@@ -22,8 +22,9 @@ Live means real subprocesses and filesystem rather than mocked APIs. Repeatable 
 | D | [Lifecycle and recovery](lifecycle-recovery.md) | Complete state matrix, recover, GC and old-store recovery rehearsal |
 | E | [Statistics and concurrency](statistics-concurrency.md) | Counters, ranking, lock custody and independent CLI processes |
 | F | [Safety, scale and live acceptance](safety-scale-live.md) | Failures, containment, realistic scale, installed skill and existing-store acceptance |
+| G | [Remote server and sync](remote-server-sync.md) | HTTP server startup, push/pull/sync, authentication, error paths, round-trip verification |
 
-Run A→B→C→D→E→F after relevant unit/integration behavior is stable. Stop dependent progression on failure; inspect saved output, record an issue and repair/rerun the failed check plus related regressions. Do not rerun blindly or claim independent acceptance when author and executor are the same agent.
+Run A→B→C→D→E→F→G after relevant unit/integration behavior is stable. Stop dependent progression on failure; inspect saved output, record an issue and repair/rerun the failed check plus related regressions. Do not rerun blindly or claim independent acceptance when author and executor are the same agent.
 
 ## Environment and safety contract
 

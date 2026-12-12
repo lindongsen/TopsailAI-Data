@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
@@ -156,11 +157,12 @@ func TestFileCommandRecordsStatistics(t *testing.T) {
 // objectStatOf loads the usage statistics of one object.
 func objectStatOf(t *testing.T, ctx context.Context, mgr *manager.Manager, id string) *models.ObjectStat {
 	t.Helper()
+	b := backend.NewLocalBackend(mgr)
 	obj, err := mgr.GetObject(ctx, models.ObjectID(id), false)
 	if err != nil {
 		t.Fatalf("get object %s: %v", id, err)
 	}
-	stat, err := readObjectStat(mgr, obj)
+	stat, err := readObjectStat(ctx, b, obj)
 	if err != nil {
 		t.Fatalf("read stat for %s: %v", id, err)
 	}

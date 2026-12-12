@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/config"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 )
@@ -126,7 +127,8 @@ func TestRunCLIError(t *testing.T) {
 			}, nil
 		},
 		newManager: manager.New,
-		runCLI:     func(context.Context, *manager.Manager, []string) error { return wantErr },
+		newBackend: backend.NewLocalBackend,
+		runCLI:     func(context.Context, backend.Backend, []string) error { return wantErr },
 	}
 
 	stderr := captureStderr(t, func() {

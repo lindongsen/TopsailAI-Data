@@ -12,15 +12,18 @@ programming_language: go
 
 ## Result summary
 
-113 cases were executed against the real compiled CLI: **111 PASS, 2 BLOCKED,
-0 FAIL**.
+137 cases were executed against the real compiled CLI: **135 PASS, 2 BLOCKED, 0 FAIL**.
 
-Every number in this report is counted from the `results.jsonl` file of the
-named run directory. A BLOCKED case is never counted as PASS.
+Every number in this report is counted from the `results.jsonl` produced by
+the named run. That file is a temporary run artifact and, per the project's
+temporary-file rule, is removed when the run ends, so the run-directory
+paths in the table below are retained only as run identifiers and are no
+longer readable; the counts in this report are the durable record. A
+BLOCKED case is never counted as PASS.
 
 ## Module results
 
-| Module | Cases | Run directory | PASS | BLOCKED | FAIL | Source file |
+| Module | Cases | Run directory | PASS | BLOCKED | FAIL | Run artifact (cleaned) |
 |---|---|---|---|---|---|---|
 | A startup and configuration | CFG-01..13, CFG-15 | `run-a4` | 14 | 0 | 0 | `.tmp/manual-live/run-a4/reports/results.jsonl` |
 | B objects and discovery | OBJ-01..09 | `run-b1b` | 9 | 0 | 0 | `.tmp/manual-live/run-b1b/reports/results.jsonl` |
@@ -32,13 +35,24 @@ named run directory. A BLOCKED case is never counted as PASS.
 | F1 safety | SAFE-01..08 | `run-f1full` | 8 | 0 | 0 | `.tmp/manual-live/run-f1full/reports/results.jsonl` |
 | F2 scale | SAFE-09..12 | `run-f2full` | 3 | 1 | 0 | `.tmp/manual-live/run-f2full/reports/results.jsonl` |
 | F3 live acceptance | SAFE-13..18 | `run-f3approved` | 5 | 1 | 0 | `.tmp/manual-live/run-f3approved/reports/results.jsonl` |
-| **Total** | **113** | — | **111** | **2** | **0** | — |
+| G remote server and sync | RS-01..24 | `run-g2` | 24 | 0 | 0 | `.tmp/manual-live/run-g2/reports/results.jsonl` |
+| **Total** | **137** | — | **135** | **2** | **0** | — |
 
-Per-module totals: CFG 14, OBJ 24, FILE 23, LIFE 17, STAT 17, SAFE 18.
+Per-module totals: CFG 14, OBJ 24, FILE 23, LIFE 17, STAT 17, SAFE 18, RS 24.
+
+Module G was executed twice. `run-g1` ran before the `-t/--target` flag
+existed, when setting `TOPSAILAI_DATA_SERVER_URL` alone selected the remote
+store. `run-g2` re-executed all 24 cases after the flag landed, because the flag
+changes how a client selects the remote store and the earlier run therefore no
+longer proved the documented behaviour. `run-g2` also added one connectivity
+check outside the 137-case inventory: the documented client commands were run
+against a separately deployed server reached over the network, in its own space,
+and the probe object was deleted, finalized, and garbage-collected afterwards.
+Both runs returned 24 PASS, 0 BLOCKED, 0 FAIL.
 
 ## BLOCKED cases
 
-| Case | Priority | Environment | Reason recorded in `results.jsonl` |
+| Case | Priority | Environment | Reason (from the run artifact) |
 |---|---|---|---|
 | SAFE-12 | P2 | I | `cross-OS platform evidence is unavailable on this host` |
 | SAFE-18 | P0 | P | `human acceptance review is required; the same agent cannot certify its own work` |
@@ -286,3 +300,35 @@ irreversible removal therefore still requires an explicit approval every time.
 Two symlinks that pointed at the protected backup were removed with `rm -f`,
 which deletes the link and never follows it. The protected backup still holds
 782 files and its manifest is unchanged.
+
+### Module G re-execution after the target flag: executed, case set unchanged
+
+The `-t/--target` flag changed how a client selects the remote store, so the
+`run-g1` evidence no longer proved the documented behaviour. Module G was
+re-executed as `run-g2` with the same 24 cases and the same acceptance criteria.
+All 24 cases passed, so the case set, the priorities, and the totals are
+unchanged; only the run identifier moved from `run-g1` to `run-g2`.
+
+The re-execution was performed black-box: only `skills/topsailai-data/SKILL.md`
+and this module's case document were read, never the source. That constraint is
+what makes the run a reliability test of the documentation rather than a test of
+the implementation.
+
+## Doc defects found by following the documentation literally
+
+The re-execution surfaced five defects in the documentation itself. Each one
+would have let a reader who follows the text exactly reach a wrong conclusion or
+fail to reach a stated precondition. All five are fixed.
+
+| # | Document | Defect | Why it mattered | Fix |
+|---|---|---|---|---|
+| 1 | `skills/topsailai-data/SKILL.md` | "Every command accepts `-t/--target`" | `serve`, `push`, `pull`, and `sync` ignore the flag, and the same file said so elsewhere; a reader would expect `-t server push` to change behaviour | Scoped the sentence to commands that read or write the store and named the four exceptions |
+| 2 | `remote-server-sync.md` RS-14 | Precondition "object with extra files in payload" had no setup step | A reader could not reach the precondition, so the case was unrunnable as written | Added the setup command to the Given column |
+| 3 | `remote-server-sync.md` RS-03, RS-13, RS-14, RS-15, RS-16, RS-17, RS-21, RS-22 | Rows said "in client mode" or showed a bare command, while the prose said to add `-t server` | Running the bare command hits the local store and still exits 0, so a reader gets a plausible-looking pass that proves nothing | Wrote `-t server` into every affected row so each command is copyable verbatim |
+| 4 | `remote-server-sync.md` RS-23 | Said "a data request with a valid space id" without naming the path | `/api/v1/data/objects` returns 404, which is not a fail-closed proof; the real path is `/api/v1/objects` | Named the path and the required header in the When column |
+| 5 | `remote-server-sync.md` execution procedure | Server start used a plain `&` | Under a non-interactive runner that captures output through a pipe, the child holds the pipe and the call appears to hang; a startup line in the log is not proof the process survived | Added the fully detached `setsid` form plus the health-poll and listener checks |
+
+The `-t server` rows in defect 3 are the most consequential. A bare `list`
+returned three local objects and exited 0, while `-t server list` returned two
+remote objects and also exited 0. Both look like a pass, so the flag is not a
+convenience: without it the case silently measures the wrong store.

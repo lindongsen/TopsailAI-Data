@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/filetool"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
@@ -30,19 +31,19 @@ import (
 // ignored so callers may write either "notes/a.md" or "/notes/a.md".
 type ObjectFS struct {
 	ctx context.Context
-	mgr *manager.Manager
+	b   backend.Backend
 	id  models.ObjectID
 }
 
 // New returns a file system backed by one object's actual data.
-func New(ctx context.Context, mgr *manager.Manager, id models.ObjectID) (*ObjectFS, error) {
-	if mgr == nil {
-		return nil, fmt.Errorf("objectfs: manager is required")
+func New(ctx context.Context, b backend.Backend, id models.ObjectID) (*ObjectFS, error) {
+	if b == nil {
+		return nil, fmt.Errorf("objectfs: backend is required")
 	}
 	if id == "" {
 		return nil, fmt.Errorf("objectfs: object id is required")
 	}
-	return &ObjectFS{ctx: ctx, mgr: mgr, id: id}, nil
+	return &ObjectFS{ctx: ctx, b: b, id: id}, nil
 }
 
 // normalize converts a caller path into an object-relative path.
@@ -90,7 +91,7 @@ func (f *ObjectFS) Open(p string) (filetool.ReadSeekCloser, error) {
 		return nil, fmt.Errorf("objectfs: cannot open the object root as a file")
 	}
 
-	rc, err := f.mgr.ReadActualFile(f.ctx, f.id, name)
+	rc, err := f.b.ReadActualFile(f.ctx, f.id, name)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +117,7 @@ func (f *ObjectFS) ReadFile(p string) ([]byte, error) {
 		return nil, fmt.Errorf("objectfs: cannot read the object root as a file")
 	}
 
-	rc, err := f.mgr.ReadActualFile(f.ctx, f.id, name)
+	rc, err := f.b.ReadActualFile(f.ctx, f.id, name)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +143,7 @@ func (f *ObjectFS) WriteFile(p string, data []byte, _ os.FileMode) error {
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot write the object root as a file")
 	}
-	return f.mgr.WriteActualFile(f.ctx, f.id, name, bytes.NewReader(data))
+	return f.b.WriteActualFile(f.ctx, f.id, name, bytes.NewReader(data))
 }
 
 // WriteFileFrom replaces one file inside the object from a stream.
@@ -158,7 +159,7 @@ func (f *ObjectFS) WriteFileFrom(p string, r io.Reader, _ os.FileMode) error {
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot write the object root as a file")
 	}
-	return f.mgr.WriteActualFile(f.ctx, f.id, name, r)
+	return f.b.WriteActualFile(f.ctx, f.id, name, r)
 }
 
 // AppendFile appends to one file inside the object.
@@ -182,7 +183,7 @@ func (f *ObjectFS) AppendFrom(p string, r io.Reader, _ os.FileMode) error {
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot append to the object root as a file")
 	}
-	return f.mgr.AppendActualFile(f.ctx, f.id, name, r)
+	return f.b.AppendActualFile(f.ctx, f.id, name, r)
 }
 
 // WriteAt inserts or overwrites a stream under exclusive object custody.
@@ -194,7 +195,7 @@ func (f *ObjectFS) WriteAt(p string, r io.Reader, seek int64, insert bool, _ os.
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot update the object root as a file")
 	}
-	return f.mgr.WriteActualFileAt(f.ctx, f.id, name, r, seek, insert)
+	return f.b.WriteActualFileAt(f.ctx, f.id, name, r, seek, insert)
 }
 
 // EditFile plans and publishes a byte-range replacement under object custody.
@@ -206,7 +207,7 @@ func (f *ObjectFS) EditFile(p string, planner filetool.FileEditPlanner, _ os.Fil
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot update the object root as a file")
 	}
-	return f.mgr.EditActualFile(f.ctx, f.id, name, func(current io.Reader, exists bool) (manager.FileEdit, error) {
+	return f.b.EditActualFile(f.ctx, f.id, name, func(current io.Reader, exists bool) (manager.FileEdit, error) {
 		edit, err := planner(current, exists)
 		return manager.FileEdit{Start: edit.Start, End: edit.End, Replacement: edit.Replacement}, err
 	})
@@ -225,7 +226,7 @@ func (f *ObjectFS) UpdateFile(p string, fn func(existing []byte, exists bool) ([
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot update the object root as a file")
 	}
-	return f.mgr.UpdateActualFile(f.ctx, f.id, name, fn)
+	return f.b.UpdateActualFile(f.ctx, f.id, name, fn)
 }
 
 // Stat reports information about one file or folder inside the object.
@@ -243,7 +244,7 @@ func (f *ObjectFS) Stat(p string) (os.FileInfo, error) {
 		return objectInfo{name: f.objectName(), dir: true}, nil
 	}
 
-	info, err := f.mgr.StatActualFile(f.ctx, f.id, name)
+	info, err := f.b.StatActualFile(f.ctx, f.id, name)
 	if err != nil {
 		return nil, err
 	}
@@ -380,12 +381,12 @@ func (f *ObjectFS) DeleteFile(p string) error {
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot delete the object root")
 	}
-	return f.mgr.DeleteActualFile(f.ctx, f.id, name)
+	return f.b.DeleteActualFile(f.ctx, f.id, name)
 }
 
 // listAll returns every file path inside the object without reading file data.
 func (f *ObjectFS) listAll() ([]string, error) {
-	return f.mgr.ListActualFiles(f.ctx, f.id)
+	return f.b.ListActualFiles(f.ctx, f.id)
 }
 
 // objectName returns the object identifier used as the root entry name.

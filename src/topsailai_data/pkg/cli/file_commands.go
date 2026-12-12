@@ -23,8 +23,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/spf13/pflag"
+	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/filetool"
-	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 	"github.com/topsailai/topsailai_data/pkg/objectfs"
 	"golang.org/x/term"
@@ -36,12 +37,12 @@ import (
 // The configuration is read once at the CLI boundary and passed down as an
 // explicit value, so the library never reads process-wide environment
 // variables.
-func fileOptions(mgr *manager.Manager) filetool.Options {
+func fileOptions(b backend.Backend) filetool.Options {
 	opts := filetool.DefaultOptions()
-	if mgr == nil {
+	if b == nil {
 		return opts
 	}
-	cfg := mgr.Config()
+	cfg := b.Config()
 	if cfg == nil {
 		return opts
 	}
@@ -59,33 +60,40 @@ func fileOptions(mgr *manager.Manager) filetool.Options {
 // The flag is mandatory: an empty id is rejected so a file command can never
 // silently fall back to operating-system paths. A missing manager is rejected
 // for the same reason.
-func objectFS(ctx context.Context, mgr *manager.Manager, objectID string) (filetool.FS, error) {
+func objectFS(ctx context.Context, b backend.Backend, objectID string) (filetool.FS, error) {
 	if objectID == "" {
 		return nil, fmt.Errorf("--object <id> is required")
 	}
-	if mgr == nil {
+	if b == nil {
 		return nil, fmt.Errorf("--object requires a configured manager")
 	}
-	return objectfs.New(ctx, mgr, models.ObjectID(objectID))
+	return objectfs.New(ctx, b, models.ObjectID(objectID))
 }
 
 // runFile dispatches the "file" command group to its subcommand.
-func runFile(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFile(ctx context.Context, b backend.Backend, args []string) error {
 	if len(args) == 0 {
 		printFileUsage(os.Stdout)
 		return nil
 	}
 
 	name := args[0]
+	if name == "-h" || name == "--help" || name == "help" {
+		printFileUsage(os.Stdout)
+		return nil
+	}
 	for _, sub := range fileSubcommands() {
 		if sub.Name == name {
 			for _, a := range args[1:] {
 				if a == "-h" || a == "--help" {
-					fmt.Fprintf(os.Stdout, "Usage: topsailai-data file %s\n", sub.Usage)
+					PrintCommandUsage(os.Stdout, Command{
+						Name:  "file " + sub.Name,
+						Usage: "file " + sub.Usage,
+					})
 					return nil
 				}
 			}
-			return sub.Run(ctx, mgr, args[1:])
+			return sub.Run(ctx, b, args[1:])
 		}
 	}
 	return fmt.Errorf("unknown file subcommand %q", name)
@@ -132,14 +140,26 @@ func printFileUsage(w io.Writer) {
 	fmt.Fprintln(w, "  object lock, and reads and writes update the object usage statistics.")
 	fmt.Fprintln(w, "  mkdirs writes an AGENTS.md marker into every folder it creates, because")
 	fmt.Fprintln(w, "  object storage has no empty folder; an existing folder is left untouched.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Global options:")
+	fmt.Fprintln(w, "  -t, --target <local|server>  which store to operate on (default: local)")
+	fmt.Fprintln(w, "                               local   the local store under TOPSAILAI_DATA_ROOT")
+	fmt.Fprintln(w, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
+	fmt.Fprintln(w, "                               Also accepted as -t=server and --target=server, and")
+	fmt.Fprintln(w, "                               before or after the command name.")
+}
+
+// declareFileReadFlags declares the flags of "file read".
+func declareFileReadFlags(fs *pflag.FlagSet) (seek, size *int64, objectID *string) {
+	return fs.Int64("seek", 0, "byte offset to start reading; negative counts from the end"),
+		fs.Int64("size", -1, "maximum bytes to read; -1 reads to the end"),
+		fs.String("object", "", "data object that holds the file (required)")
 }
 
 // runFileRead implements "file read".
-func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileRead(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read")
-	seek := fs.Int64("seek", 0, "byte offset to start reading; negative counts from the end")
-	size := fs.Int64("size", -1, "maximum bytes to read; -1 reads to the end")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	seek, size, objectID := declareFileReadFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -148,7 +168,7 @@ func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error
 		return fmt.Errorf("file read: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read: %w", err)
 	}
@@ -157,7 +177,7 @@ func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error
 		Seek:    *seek,
 		Size:    *size,
 		FS:      target,
-		Options: fileOptions(mgr),
+		Options: fileOptions(b),
 	})
 	if err != nil {
 		return fmt.Errorf("file read: %w", err)
@@ -166,12 +186,17 @@ func runFileRead(ctx context.Context, mgr *manager.Manager, args []string) error
 	return nil
 }
 
+// declareFileReadLinesFlags declares the flags of "file read-lines".
+func declareFileReadLinesFlags(fs *pflag.FlagSet) (start, end *int, objectID *string) {
+	return fs.Int("start", 1, "1-based first line to read"),
+		fs.Int("end", 0, "1-based last line; 0 reads only --start, -1 reads to the end"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadLines implements "file read-lines".
-func runFileReadLines(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadLines(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-lines")
-	start := fs.Int("start", 1, "1-based first line to read")
-	end := fs.Int("end", 0, "1-based last line; 0 reads only --start, -1 reads to the end")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	start, end, objectID := declareFileReadLinesFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -180,7 +205,7 @@ func runFileReadLines(ctx context.Context, mgr *manager.Manager, args []string) 
 		return fmt.Errorf("file read-lines: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-lines: %w", err)
 	}
@@ -197,11 +222,16 @@ func runFileReadLines(ctx context.Context, mgr *manager.Manager, args []string) 
 	return nil
 }
 
+// declareFileReadAroundFlags declares the flags of "file read-around".
+func declareFileReadAroundFlags(fs *pflag.FlagSet) (contextNum *int, objectID *string) {
+	return fs.Int("context", 10, "lines of context before and after the target"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadAround implements "file read-around".
-func runFileReadAround(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadAround(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-around")
-	contextNum := fs.Int("context", 10, "lines of context before and after the target")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	contextNum, objectID := declareFileReadAroundFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -214,7 +244,7 @@ func runFileReadAround(ctx context.Context, mgr *manager.Manager, args []string)
 	if err != nil {
 		return fmt.Errorf("file read-around: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-around: %w", err)
 	}
@@ -231,12 +261,17 @@ func runFileReadAround(ctx context.Context, mgr *manager.Manager, args []string)
 	return nil
 }
 
+// declareFileReadContextFlags declares the flags of "file read-context".
+func declareFileReadContextFlags(fs *pflag.FlagSet) (contextNum *int, caseSensitive *bool, objectID *string) {
+	return fs.Int("context", 10, "lines of context before and after each match"),
+		fs.Bool("case-sensitive", false, "match case-sensitively"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadContext implements "file read-context".
-func runFileReadContext(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadContext(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-context")
-	contextNum := fs.Int("context", 10, "lines of context before and after each match")
-	caseSensitive := fs.Bool("case-sensitive", false, "match case-sensitively")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	contextNum, caseSensitive, objectID := declareFileReadContextFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -245,7 +280,7 @@ func runFileReadContext(ctx context.Context, mgr *manager.Manager, args []string
 		return fmt.Errorf("file read-context: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-context: %w", err)
 	}
@@ -263,11 +298,16 @@ func runFileReadContext(ctx context.Context, mgr *manager.Manager, args []string
 	return nil
 }
 
+// declareFileReadFilesFlags declares the flags of "file read-files".
+func declareFileReadFilesFlags(fs *pflag.FlagSet) (format, objectID *string) {
+	return fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadFiles implements "file read-files".
-func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileReadFiles(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-files")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	format, objectID := declareFileReadFilesFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -276,7 +316,7 @@ func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) 
 		return fmt.Errorf("file read-files: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file read-files: %w", err)
 	}
@@ -284,7 +324,7 @@ func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) 
 	result, err := filetool.ReadFiles(remaining, filetool.ReadFileOptions{
 		Size:    -1,
 		FS:      target,
-		Options: fileOptions(mgr),
+		Options: fileOptions(b),
 	})
 	if err != nil {
 		return fmt.Errorf("file read-files: %w", err)
@@ -292,14 +332,19 @@ func runFileReadFiles(ctx context.Context, mgr *manager.Manager, args []string) 
 	return printStructured(*format, result)
 }
 
+// declareFileWriteFlags declares the flags of "file write".
+func declareFileWriteFlags(fs *pflag.FlagSet) (content, from *string, seek *int64, insert *bool, objectID *string) {
+	return fs.String("content", "", "content to write"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.Int64("seek", 0, "byte offset where writing starts; negative counts from the end"),
+		fs.Bool("insert", false, "insert content instead of overwriting"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileWrite implements "file write".
-func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file write")
-	content := fs.String("content", "", "content to write")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	seek := fs.Int64("seek", 0, "byte offset where writing starts; negative counts from the end")
-	insert := fs.Bool("insert", false, "insert content instead of overwriting")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	content, from, seek, insert, objectID := declareFileWriteFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -316,7 +361,7 @@ func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) erro
 		if err != nil {
 			return fmt.Errorf("file write: %w", err)
 		}
-		target, err := objectFS(ctx, mgr, *objectID)
+		target, err := objectFS(ctx, b, *objectID)
 		if err != nil {
 			if streamed {
 				_ = stream.Close()
@@ -342,7 +387,7 @@ func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) erro
 	if err != nil {
 		return fmt.Errorf("file write: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file write: %w", err)
 	}
@@ -357,12 +402,17 @@ func runFileWrite(ctx context.Context, mgr *manager.Manager, args []string) erro
 	return nil
 }
 
+// declareFileAppendFlags declares the flags of "file append".
+func declareFileAppendFlags(fs *pflag.FlagSet) (content, from, objectID *string) {
+	return fs.String("content", "", "content to append"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileAppend implements "file append".
-func runFileAppend(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileAppend(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file append")
-	content := fs.String("content", "", "content to append")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	content, from, objectID := declareFileAppendFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -375,7 +425,7 @@ func runFileAppend(ctx context.Context, mgr *manager.Manager, args []string) err
 	if err != nil {
 		return fmt.Errorf("file append: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		if streamed {
 			_ = stream.Close()
@@ -397,11 +447,16 @@ func runFileAppend(ctx context.Context, mgr *manager.Manager, args []string) err
 	return nil
 }
 
+// declareFileExistsFlags declares the flags of "file exists".
+func declareFileExistsFlags(fs *pflag.FlagSet) (format, objectID *string) {
+	return fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileExists implements "file exists".
-func runFileExists(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileExists(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file exists")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	format, objectID := declareFileExistsFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -419,7 +474,7 @@ func runFileExists(ctx context.Context, mgr *manager.Manager, args []string) err
 		checks[name] = path
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file exists: %w", err)
 	}
@@ -431,14 +486,19 @@ func runFileExists(ctx context.Context, mgr *manager.Manager, args []string) err
 	return printStructured(*format, result)
 }
 
+// declareFileMkdirsFlags declares the flags of "file mkdirs".
+func declareFileMkdirsFlags(fs *pflag.FlagSet) (objectID *string) {
+	return fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileMkdirs implements "file mkdirs".
 //
 // Object storage has no empty folder, so each created level receives an
 // AGENTS.md marker file. That makes the new folder immediately discoverable
 // through list-dirs and exists instead of leaving a silent no-op.
-func runFileMkdirs(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileMkdirs(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file mkdirs")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	objectID := declareFileMkdirsFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -447,7 +507,7 @@ func runFileMkdirs(ctx context.Context, mgr *manager.Manager, args []string) err
 		return fmt.Errorf("file mkdirs: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file mkdirs: %w", err)
 	}
@@ -459,11 +519,16 @@ func runFileMkdirs(ctx context.Context, mgr *manager.Manager, args []string) err
 	return nil
 }
 
+// declareFileListDirsFlags declares the flags of "file list-dirs".
+func declareFileListDirsFlags(fs *pflag.FlagSet) (format, objectID *string) {
+	return fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileListDirs implements "file list-dirs".
-func runFileListDirs(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileListDirs(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file list-dirs")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	format, objectID := declareFileListDirsFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -472,7 +537,7 @@ func runFileListDirs(ctx context.Context, mgr *manager.Manager, args []string) e
 		return fmt.Errorf("file list-dirs: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file list-dirs: %w", err)
 	}
@@ -484,10 +549,15 @@ func runFileListDirs(ctx context.Context, mgr *manager.Manager, args []string) e
 	return printStructured(*format, result)
 }
 
+// declareFileSizeFlags declares the flags of "file size".
+func declareFileSizeFlags(fs *pflag.FlagSet) (objectID *string) {
+	return fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileSize implements "file size".
-func runFileSize(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileSize(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file size")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	objectID := declareFileSizeFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -496,7 +566,7 @@ func runFileSize(ctx context.Context, mgr *manager.Manager, args []string) error
 		return fmt.Errorf("file size: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file size: %w", err)
 	}
@@ -509,13 +579,18 @@ func runFileSize(ctx context.Context, mgr *manager.Manager, args []string) error
 	return nil
 }
 
+// declareFileOverwriteLinesFlags declares the flags of "file overwrite-lines".
+func declareFileOverwriteLinesFlags(fs *pflag.FlagSet) (end *int, content, from, objectID *string) {
+	return fs.Int("end", 0, "1-based last line; 0 replaces only start_num, -1 replaces to the end"),
+		fs.String("content", "", "replacement content"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileOverwriteLines implements "file overwrite-lines".
-func runFileOverwriteLines(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileOverwriteLines(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file overwrite-lines")
-	end := fs.Int("end", 0, "1-based last line; 0 replaces only start_num, -1 replaces to the end")
-	content := fs.String("content", "", "replacement content")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	end, content, from, objectID := declareFileOverwriteLinesFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -532,7 +607,7 @@ func runFileOverwriteLines(ctx context.Context, mgr *manager.Manager, args []str
 	if err != nil {
 		return fmt.Errorf("file overwrite-lines: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file overwrite-lines: %w", err)
 	}
@@ -550,13 +625,18 @@ func runFileOverwriteLines(ctx context.Context, mgr *manager.Manager, args []str
 	return nil
 }
 
+// declareFileInsertFlags declares the flags of "file insert".
+func declareFileInsertFlags(fs *pflag.FlagSet) (content, from *string, before *bool, objectID *string) {
+	return fs.String("content", "", "content to insert"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.Bool("before", false, "insert before the line instead of after"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileInsert implements "file insert".
-func runFileInsert(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileInsert(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file insert")
-	content := fs.String("content", "", "content to insert")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	before := fs.Bool("before", false, "insert before the line instead of after")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	content, from, before, objectID := declareFileInsertFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -573,7 +653,7 @@ func runFileInsert(ctx context.Context, mgr *manager.Manager, args []string) err
 	if err != nil {
 		return fmt.Errorf("file insert: %w", err)
 	}
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file insert: %w", err)
 	}
@@ -591,15 +671,20 @@ func runFileInsert(ctx context.Context, mgr *manager.Manager, args []string) err
 	return nil
 }
 
+// declareFileDeleteFlags declares the flags of "file delete".
+func declareFileDeleteFlags(fs *pflag.FlagSet) (objectID *string) {
+	return fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileDelete implements "file delete".
 //
 // It removes one file inside the object. The object root and the mandatory
 // object Markdown are refused by the layers below, so a caller cannot leave a
 // metadata record whose payload is no longer a valid object. A folder is
 // refused as well, because there is no recursive delete.
-func runFileDelete(ctx context.Context, mgr *manager.Manager, args []string) error {
+func runFileDelete(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file delete")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	objectID := declareFileDeleteFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -608,7 +693,7 @@ func runFileDelete(ctx context.Context, mgr *manager.Manager, args []string) err
 		return fmt.Errorf("file delete: %w", err)
 	}
 
-	target, err := objectFS(ctx, mgr, *objectID)
+	target, err := objectFS(ctx, b, *objectID)
 	if err != nil {
 		return fmt.Errorf("file delete: %w", err)
 	}
