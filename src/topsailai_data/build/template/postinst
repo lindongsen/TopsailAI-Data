@@ -1,17 +1,64 @@
 #!/bin/sh
+#
+# Post-install for one topsailai-data package.
+#
+# Two things happen here, and both are parameterised so the client package and
+# the server package share one template instead of two near-copies:
+#
+#   1. the executable directory exists, so the binary the package installed is
+#      reachable at the path the service job and the PATH entry name;
+#   2. the bundled skill is linked into the user skill directory, so an agent
+#      discovers it without being told where the package put it.
+#
+# Shell variables are written as $${name} because this file is rendered by
+# Python's string.Template: a bare ${name} would be substituted by the packager
+# when the name happens to match a parameter, and would silently become a
+# literal value instead of a shell expansion.
+set -e
+
+SKILL_NAME='${skill_name}'
+LIB_HOME='${lib_home}'
+BIN_DIR='${bin_dir}'
+LINK_BIN='${link_bin}'
+
+# Resolve the product home exactly as the product itself does, so the link lands
+# where the loader looks: an explicit TOPSAILAI_HOME wins, then the invoking
+# user's home, then /topsailai as the last fallback. A postinst that guessed a
+# different order would create a link the agent never reads.
+resolve_home() {
+    if [ -n "$${TOPSAILAI_HOME}" ]; then
+        printf '%s' "$${TOPSAILAI_HOME}"
+        return 0
+    fi
+    if [ -n "$${HOME}" ]; then
+        printf '%s/.topsailai' "$${HOME}"
+        return 0
+    fi
+    printf '%s' '/topsailai'
+}
 
 case "$1" in
     configure)
-        # Expose the bundled data skill through the standard user skill location.
-        SKILL_HOME="${HOME:-/root}/.topsailai/skill"
-        mkdir -p "$SKILL_HOME"
-        ln -sfn '${lib_home}/skills/topsailai-data' "$SKILL_HOME/topsailai-data"
+        # The binary directory is created rather than assumed: dpkg creates the
+        # parent of a file it unpacks, but the PATH entry and the service job
+        # both name this directory, so its absence must not depend on whether
+        # some other package happened to create it first.
+        mkdir -p "$${BIN_DIR}"
 
-        # The skill ships a relative bin symlink; repoint it at the installed
-        # binary so the skill works regardless of where it is linked from.
-        if [ -d '${lib_home}/skills/topsailai-data/bin' ]; then
-            ln -sfn '${lib_home}/bin/topsailai-data' \
-                    '${lib_home}/skills/topsailai-data/bin/topsailai-data'
+        SKILL_HOME="$(resolve_home)/skill"
+        mkdir -p "$${SKILL_HOME}"
+        ln -sfn "$${LIB_HOME}/skills/$${SKILL_NAME}" "$${SKILL_HOME}/$${SKILL_NAME}"
+        echo "linked skill $${SKILL_NAME} into $${SKILL_HOME}"
+
+        # The skill ships a relative bin symlink that is correct inside a source
+        # checkout and wrong once installed, because the binary no longer sits
+        # beside the skill. Repoint it at the installed binary so the skill works
+        # from wherever it is linked. Only the package that owns the binary does
+        # this; the server package installs no executable.
+        if [ "$${LINK_BIN}" = 'yes' ] && [ -d "$${LIB_HOME}/skills/$${SKILL_NAME}/bin" ]; then
+            ln -sfn "$${BIN_DIR}/topsailai-data" \
+                    "$${LIB_HOME}/skills/$${SKILL_NAME}/bin/topsailai-data"
+            echo "linked skill binary to $${BIN_DIR}/topsailai-data"
         fi
     ;;
 esac

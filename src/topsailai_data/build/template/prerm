@@ -1,16 +1,46 @@
 #!/bin/sh
+#
+# Pre-remove for one topsailai-data package.
+#
+# The skill link is removed here rather than in postrm because the link points
+# into the package's own files: once dpkg has deleted those files the link is
+# already dangling, and a dangling entry in the skill directory is what makes an
+# agent load a skill whose document no longer exists.
+#
+# Shell variables are written as $${name} because this file is rendered by
+# Python's string.Template; see the note in the postinst template.
+set -e
+
+SKILL_NAME='${skill_name}'
+
+# Same resolution order as the postinst, so the link that is removed is the link
+# that was created.
+resolve_home() {
+    if [ -n "$${TOPSAILAI_HOME}" ]; then
+        printf '%s' "$${TOPSAILAI_HOME}"
+        return 0
+    fi
+    if [ -n "$${HOME}" ]; then
+        printf '%s/.topsailai' "$${HOME}"
+        return 0
+    fi
+    printf '%s' '/topsailai'
+}
 
 case "$1" in
     # called when:
     #   debian: upgrade and remove
     #   centos: remove only
     remove|upgrade|0)
-        # Drop the skill link this package created, so a removed package leaves
-        # no dangling entry behind.
-        SKILL_HOME="${HOME:-/root}/.topsailai/skill"
-        if [ -L "$SKILL_HOME/topsailai-data" ]; then
-            rm -f "$SKILL_HOME/topsailai-data"
-            echo "removed skill link $SKILL_HOME/topsailai-data"
+        SKILL_HOME="$(resolve_home)/skill"
+        # Only a link this package created is removed. A real directory at that
+        # path belongs to the operator, so it is left untouched and the reason is
+        # printed instead of being silently skipped.
+        if [ -L "$${SKILL_HOME}/$${SKILL_NAME}" ]; then
+            rm -f "$${SKILL_HOME}/$${SKILL_NAME}"
+            echo "removed skill link $${SKILL_HOME}/$${SKILL_NAME}"
+        elif [ -e "$${SKILL_HOME}/$${SKILL_NAME}" ]; then
+            echo "kept $${SKILL_HOME}/$${SKILL_NAME}: it is not a link this package created"
         fi
     ;;
 esac
