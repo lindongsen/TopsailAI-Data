@@ -137,31 +137,19 @@ echo "  cleared packaging output directory [$deb_output_dir]"
 # The binary must exist before packaging, because bin/ is gitignored.
 make --no-print-directory build
 
-# The packager selects its version scheme from `build/build.yaml` and offers no
-# command-line override, so the release scheme is selected by pointing it at a
-# staging tree whose build.yaml declares `semver-release`. The staging tree is
-# hardlinked, so the sources are the same bytes and nothing is copied twice; only
-# build.yaml is a separate file, and the tracked one is never modified.
+# The scheme is selected on the command line with `-s semver-release`, which wins
+# over `build/build.yaml`. The tracked config keeps its standing choice
+# (`semver-dev`, the development scheme) and is never read for a different answer
+# and never written, so a build cannot leave a tracked file claiming a scheme it
+# does not hold. A caller that needs another scheme asks the packager for it; it
+# does not edit the file the packager reads.
 #
-# `semver-release` reads VERSION and REVISION and emits `0.x.y-<revision>`, so
-# the release version comes from the packager itself rather than from a rewrite
-# of a development package.
-release_tree="$project_dir/.tmp/release-tree"
-rm -rf "$release_tree"
-mkdir -p "$release_tree"
-for entry in VERSION bin skills build; do
-    [ -e "$entry" ] || fail "cannot stage [$entry] for the release build"
-    cp -al "$entry" "$release_tree/$entry"
-done
-rm -f "$release_tree/build/build.yaml"
-sed "s/^\( *version_scheme: *\)'semver-dev'/\1'semver-release'/" \
-    build/build.yaml > "$release_tree/build/build.yaml"
-grep -q "version_scheme: 'semver-release'" "$release_tree/build/build.yaml" || \
-    fail "could not select the semver-release scheme in the staged build.yaml"
-
+# `semver-release` reads VERSION and REVISION and emits `0.x.y-<revision>`, so the
+# release version comes from the packager itself rather than from a rewrite of a
+# development package.
 REVISION="$revision" "$DEV_TOOLS" deb-build-cython-py3 \
-    -p "$release_tree" -o "$deb_output_dir" || fail "the packager failed"
-rm -rf "$release_tree"
+    -p "$project_dir" -o "$deb_output_dir" -s semver-release || \
+    fail "the packager failed"
 
 make --no-print-directory image IMAGE_TAG="$release_version"
 

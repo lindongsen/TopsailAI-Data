@@ -222,7 +222,8 @@ deb: check-version build
 #
 # A wrong default is caught rather than silent: the tag is `v0.x.y` and carries
 # no revision, so a second releaser is refused by the tag-exists guard, which
-# names REVISION=2 as the remedy.
+# names the next revision as the remedy (`REVISION=2` when the default was used,
+# `REVISION=3` when 2 was already passed).
 #
 # A release needs both a committed VERSION and explicit human approval; the
 # script can enforce the first and can never prove the second, so approval stays

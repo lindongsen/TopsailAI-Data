@@ -9,7 +9,9 @@
 #   make deb
 #
 # The package carries no Python sources, so there is no `src` section and no
-# `version_file`; the version comes from the project-root VERSION file.
+# `version_file`; the version comes from the VERSION file in the project folder
+# the packager is pointed at with `-p` (here `src/topsailai_data`, which
+# `project.yaml` declares as `ProjectFolder: "."`), not from the git root.
 #
 # `version_scheme: semver-dev` selects the contract form: the product version is
 # read from VERSION and the build stamp is derived from the commit, producing
