@@ -85,48 +85,71 @@ func TestVersionRequestIgnoresEverythingAfterTheTerminator(t *testing.T) {
 	}
 }
 
-// TestValueTakingOptionsCoversEveryFlag keeps the value-taking list honest: a
-// newly declared option that consumes a value must be added, or `-v` used as its
-// value would be misread as a version request.
-func TestValueTakingOptionsCoversEveryFlag(t *testing.T) {
-	declared := map[string]bool{}
-	for _, cmd := range registeredCommands() {
-		fs := pflag.NewFlagSet(cmd.Name, pflag.ContinueOnError)
-		// The command's own Run declares its flags, so the declaration is
-		// reproduced here by inspecting the usage line, which lists every
-		// option the command accepts.
-		for _, name := range optionsInUsage(cmd.Usage) {
-			declared[name] = true
-		}
-		_ = fs
-	}
-	// Options declared by the file group and the server group are listed in
-	// their own usage lines, which the loop above already collected.
-	for name := range declared {
-		if !valueTakingOptions[name] && !booleanOptions[name] {
-			t.Fatalf("option %q is declared in a usage line but is missing from "+
-				"valueTakingOptions or booleanOptions", name)
+// TestDeclaredOptionsCoversEveryCommandFlag proves the classification is
+// derived from the same declarations the commands use, so a newly declared
+// option cannot fall out of it. Every command's declarer is invoked here and
+// every flag it registers must appear in exactly one of the two sets.
+func TestDeclaredOptionsCoversEveryCommandFlag(t *testing.T) {
+	valueTaking, boolean := declaredOptions()
+
+	for name, declarers := range commandFlagDeclarers {
+		for _, declare := range declarers {
+			fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
+			declare(fs)
+			fs.VisitAll(func(f *pflag.Flag) {
+				inValue := valueTaking[f.Name]
+				inBool := boolean[f.Name]
+				if inValue == inBool {
+					t.Fatalf("option %q of command %q is in %d of the two sets, "+
+						"want exactly one", f.Name, name, boolCount(inValue, inBool))
+				}
+				wantValue := f.Value.Type() != "bool"
+				if inValue != wantValue {
+					t.Fatalf("option %q of command %q has type %q but is classified "+
+						"as value-taking=%v", f.Name, name, f.Value.Type(), inValue)
+				}
+			})
 		}
 	}
 }
 
-// optionsInUsage extracts the long option names from a usage line.
-func optionsInUsage(usage string) []string {
-	var names []string
-	for _, field := range strings.Fields(usage) {
-		field = strings.Trim(field, "[]()|,")
-		if !strings.HasPrefix(field, "--") {
-			continue
-		}
-		name := strings.TrimPrefix(field, "--")
-		if index := strings.IndexAny(name, "=|"); index >= 0 {
-			name = name[:index]
-		}
-		if name != "" {
-			names = append(names, name)
+// boolCount reports how many of the two flags are true, for a clear failure
+// message when an option is missing from both sets or present in both.
+func boolCount(a, b bool) int {
+	count := 0
+	if a {
+		count++
+	}
+	if b {
+		count++
+	}
+	return count
+}
+
+// TestValueTakingOptionsIncludesEveryNonBooleanFlag proves the derived set is
+// complete rather than merely self-consistent: every non-boolean flag declared
+// anywhere in the CLI consumes a value, so `-v` used as its value must not be
+// read as a version request.
+func TestValueTakingOptionsIncludesEveryNonBooleanFlag(t *testing.T) {
+	valueTaking, _ := declaredOptions()
+	for _, name := range []string{"seek", "size", "tag", "object", "from", "target"} {
+		if !valueTaking[name] {
+			t.Fatalf("option %q consumes a value but is missing from the derived "+
+				"value-taking set", name)
 		}
 	}
-	return names
+}
+
+// TestVersionRequestSkipsAValueTakingOptionValue proves the classification is
+// actually used: `--seek -v` names an offset whose value happens to be "-v",
+// which is not a version request.
+func TestVersionRequestSkipsAValueTakingOptionValue(t *testing.T) {
+	if VersionRequest([]string{"file", "read", "--seek", "-v"}) {
+		t.Fatal("a -v consumed as the value of --seek is not a version request")
+	}
+	if !VersionRequest([]string{"file", "read", "--seek", "10", "-v"}) {
+		t.Fatal("a -v after a complete --seek pair is a version request")
+	}
 }
 
 func TestPrintVersionTextOutput(t *testing.T) {

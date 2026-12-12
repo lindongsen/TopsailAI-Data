@@ -35,7 +35,16 @@ INSTALL_DIR := $(GOPATH)/bin
 # answers "which tag is nearest", which varies by checkout, by fetched tags and
 # by tree state, so it cannot be the product version.
 VERSION_FILE := $(CURDIR)/VERSION
-VERSION := $(shell cat $(VERSION_FILE) 2>/dev/null)
+
+# VERSION is read from the file and from nowhere else. A command-line or
+# environment VERSION is refused rather than honoured: the packager reads the
+# file, so an override would make this Makefile print one version while the
+# artifact carries another, and the deb and the image of one build would carry
+# two different strings. `override` keeps the file's value authoritative even
+# when the variable was set elsewhere, and check-version refuses the override
+# out loud so it is never silently ignored.
+VERSION_ORIGIN := $(origin VERSION)
+override VERSION := $(shell cat $(VERSION_FILE) 2>/dev/null)
 
 # The commit and the commit's own time identify the source. The timestamp is
 # read from the commit rather than from the clock, so one commit produces one
@@ -162,8 +171,19 @@ DOCKER_BUILD_FLAGS ?=
 # build that cannot read the single source of truth must not invent a number,
 # because an invented number is a second answer to a question the file already
 # answers.
+#
+# A VERSION supplied on the command line or in the environment is refused rather
+# than honoured. The packager reads the file, so honouring the override would
+# make this Makefile print one version while the artifact carries another; the
+# deb and the image of one build would then carry two different strings. The
+# refusal names the file, because the file is the only place the value may come
+# from.
 .PHONY: check-version
 check-version:
+	@case "$(VERSION_ORIGIN)" in \
+		undefined) ;; \
+		*) echo "error: VERSION was set on the command line or in the environment, but $(VERSION_FILE) is the only source of the product version; edit the file instead of overriding it"; exit 1 ;; \
+	esac
 	@test -n "$(VERSION)" || { echo "error: $(VERSION_FILE) is missing or empty"; exit 1; }
 	@echo "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || \
 		{ echo "error: $(VERSION_FILE) holds [$(VERSION)], not a 0.x.y product version"; exit 1; }
@@ -197,19 +217,35 @@ docker-run:
 # data CLI no longer has to be packaged by the TopsailAI core repository.
 # DEV_TOOLS is an absolute path because dev-tools is not on the non-login PATH.
 #
-# This is a development build. The package version comes from build/build.yaml
-# `version_scheme: semver-dev`, which reads VERSION and derives the stamp from
-# the commit, producing 0.x.y-0.dev<YYYYMMDDHHMMSS>.<short-commit>. The packager
-# is shared by many projects, so the scheme is declared per package rather than
-# changed globally.
+# This target is the only place that invokes the packager, so the version scheme
+# is passed here and nowhere else. `release.sh` selects a scheme by calling this
+# target with VERSION_SCHEME=semver-release rather than by invoking the packager
+# itself, because two call sites would be two places to get the scheme wrong and
+# they would diverge.
+#
+# The scheme is passed unconditionally, even when it holds the default, so there
+# is one code path instead of a conditional branch per value. `-s` wins over
+# `build/build.yaml`, which keeps its standing `semver-dev` and is never written.
+#
+# The version is not predicted here. The packager derives it from VERSION and
+# REVISION, and the produced package is the authority: `make deb` prints the
+# scheme, then the version read back from the package it just built.
 DEV_TOOLS ?= /usr/local/sbin/dev-tools
 DEB_OUTPUT_DIR ?= $(CURDIR)/build/output
+VERSION_SCHEME ?= semver-dev
 
 .PHONY: deb
 deb: check-version build
-	@mkdir -p $(DEB_OUTPUT_DIR)
-	@echo "package version: $(DEV_VERSION)"
-	$(DEV_TOOLS) deb-build-cython-py3 -p $(CURDIR) -o $(DEB_OUTPUT_DIR)
+	@mkdir -p $(DEB_OUTPUT_DIR) $(CURDIR)/.tmp
+	@touch $(CURDIR)/.tmp/deb-marker
+	@echo "package version scheme: $(VERSION_SCHEME)"
+	REVISION=$(REVISION) $(DEV_TOOLS) deb-build-cython-py3 \
+		-p $(CURDIR) -o $(DEB_OUTPUT_DIR) -s $(VERSION_SCHEME)
+	@for f in $(DEB_OUTPUT_DIR)/*.deb; do \
+		[ "$$f" -nt $(CURDIR)/.tmp/deb-marker ] || continue; \
+		echo "package version: $$(dpkg-deb -f "$$f" Version)"; \
+	done
+	@rm -f $(CURDIR)/.tmp/deb-marker
 	@ls -lh $(DEB_OUTPUT_DIR)/*.deb
 
 # Release one version. This is the only release entry point: `make deb` and

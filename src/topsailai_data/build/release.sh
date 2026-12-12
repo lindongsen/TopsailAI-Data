@@ -134,21 +134,19 @@ deb_output_dir="$project_dir/build/output"
 rm -rf "$deb_output_dir"
 echo "  cleared packaging output directory [$deb_output_dir]"
 
-# The binary must exist before packaging, because bin/ is gitignored.
-make --no-print-directory build
-
-# The scheme is selected on the command line with `-s semver-release`, which wins
-# over `build/build.yaml`. The tracked config keeps its standing choice
-# (`semver-dev`, the development scheme) and is never read for a different answer
-# and never written, so a build cannot leave a tracked file claiming a scheme it
-# does not hold. A caller that needs another scheme asks the packager for it; it
-# does not edit the file the packager reads.
+# The packager is invoked in exactly one place: the `deb` target. This script
+# selects the release scheme by passing VERSION_SCHEME to that target instead of
+# calling the packager itself, so there is one call site and one place where the
+# scheme can be wrong. Two call sites would be two places to get it wrong, and
+# they would diverge.
 #
 # `semver-release` reads VERSION and REVISION and emits `0.x.y-<revision>`, so the
 # release version comes from the packager itself rather than from a rewrite of a
-# development package.
-REVISION="$revision" "$DEV_TOOLS" deb-build-cython-py3 \
-    -p "$project_dir" -o "$deb_output_dir" -s semver-release || \
+# development package. `build/build.yaml` keeps its standing `semver-dev` and is
+# never written, so a build cannot leave a tracked file claiming a scheme it does
+# not hold.
+make --no-print-directory deb \
+    VERSION_SCHEME=semver-release REVISION="$revision" DEV_TOOLS="$DEV_TOOLS" || \
     fail "the packager failed"
 
 make --no-print-directory image IMAGE_TAG="$release_version"

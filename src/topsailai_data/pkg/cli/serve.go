@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/pflag"
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/server"
 )
@@ -41,15 +42,20 @@ func resolveServeDefaults() (addr, token string, maxBodyMB int) {
 	return addr, token, maxBodyMB
 }
 
+// declareServeFlags declares the flags of the "serve" command. Environment
+// variables provide defaults so a container can configure the server purely
+// through the environment; explicit flags override them.
+func declareServeFlags(fs *pflag.FlagSet) (addr, token *string, maxBodyMB *int) {
+	addrDefault, tokenDefault, maxBodyMBDefault := resolveServeDefaults()
+	return fs.String("addr", addrDefault, "listen address (host:port)"),
+		fs.String("token", tokenDefault, "authentication token (empty = no auth)"),
+		fs.Int("max-body", maxBodyMBDefault, "maximum request body size in MB")
+}
+
 // runServe starts the HTTP server.
 func runServe(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("serve")
-	// Environment variables provide defaults so a container can configure the
-	// server purely through the environment; explicit flags override them.
-	addrDefault, tokenDefault, maxBodyMBDefault := resolveServeDefaults()
-	addr := fs.String("addr", addrDefault, "listen address (host:port)")
-	token := fs.String("token", tokenDefault, "authentication token (empty = no auth)")
-	maxBodyMB := fs.Int("max-body", maxBodyMBDefault, "maximum request body size in MB")
+	addr, token, maxBodyMB := declareServeFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

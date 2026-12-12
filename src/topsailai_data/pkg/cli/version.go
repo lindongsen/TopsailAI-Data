@@ -28,47 +28,17 @@ var versionFlagNames = map[string]bool{
 	"-version":  true,
 }
 
-// valueTakingOptions lists every option that consumes the following argument as
-// its value. The version scan needs it because `--tag -v` names a tag whose
-// value happens to be "-v", which is not a version request. The list is checked
-// against the actual flag declarations by TestValueTakingOptionsCoversEveryFlag,
-// so a newly declared option cannot silently fall out of it.
-var valueTakingOptions = map[string]bool{
-	"addr":        true,
-	"by":          true,
-	"classify":    true,
-	"content":     true,
-	"context":     true,
-	"description": true,
-	"end":         true,
-	"format":      true,
-	"from":        true,
-	"limit":       true,
-	"max-body":    true,
-	"object":      true,
-	"offset":      true,
-	"order":       true,
-	"sort":        true,
-	"start":       true,
-	"status":      true,
-	"tag":         true,
-	"target":      true,
-	"token":       true,
-}
+// valueTakingOptions and booleanOptions classify every option the CLI declares.
+// They are derived from the declare*Flags functions in flag_registry.go, which
+// are the same functions the commands call, so a newly declared option is
+// covered without editing a second list. The version scan needs the
+// classification because `--tag -v` names a tag whose value happens to be "-v",
+// which is not a version request.
+var valueTakingOptions, booleanOptions = declaredOptions()
 
-// booleanOptions lists every option that takes no value. It exists so the
-// completeness test can prove that every option declared in a usage line is
-// classified as either value-taking or boolean, which is what keeps the version
-// scan correct when an option is added.
-var booleanOptions = map[string]bool{
-	"before":          true,
-	"case-sensitive":  true,
-	"dry-run":         true,
-	"force":           true,
-	"include-deleted": true,
-	"insert":          true,
-	"json":            true,
-	"with-stat":       true,
+// declareVersionFlags declares the flags of the "version" command.
+func declareVersionFlags(fs *pflag.FlagSet) (format *string) {
+	return fs.String("format", "text", "output format: text, yaml, or json")
 }
 
 // VersionRequest reports whether args ask for the CLI version instead of a data
@@ -187,7 +157,7 @@ func PrintVersion(w io.Writer, args []string) error {
 
 	fs := pflag.NewFlagSet("version", pflag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	format := fs.String("format", "text", "output format: text, yaml, or json")
+	format := declareVersionFlags(fs)
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
