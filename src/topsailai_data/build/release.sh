@@ -89,7 +89,16 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 # The tag must point at a commit that contains the released VERSION value.
-version_path=$(git ls-files --full-name VERSION)
+#
+# VERSION is resolved through any symlink before it is looked up in git. The
+# repository root holds the real VERSION and this directory holds a relative
+# symlink to it, so the path git tracks is the root one. `git show HEAD:<path>`
+# on a symlink returns the link target, not the file content, so asking git
+# about the symlink's own path would compare the version against the string
+# `../../VERSION` and refuse every release. realpath names the file the link
+# points at, which is the file whose content the commit holds. A plain file
+# resolves to itself, so this works for both layouts.
+version_path=$(git ls-files --full-name -- "$(realpath VERSION)")
 [ -n "$version_path" ] || fail "VERSION is not tracked by git, so no commit contains it"
 
 head_version=$(git show "HEAD:$version_path" 2>/dev/null || true)
