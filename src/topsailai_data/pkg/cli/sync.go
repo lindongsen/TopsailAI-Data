@@ -9,18 +9,27 @@ import (
 	"io"
 	"os"
 
+	"github.com/spf13/pflag"
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
 
+// declarePushFlags declares the flags of the "push" command. The run function
+// and the version scan both call it, so the set of value-consuming options is
+// derived from the declaration the parser actually uses rather than from a
+// second hand-maintained list.
+func declarePushFlags(fs *pflag.FlagSet) (force, dryRun *bool) {
+	return fs.Bool("force", false, "force push even if remote is newer"),
+		fs.Bool("dry-run", false, "show what would be pushed without making changes")
+}
+
 // runPush implements the "push" command.
 // It pushes a local object to the remote server.
 func runPush(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("push")
-	force := fs.Bool("force", false, "force push even if remote is newer")
-	dryRun := fs.Bool("dry-run", false, "show what would be pushed without making changes")
+	force, dryRun := declarePushFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -72,12 +81,17 @@ func runPush(ctx context.Context, b backend.Backend, args []string) error {
 	}
 }
 
+// declarePullFlags declares the flags of the "pull" command.
+func declarePullFlags(fs *pflag.FlagSet) (force, dryRun *bool) {
+	return fs.Bool("force", false, "force pull even if local is newer"),
+		fs.Bool("dry-run", false, "show what would be pulled without making changes")
+}
+
 // runPull implements the "pull" command.
 // It pulls a remote object to the local store.
 func runPull(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("pull")
-	force := fs.Bool("force", false, "force pull even if local is newer")
-	dryRun := fs.Bool("dry-run", false, "show what would be pulled without making changes")
+	force, dryRun := declarePullFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -131,12 +145,17 @@ func runPull(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
+// declareSyncFlags declares the flags of the "sync" command.
+func declareSyncFlags(fs *pflag.FlagSet) (force, dryRun *bool) {
+	return fs.Bool("force", false, "force sync even if timestamps are equal"),
+		fs.Bool("dry-run", false, "show what would be synced without making changes")
+}
+
 // runSync implements the "sync" command.
 // It synchronizes an object between local and remote, using timestamps to determine direction.
 func runSync(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("sync")
-	force := fs.Bool("force", false, "force sync even if timestamps are equal")
-	dryRun := fs.Bool("dry-run", false, "show what would be synced without making changes")
+	force, dryRun := declareSyncFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

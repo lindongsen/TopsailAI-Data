@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/spf13/pflag"
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/filetool"
 	"github.com/topsailai/topsailai_data/pkg/models"
@@ -148,12 +149,17 @@ func printFileUsage(w io.Writer) {
 	fmt.Fprintln(w, "                               before or after the command name.")
 }
 
+// declareFileReadFlags declares the flags of "file read".
+func declareFileReadFlags(fs *pflag.FlagSet) (seek, size *int64, objectID *string) {
+	return fs.Int64("seek", 0, "byte offset to start reading; negative counts from the end"),
+		fs.Int64("size", -1, "maximum bytes to read; -1 reads to the end"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileRead implements "file read".
 func runFileRead(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read")
-	seek := fs.Int64("seek", 0, "byte offset to start reading; negative counts from the end")
-	size := fs.Int64("size", -1, "maximum bytes to read; -1 reads to the end")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	seek, size, objectID := declareFileReadFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -180,12 +186,17 @@ func runFileRead(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
+// declareFileReadLinesFlags declares the flags of "file read-lines".
+func declareFileReadLinesFlags(fs *pflag.FlagSet) (start, end *int, objectID *string) {
+	return fs.Int("start", 1, "1-based first line to read"),
+		fs.Int("end", 0, "1-based last line; 0 reads only --start, -1 reads to the end"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadLines implements "file read-lines".
 func runFileReadLines(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-lines")
-	start := fs.Int("start", 1, "1-based first line to read")
-	end := fs.Int("end", 0, "1-based last line; 0 reads only --start, -1 reads to the end")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	start, end, objectID := declareFileReadLinesFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -211,11 +222,16 @@ func runFileReadLines(ctx context.Context, b backend.Backend, args []string) err
 	return nil
 }
 
+// declareFileReadAroundFlags declares the flags of "file read-around".
+func declareFileReadAroundFlags(fs *pflag.FlagSet) (contextNum *int, objectID *string) {
+	return fs.Int("context", 10, "lines of context before and after the target"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadAround implements "file read-around".
 func runFileReadAround(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-around")
-	contextNum := fs.Int("context", 10, "lines of context before and after the target")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	contextNum, objectID := declareFileReadAroundFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -245,12 +261,17 @@ func runFileReadAround(ctx context.Context, b backend.Backend, args []string) er
 	return nil
 }
 
+// declareFileReadContextFlags declares the flags of "file read-context".
+func declareFileReadContextFlags(fs *pflag.FlagSet) (contextNum *int, caseSensitive *bool, objectID *string) {
+	return fs.Int("context", 10, "lines of context before and after each match"),
+		fs.Bool("case-sensitive", false, "match case-sensitively"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadContext implements "file read-context".
 func runFileReadContext(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-context")
-	contextNum := fs.Int("context", 10, "lines of context before and after each match")
-	caseSensitive := fs.Bool("case-sensitive", false, "match case-sensitively")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	contextNum, caseSensitive, objectID := declareFileReadContextFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -277,11 +298,16 @@ func runFileReadContext(ctx context.Context, b backend.Backend, args []string) e
 	return nil
 }
 
+// declareFileReadFilesFlags declares the flags of "file read-files".
+func declareFileReadFilesFlags(fs *pflag.FlagSet) (format, objectID *string) {
+	return fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileReadFiles implements "file read-files".
 func runFileReadFiles(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file read-files")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	format, objectID := declareFileReadFilesFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -306,14 +332,19 @@ func runFileReadFiles(ctx context.Context, b backend.Backend, args []string) err
 	return printStructured(*format, result)
 }
 
+// declareFileWriteFlags declares the flags of "file write".
+func declareFileWriteFlags(fs *pflag.FlagSet) (content, from *string, seek *int64, insert *bool, objectID *string) {
+	return fs.String("content", "", "content to write"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.Int64("seek", 0, "byte offset where writing starts; negative counts from the end"),
+		fs.Bool("insert", false, "insert content instead of overwriting"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileWrite implements "file write".
 func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file write")
-	content := fs.String("content", "", "content to write")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	seek := fs.Int64("seek", 0, "byte offset where writing starts; negative counts from the end")
-	insert := fs.Bool("insert", false, "insert content instead of overwriting")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	content, from, seek, insert, objectID := declareFileWriteFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -371,12 +402,17 @@ func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
+// declareFileAppendFlags declares the flags of "file append".
+func declareFileAppendFlags(fs *pflag.FlagSet) (content, from, objectID *string) {
+	return fs.String("content", "", "content to append"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileAppend implements "file append".
 func runFileAppend(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file append")
-	content := fs.String("content", "", "content to append")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	content, from, objectID := declareFileAppendFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -411,11 +447,16 @@ func runFileAppend(ctx context.Context, b backend.Backend, args []string) error 
 	return nil
 }
 
+// declareFileExistsFlags declares the flags of "file exists".
+func declareFileExistsFlags(fs *pflag.FlagSet) (format, objectID *string) {
+	return fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileExists implements "file exists".
 func runFileExists(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file exists")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	format, objectID := declareFileExistsFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -445,6 +486,11 @@ func runFileExists(ctx context.Context, b backend.Backend, args []string) error 
 	return printStructured(*format, result)
 }
 
+// declareFileMkdirsFlags declares the flags of "file mkdirs".
+func declareFileMkdirsFlags(fs *pflag.FlagSet) (objectID *string) {
+	return fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileMkdirs implements "file mkdirs".
 //
 // Object storage has no empty folder, so each created level receives an
@@ -452,7 +498,7 @@ func runFileExists(ctx context.Context, b backend.Backend, args []string) error 
 // through list-dirs and exists instead of leaving a silent no-op.
 func runFileMkdirs(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file mkdirs")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	objectID := declareFileMkdirsFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -473,11 +519,16 @@ func runFileMkdirs(ctx context.Context, b backend.Backend, args []string) error 
 	return nil
 }
 
+// declareFileListDirsFlags declares the flags of "file list-dirs".
+func declareFileListDirsFlags(fs *pflag.FlagSet) (format, objectID *string) {
+	return fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileListDirs implements "file list-dirs".
 func runFileListDirs(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file list-dirs")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	format, objectID := declareFileListDirsFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -498,10 +549,15 @@ func runFileListDirs(ctx context.Context, b backend.Backend, args []string) erro
 	return printStructured(*format, result)
 }
 
+// declareFileSizeFlags declares the flags of "file size".
+func declareFileSizeFlags(fs *pflag.FlagSet) (objectID *string) {
+	return fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileSize implements "file size".
 func runFileSize(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file size")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	objectID := declareFileSizeFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -523,13 +579,18 @@ func runFileSize(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
+// declareFileOverwriteLinesFlags declares the flags of "file overwrite-lines".
+func declareFileOverwriteLinesFlags(fs *pflag.FlagSet) (end *int, content, from, objectID *string) {
+	return fs.Int("end", 0, "1-based last line; 0 replaces only start_num, -1 replaces to the end"),
+		fs.String("content", "", "replacement content"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileOverwriteLines implements "file overwrite-lines".
 func runFileOverwriteLines(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file overwrite-lines")
-	end := fs.Int("end", 0, "1-based last line; 0 replaces only start_num, -1 replaces to the end")
-	content := fs.String("content", "", "replacement content")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	end, content, from, objectID := declareFileOverwriteLinesFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -564,13 +625,18 @@ func runFileOverwriteLines(ctx context.Context, b backend.Backend, args []string
 	return nil
 }
 
+// declareFileInsertFlags declares the flags of "file insert".
+func declareFileInsertFlags(fs *pflag.FlagSet) (content, from *string, before *bool, objectID *string) {
+	return fs.String("content", "", "content to insert"),
+		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
+		fs.Bool("before", false, "insert before the line instead of after"),
+		fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileInsert implements "file insert".
 func runFileInsert(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file insert")
-	content := fs.String("content", "", "content to insert")
-	from := fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)")
-	before := fs.Bool("before", false, "insert before the line instead of after")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	content, from, before, objectID := declareFileInsertFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -605,6 +671,11 @@ func runFileInsert(ctx context.Context, b backend.Backend, args []string) error 
 	return nil
 }
 
+// declareFileDeleteFlags declares the flags of "file delete".
+func declareFileDeleteFlags(fs *pflag.FlagSet) (objectID *string) {
+	return fs.String("object", "", "data object that holds the file (required)")
+}
+
 // runFileDelete implements "file delete".
 //
 // It removes one file inside the object. The object root and the mandatory
@@ -613,7 +684,7 @@ func runFileInsert(ctx context.Context, b backend.Backend, args []string) error 
 // refused as well, because there is no recursive delete.
 func runFileDelete(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file delete")
-	objectID := fs.String("object", "", "data object that holds the file (required)")
+	objectID := declareFileDeleteFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

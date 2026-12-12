@@ -25,13 +25,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// declareCreateFlags declares the flags of the "create" command.
+func declareCreateFlags(fs *pflag.FlagSet) (classify, tags, description, from *string) {
+	return fs.String("classify", "", "comma-separated classify directories after the time prefix"),
+		fs.String("tag", "", "comma-separated tags for the object"),
+		fs.String("description", "", "object description"),
+		fs.String("from", "", "local file or tar archive to use as initial actual data (use - for stdin); markdown content is required")
+}
+
 // runCreate implements the "create" command.
 func runCreate(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("create")
-	classify := fs.String("classify", "", "comma-separated classify directories after the time prefix")
-	tags := fs.String("tag", "", "comma-separated tags for the object")
-	description := fs.String("description", "", "object description")
-	from := fs.String("from", "", "local file or tar archive to use as initial actual data (use - for stdin); markdown content is required")
+	classify, tags, description, from := declareCreateFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -353,10 +358,15 @@ func runStat(ctx context.Context, b backend.Backend, args []string) error {
 	return runStatOne(ctx, b, args)
 }
 
+// declareStatOneFlags declares the flags of the "stat" command.
+func declareStatOneFlags(fs *pflag.FlagSet) (format *string) {
+	return fs.String("format", "yaml", "output format: yaml or json")
+}
+
 // runStatOne prints stat metrics for one object.
 func runStatOne(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("stat")
-	format := fs.String("format", "yaml", "output format: yaml or json")
+	format := declareStatOneFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -399,14 +409,19 @@ type statRankRow struct {
 	LastWrittenAt *time.Time          `json:"last_written_at,omitempty" yaml:"last_written_at,omitempty"`
 }
 
+// declareStatTopFlags declares the flags of the "stat top" command.
+func declareStatTopFlags(fs *pflag.FlagSet) (by, order *string, limit *int, status, format *string) {
+	return fs.String("by", "read", "sort key: read, write, or last_read"),
+		fs.String("order", "desc", "sort order: desc or asc"),
+		fs.Int("limit", 10, "maximum number of rows"),
+		fs.String("status", "active", "status filter: active, deleted, ceased, or all"),
+		fs.String("format", "yaml", "output format: yaml or json")
+}
+
 // runStatTop ranks objects by a selected stat metric.
 func runStatTop(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("stat top")
-	by := fs.String("by", "read", "sort key: read, write, or last_read")
-	order := fs.String("order", "desc", "sort order: desc or asc")
-	limit := fs.Int("limit", 10, "maximum number of rows")
-	status := fs.String("status", "active", "status filter: active, deleted, ceased, or all")
-	format := fs.String("format", "yaml", "output format: yaml or json")
+	by, order, limit, status, format := declareStatTopFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -545,16 +560,21 @@ func formatStatTime(value *time.Time) string {
 	return value.Local().Format(time.RFC3339)
 }
 
+// declareListFlags declares the flags of the "list" command.
+func declareListFlags(fs *pflag.FlagSet) (includeDeleted *bool, offset, limit *int, format, sort, tagList *string, withStat *bool) {
+	return fs.Bool("include-deleted", false, "include deleted and ceased objects"),
+		fs.Int("offset", 0, "number of results to skip"),
+		fs.Int("limit", 0, "maximum number of results to return"),
+		fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("sort", "time:desc", "sort order: time:desc (newest first) or time:asc (oldest first)"),
+		fs.String("tag", "", "comma-separated tags to filter results"),
+		fs.Bool("with-stat", false, "include object stat fields")
+}
+
 // runList implements the "list" command.
 func runList(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("list")
-	includeDeleted := fs.Bool("include-deleted", false, "include deleted and ceased objects")
-	offset := fs.Int("offset", 0, "number of results to skip")
-	limit := fs.Int("limit", 0, "maximum number of results to return")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	sort := fs.String("sort", "time:desc", "sort order: time:desc (newest first) or time:asc (oldest first)")
-	tagList := fs.String("tag", "", "comma-separated tags to filter results")
-	withStat := fs.Bool("with-stat", false, "include object stat fields")
+	includeDeleted, offset, limit, format, sort, tagList, withStat := declareListFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -604,10 +624,15 @@ func parseTagList(s string) []string {
 	return out
 }
 
+// declareUpdateFlags declares the flags of the "update" command.
+func declareUpdateFlags(fs *pflag.FlagSet) (description *string) {
+	return fs.String("description", "", "new object description")
+}
+
 // runUpdate implements the "update" command.
 func runUpdate(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("update")
-	description := fs.String("description", "", "new object description")
+	description := declareUpdateFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -641,10 +666,15 @@ func hasFlag(fs *pflag.FlagSet, name string) bool {
 	return found
 }
 
+// declareRecoverFlags declares the flags of the "recover" command.
+func declareRecoverFlags(fs *pflag.FlagSet) (from *string) {
+	return fs.String("from", "", "tar archive to restore as the object's actual data (use - for stdin)")
+}
+
 // runRecover implements the "recover" command.
 func runRecover(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("recover")
-	from := fs.String("from", "", "tar archive to restore as the object's actual data (use - for stdin)")
+	from := declareRecoverFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -670,11 +700,16 @@ func runRecover(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
+// declareGCFlags declares the flags of the "gc" command.
+func declareGCFlags(fs *pflag.FlagSet) (dryRun *bool, status *string) {
+	return fs.Bool("dry-run", false, "list candidates without deleting"),
+		fs.String("status", "", "filter by status: creating, deleted, or ceased")
+}
+
 // runGC implements the "gc" command.
 func runGC(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("gc")
-	dryRun := fs.Bool("dry-run", false, "list candidates without deleting")
-	status := fs.String("status", "", "filter by status: creating, deleted, or ceased")
+	dryRun, status := declareGCFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -748,15 +783,20 @@ func runGC(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
+// declareSearchFlags declares the flags of the "search" command.
+func declareSearchFlags(fs *pflag.FlagSet) (includeDeleted *bool, offset, limit *int, format, sort *string, withStat *bool) {
+	return fs.Bool("include-deleted", false, "include deleted and ceased objects"),
+		fs.Int("offset", 0, "number of results to skip"),
+		fs.Int("limit", 0, "maximum number of results to return"),
+		fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("sort", "time:desc", "sort order: time:desc (newest first) or time:asc (oldest first)"),
+		fs.Bool("with-stat", false, "include object stat fields")
+}
+
 // runSearch implements the "search" command.
 func runSearch(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("search")
-	includeDeleted := fs.Bool("include-deleted", false, "include deleted and ceased objects")
-	offset := fs.Int("offset", 0, "number of results to skip")
-	limit := fs.Int("limit", 0, "maximum number of results to return")
-	format := fs.String("format", "yaml", "output format: yaml or json")
-	sort := fs.String("sort", "time:desc", "sort order: time:desc (newest first) or time:asc (oldest first)")
-	withStat := fs.Bool("with-stat", false, "include object stat fields")
+	includeDeleted, offset, limit, format, sort, withStat := declareSearchFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -981,10 +1021,15 @@ func runGetArchive(ctx context.Context, b backend.Backend, args []string) error 
 	return nil
 }
 
+// declarePutFlags declares the flags of the "put" command.
+func declarePutFlags(fs *pflag.FlagSet) (from *string) {
+	return fs.String("from", "", "local file to read (use - for stdin); default is stdin when stdin is redirected")
+}
+
 // runPut implements the "put" command.
 func runPut(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("put")
-	from := fs.String("from", "", "local file to read (use - for stdin); default is stdin when stdin is redirected")
+	from := declarePutFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
