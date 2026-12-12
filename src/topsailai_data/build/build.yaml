@@ -18,17 +18,49 @@
 # 0.x.y-0.dev<YYYYMMDDHHMMSS>.<short-commit>. The packager's default is the
 # legacy bare-timestamp scheme, which is kept for unrelated projects, so the
 # scheme must be declared here rather than assumed.
+#
+# Two packages are produced from one binary:
+#
+#   topsailai-data         the client. Carries the binary, the client skill and
+#                          the PATH entry. This is what every host installs.
+#   topsailai-data-server  the server skill only. It carries no file that the
+#                          client package already owns, so the two packages
+#                          never conflict, and it depends on the client package
+#                          for the binary that `serve` runs.
+#
+# The split exists because the binary is one artifact serving both roles, while
+# the skills are role-specific documentation. Shipping the server skill to every
+# client host is dead weight: a client-only host never runs `serve`. Splitting
+# the *skill* rather than the *binary* keeps one binary, one version and one
+# upgrade path, and costs one extra stanza because the packager iterates every
+# stanza in this file.
+#
+# The install prefix is declared once, as a YAML anchor, so the binary path, the
+# PATH entry and the postinst cannot drift apart. It is `/topsailai/bin` because
+# that is the product's own executable directory: the core repository already
+# documents `{TOPSAILAI_HOME}/bin` as the place an operator-installed executable
+# lives, and `/topsailai` is the last fallback of that same home resolution.
+# Installing into `/TopsailAI/src/topsailai_data/bin` instead would put a
+# package-owned binary inside a git working tree, where `make clean` deletes it
+# and `git status` reports it as a foreign file.
 topsailai-data:
   version_scheme: 'semver-dev'
   non-src:
     # The compiled Go binary. bin/ is gitignored in this repository, so the
     # binary must be built before packaging.
-    'bin/topsailai-data': '/TopsailAI/src/topsailai_data/bin/topsailai-data'
-    # The skill definitions shipped with the data CLI.
-    'skills': '/TopsailAI/src/topsailai_data/skills'
+    'bin/topsailai-data': '/topsailai/bin/topsailai-data'
+    # The client skill only. The server skill is a separate package.
+    'skills/topsailai-data': '/TopsailAI/src/topsailai_data/skills/topsailai-data'
+    # The folder index for the skills directory.
+    'skills/README.md': '/TopsailAI/src/topsailai_data/skills/README.md'
     # This package owns its own PATH entry, so the topsailai core package does
     # not have to provide one for the data CLI.
     'build/topsailai-data.sh': '/etc/profile.d/topsailai-data.sh'
+    # The canonical upstart job, shipped as an example rather than as a live
+    # conffile. The job names a service account and an environment directory,
+    # which are properties of one deployment; a package that owned the live file
+    # would overwrite the operator's values on every upgrade.
+    'deploy/upstart/topsailai-data.conf': '/usr/share/doc/topsailai-data/examples/topsailai-data.conf'
   control:
     template: 'build/template/control'
     params:
@@ -37,7 +69,36 @@ topsailai-data:
     template: 'build/template/postinst'
     params:
       lib_home: '/TopsailAI/src/topsailai_data'
+      bin_dir: '/topsailai/bin'
+      skill_name: 'topsailai-data'
+      link_bin: 'yes'
   prerm:
     template: 'build/template/prerm'
     params:
       lib_home: '/TopsailAI/src/topsailai_data'
+      skill_name: 'topsailai-data'
+
+topsailai-data-server:
+  version_scheme: 'semver-dev'
+  non-src:
+    # The server skill only. The binary belongs to the client package, so this
+    # package installs no executable and cannot conflict with it.
+    'skills/topsailai-data-server': '/TopsailAI/src/topsailai_data/skills/topsailai-data-server'
+  control:
+    template: 'build/template/control'
+    params:
+      # The server skill documents `serve`, which only the client package's
+      # binary provides, so the dependency is real rather than cosmetic.
+      depends: 'topsailai-data'
+  postinst:
+    template: 'build/template/postinst'
+    params:
+      lib_home: '/TopsailAI/src/topsailai_data'
+      bin_dir: '/topsailai/bin'
+      skill_name: 'topsailai-data-server'
+      link_bin: 'no'
+  prerm:
+    template: 'build/template/prerm'
+    params:
+      lib_home: '/TopsailAI/src/topsailai_data'
+      skill_name: 'topsailai-data-server'
