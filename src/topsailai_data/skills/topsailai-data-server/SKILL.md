@@ -274,9 +274,13 @@ The project ships a multi-stage `docker/Dockerfile` that builds a static
 binary and runs it as an unprivileged user on `alpine`.
 
 ```
-make docker-build IMAGE_TAG=latest
-make docker-run IMAGE_TAG=latest
+make image
+make docker-run IMAGE_TAG=$(make -s version | awk '/dev version/{print $3}')
 ```
+
+`make image` is a development build: it tags the image with the development
+version and does not move `latest`. Only `make release REVISION=<n>` produces a
+release version and publishes `latest`.
 
 Or with plain Docker:
 
