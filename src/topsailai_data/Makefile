@@ -161,11 +161,14 @@ DEPLOY_HOST ?=
 # build. Override with GOPROXY=<mirror>,direct on hosts behind a mirror.
 GOPROXY ?= https://proxy.golang.org,direct
 
-# Extra flags for `docker build`. Empty by default, so the target behaves the
-# same everywhere. A host whose containers have no DNS resolver needs
-# DOCKER_BUILD_FLAGS=--network=host; that is an environment property, so it is
-# passed in rather than hardcoded here.
-DOCKER_BUILD_FLAGS ?=
+# Extra flags for `docker build`. Defaults to `--network=host` because the
+# build stage runs `go mod download`, and on this host the default bridge
+# network resolves proxy.golang.org to a blocked address and times out, while
+# the host network reaches it. Measured 2026-12-13: bridge build failed with
+# `dial tcp 142.250.73.145:443: i/o timeout`; the same build with
+# `--network=host` completed `go mod download` in 9.2s. Override with
+# `DOCKER_BUILD_FLAGS=` on a host whose bridge network can reach the proxy.
+DOCKER_BUILD_FLAGS ?= --network=host
 
 # Refuse to build when VERSION is missing or is not a 0.x.y product version. A
 # build that cannot read the single source of truth must not invent a number,

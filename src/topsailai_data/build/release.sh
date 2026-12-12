@@ -187,12 +187,22 @@ image_binary_version=$(docker run --rm "topsailai-data:$release_version" --versi
 [ "$image_binary_version" = "$version" ] || \
     fail "the image binary reports [$image_binary_version], expected the product version [$version]"
 
+# The package installs the binary at the path build.yaml declares, so the check
+# reads that path from build.yaml instead of repeating it here. A second
+# hardcoded copy is what drifted when the install prefix moved to /topsailai/bin:
+# the check kept looking in the old source-tree location, found nothing, and
+# compared an empty string against the version, so every release was refused.
+deb_binary_path=$(sed -n "s/^[[:space:]]*'bin\/topsailai-data':[[:space:]]*'\([^']*\)'.*/\1/p" \
+    "$project_dir/build/build.yaml" | head -n 1)
+[ -n "$deb_binary_path" ] || \
+    fail "build.yaml does not declare the bin/topsailai-data install path"
+
 deb_binary_version=$(dpkg-deb -x "$deb_file" "$project_dir/.tmp/release-verify" 2>/dev/null; \
-    "$project_dir/.tmp/release-verify/TopsailAI/src/topsailai_data/bin/topsailai-data" --version 2>/dev/null \
+    "$project_dir/.tmp/release-verify$deb_binary_path" --version 2>/dev/null \
     | awk 'NR==1{print $2}')
 rm -rf "$project_dir/.tmp/release-verify"
 [ "$deb_binary_version" = "$version" ] || \
-    fail "the package binary reports [$deb_binary_version], expected the product version [$version]"
+    fail "the package binary at [$deb_binary_path] reports [$deb_binary_version], expected the product version [$version]"
 
 echo "  verified: package [$deb_version], image tag [$release_version], both binaries report [$version]"
 
