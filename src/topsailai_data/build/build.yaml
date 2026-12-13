@@ -42,7 +42,11 @@
 # lives, and `/topsailai` is the last fallback of that same home resolution.
 # Installing into `/TopsailAI/src/topsailai_data/bin` instead would put a
 # package-owned binary inside a git working tree, where `make clean` deletes it
-# and `git status` reports it as a foreign file.
+# and `git status` reports it as a foreign file. The same reasoning applies to
+# the skills: they are tracked source files, so a package that installed them
+# into the working tree made `dpkg -r` delete tracked files and made the postinst
+# rewrite a tracked symlink. Both now land under `/topsailai`, which is the
+# product's own directory and outside every git checkout.
 topsailai-data:
   version_scheme: 'semver-dev'
   non-src:
@@ -50,9 +54,9 @@ topsailai-data:
     # binary must be built before packaging.
     'bin/topsailai-data': '/topsailai/bin/topsailai-data'
     # The client skill only. The server skill is a separate package.
-    'skills/topsailai-data': '/TopsailAI/src/topsailai_data/skills/topsailai-data'
+    'skills/topsailai-data': '/topsailai/skills/topsailai-data'
     # The folder index for the skills directory.
-    'skills/README.md': '/TopsailAI/src/topsailai_data/skills/README.md'
+    'skills/README.md': '/topsailai/skills/README.md'
     # This package owns its own PATH entry, so the topsailai core package does
     # not have to provide one for the data CLI.
     'build/topsailai-data.sh': '/etc/profile.d/topsailai-data.sh'
@@ -68,14 +72,14 @@ topsailai-data:
   postinst:
     template: 'build/template/postinst'
     params:
-      lib_home: '/TopsailAI/src/topsailai_data'
+      lib_home: '/topsailai'
       bin_dir: '/topsailai/bin'
       skill_name: 'topsailai-data'
       link_bin: 'yes'
   prerm:
     template: 'build/template/prerm'
     params:
-      lib_home: '/TopsailAI/src/topsailai_data'
+      lib_home: '/topsailai'
       skill_name: 'topsailai-data'
 
 topsailai-data-server:
@@ -83,7 +87,7 @@ topsailai-data-server:
   non-src:
     # The server skill only. The binary belongs to the client package, so this
     # package installs no executable and cannot conflict with it.
-    'skills/topsailai-data-server': '/TopsailAI/src/topsailai_data/skills/topsailai-data-server'
+    'skills/topsailai-data-server': '/topsailai/skills/topsailai-data-server'
   control:
     template: 'build/template/control'
     params:
@@ -93,12 +97,12 @@ topsailai-data-server:
   postinst:
     template: 'build/template/postinst'
     params:
-      lib_home: '/TopsailAI/src/topsailai_data'
+      lib_home: '/topsailai'
       bin_dir: '/topsailai/bin'
       skill_name: 'topsailai-data-server'
       link_bin: 'no'
   prerm:
     template: 'build/template/prerm'
     params:
-      lib_home: '/TopsailAI/src/topsailai_data'
+      lib_home: '/topsailai'
       skill_name: 'topsailai-data-server'

@@ -76,7 +76,7 @@ with open(template_path) as handle:
 
 params = {
     "skill_name": skill_name,
-    "lib_home": work + "/root/TopsailAI/src/topsailai_data",
+    "lib_home": work + "/root/topsailai",
     "bin_dir": work + "/root/topsailai/bin",
     "link_bin": link_bin,
 }
@@ -116,7 +116,7 @@ pass "the postinst created the skill link [$link]"
 
 # The link must point at the skill inside the package, not at a source tree.
 target=$(readlink "$link")
-expected="$work/root/TopsailAI/src/topsailai_data/skills/$skill_name"
+expected="$work/root/topsailai/skills/$skill_name"
 [ "$target" = "$expected" ] || fail "the skill link points at [$target], expected [$expected]"
 pass "the skill link points at the packaged skill"
 
@@ -126,7 +126,7 @@ pass "the skill link points at the packaged skill"
 pass "the postinst created the binary directory"
 
 # Only the package that owns the binary repoints the skill's bin link.
-skill_bin="$work/root/TopsailAI/src/topsailai_data/skills/$skill_name/bin/topsailai-data"
+skill_bin="$work/root/topsailai/skills/$skill_name/bin/topsailai-data"
 if [ "$link_bin" = "yes" ]; then
     [ -L "$skill_bin" ] || fail "the client postinst did not repoint the skill bin link"
     bin_target=$(readlink "$skill_bin")
