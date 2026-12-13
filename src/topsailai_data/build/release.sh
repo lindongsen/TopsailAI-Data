@@ -206,6 +206,18 @@ rm -rf "$project_dir/.tmp/release-verify"
 
 echo "  verified: package [$deb_version], image tag [$release_version], both binaries report [$version]"
 
+# --- Archive the verified artifacts -----------------------------------------
+# After every check above has passed and before the first irreversible step
+# (tagging the image, then the git tag). Archiving an unverified artifact is
+# worse than not archiving: it gives a bad package the appearance of a record.
+#
+# The archive root is outside every checkout, because the build directory this
+# reads from is scratch space that `make clean` deletes.
+"$script_dir/archive-artifacts.sh" \
+    --deb-dir "$deb_output_dir" \
+    --archive-root "${RELEASE_ARCHIVE_ROOT:-/opt/artifacts}" \
+    --project topsailai-data || fail "archiving the release artifacts failed"
+
 # A release publishes the immutable release tag and the movable `latest`, plus a
 # commit-addressed tag. `latest` is a convenience pointer, never a deploy target.
 docker tag "topsailai-data:$release_version" "topsailai-data:sha-$short_commit"

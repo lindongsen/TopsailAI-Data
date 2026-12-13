@@ -237,6 +237,22 @@ DEV_TOOLS ?= /usr/local/sbin/dev-tools
 DEB_OUTPUT_DIR ?= $(CURDIR)/build/output
 VERSION_SCHEME ?= semver-dev
 
+# Archive root. Deliberately no default: a silent default turns "forgot to pass
+# it" into "archived somewhere nobody knows", which is the same as not
+# archiving. An empty value fails instead.
+#
+# The archive lives outside every checkout, because a build directory is scratch
+# space and `git clean -xdf` deletes untracked files. The script refuses a path
+# inside a worktree, so this cannot be pointed at one by accident.
+ARCHIVE_DIR ?=
+
+# The root a release archives into. /opt rather than /srv: / is the system disk
+# (92G, 15G free) and filling it breaks apt, journald and /tmp, while /opt is
+# the data disk (377G, 38G free) where a full disk only stops builds. The
+# archive also sits on the same filesystem as the source, so one rsync migrates
+# both and the archive cannot be left behind on an old machine.
+RELEASE_ARCHIVE_ROOT ?= /opt/artifacts
+
 .PHONY: deb
 deb: check-version build
 	@mkdir -p $(DEB_OUTPUT_DIR) $(CURDIR)/.tmp
@@ -250,6 +266,23 @@ deb: check-version build
 	done
 	@rm -f $(CURDIR)/.tmp/deb-marker
 	@ls -lh $(DEB_OUTPUT_DIR)/*.deb
+
+# Archive the packages already in the output directory. Separate from `deb` on
+# purpose: a development build carries a timestamped version, so archiving every
+# one of them would accumulate a directory per build. A release archives, and an
+# operator who wants a development build kept can ask for it.
+#
+# ARCHIVE_DIR has no default, so this target refuses to run without one.
+.PHONY: archive
+archive:
+	@$(CURDIR)/build/archive-artifacts.sh \
+		--deb-dir $(DEB_OUTPUT_DIR) \
+		--archive-root "$(ARCHIVE_DIR)" \
+		--project topsailai-data
+
+# Build and archive in one step, for a development build that must be kept.
+.PHONY: deb-archive
+deb-archive: deb archive
 
 # Release one version. This is the only release entry point: `make deb` and
 # `make image` are development builds and no flag turns either into a release.
@@ -271,7 +304,8 @@ REVISION ?= 1
 
 .PHONY: release
 release:
-	@DEV_TOOLS="$(DEV_TOOLS)" $(CURDIR)/build/release.sh "$(REVISION)"
+	@DEV_TOOLS="$(DEV_TOOLS)" RELEASE_ARCHIVE_ROOT="$(RELEASE_ARCHIVE_ROOT)" \
+		$(CURDIR)/build/release.sh "$(REVISION)"
 
 # Print the version strings this checkout would produce, so a wrong value is
 # visible before an artifact exists.
@@ -297,6 +331,8 @@ help:
 	@echo "  image        - Build the server container image (development build)"
 	@echo "  docker-run   - Run the server container locally"
 	@echo "  deb          - Build the Debian package into build/output (development build)"
+	@echo "  archive      - Copy the built packages to ARCHIVE_DIR (no default; must be passed)"
+	@echo "  deb-archive  - Build the package and archive it in one step"
 	@echo "  release      - Release one version (REVISION defaults to 1; needs human approval)"
 	@echo "  version      - Print the version strings this checkout produces"
 	@echo "  check-version- Refuse to build when VERSION is missing or invalid"
