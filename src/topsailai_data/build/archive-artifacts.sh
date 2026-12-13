@@ -169,7 +169,36 @@ tree_state=clean
 if [ -n "$(git -C "$deb_dir" status --porcelain 2>/dev/null || true)" ]; then
     tree_state=dirty
 fi
-build_date=$(TZ=UTC git -C "$deb_dir" show -s --format=%cd --date=format:%Y-%m-%dT%H:%M:%SZ HEAD 2>/dev/null || true)
+# build_date is when the package set was produced, taken from the packages
+# themselves. It is deliberately NOT the commit date: a commit can be hours or
+# days older than the build, and rebuilding the same commit produces a new
+# build date. Conflating the two made the field move whenever HEAD moved, so the
+# same archived bytes reported a different "build date" on every re-run.
+#
+# The deb control carries no build-time field -- measured on this project:
+# Build-Date, Build-Date-UTC, Built-At, Built-Date, Build-Time, Timestamp and
+# Date are all empty -- so the file mtime is the only evidence available. The
+# newest mtime in the set is used, because that is when the set was complete.
+#
+# The value is rendered in UTC explicitly. A format string that hardcodes a
+# trailing Z while git renders the commit's own local timezone produces a
+# timestamp that is wrong by the offset and looks authoritative.
+build_epoch=0
+build_date=
+for f in "$deb_dir"/*.deb; do
+    [ -e "$f" ] || continue
+    m=$(stat -c %Y "$f" 2>/dev/null || true)
+    [ -n "$m" ] || fail "cannot read the mtime of [$f]"
+    if [ "$m" -gt "$build_epoch" ]; then
+        build_epoch=$m
+        build_date=$(TZ=UTC date -d "@$m" +%Y-%m-%dT%H:%M:%SZ)
+    fi
+done
+[ -n "$build_date" ] || fail "cannot determine the build date from [$deb_dir]"
+
+# The commit date is a separate fact and keeps its own name. git renders it
+# with the correct offset, so no format string is imposed on it.
+commit_date=$(git -C "$deb_dir" show -s --format=%cd --date=iso-strict HEAD 2>/dev/null || true)
 archived_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 archived_by=$(hostname 2>/dev/null || echo unknown)
 
@@ -268,6 +297,7 @@ manifest_new="$target_dir/.manifest.txt.new"
     echo "short_commit=$short_commit"
     echo "tree_state=$tree_state"
     echo "build_date=$build_date"
+    echo "commit_date=$commit_date"
     echo "archived_at=$archived_at"
     echo "archived_by=$archived_by"
     echo "archive_root=$archive_root"
