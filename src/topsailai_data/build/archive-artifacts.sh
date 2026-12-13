@@ -6,8 +6,8 @@
 # overwrites what it held. An archive is a record. This script copies a verified
 # package set out of the build directory into a path that no clean target
 # reaches, and writes a manifest that answers two questions a version string
-# cannot: which commit produced these bytes, and is this the binary that is
-# running.
+# cannot: which binary is this, and where did the repository stand when the
+# archive was made.
 #
 # Usage:
 #   archive-artifacts.sh --deb-dir <dir> --archive-root <abs-path> --project <name>
@@ -151,10 +151,13 @@ for f in "$deb_dir"/*.deb; do
     fi
 done
 
-# C7: the commit must resolve, because the manifest's whole purpose is to name
-# the source the bytes came from.
-commit=$(git -C "$deb_dir" rev-parse HEAD 2>/dev/null || true)
-[ -n "$commit" ] || fail "cannot resolve HEAD in [$deb_dir]"
+# C7: HEAD must resolve, because the manifest records where the repository stood
+# when the archive was made. It is named head_commit, not commit, because it is
+# not the commit the package was built from: a build can happen on a dirty tree
+# and the archive can run after further commits. The field that identifies the
+# binary is payload_md5.
+head_commit=$(git -C "$deb_dir" rev-parse HEAD 2>/dev/null || true)
+[ -n "$head_commit" ] || fail "cannot resolve HEAD in [$deb_dir]"
 short_commit=$(git -C "$deb_dir" rev-parse --short HEAD 2>/dev/null || true)
 [ -n "$short_commit" ] || fail "cannot resolve the short commit in [$deb_dir]"
 
@@ -183,6 +186,13 @@ fi
 # The value is rendered in UTC explicitly. A format string that hardcodes a
 # trailing Z while git renders the commit's own local timezone produces a
 # timestamp that is wrong by the offset and looks authoritative.
+#
+# Inherent limitation: build_date is when this deb file was last written, not a
+# build time recorded by the packager. A deb copied in from elsewhere keeps its
+# original mtime only under `cp -p`, which is what the copy below uses; a plain
+# `cp` would reset it to the copy time and the field would then describe the
+# copy, not the build. There is no better source: the control file carries no
+# build-time field on this project.
 build_epoch=0
 build_date=
 for f in "$deb_dir"/*.deb; do
@@ -293,7 +303,8 @@ manifest_new="$target_dir/.manifest.txt.new"
     echo "# archive manifest"
     echo "project=$project"
     echo "package_version=$version"
-    echo "commit=$commit"
+    echo "head_commit=$head_commit"
+    echo "head_commit_note=the HEAD at archive time, not necessarily the commit the package was built from; use payload_md5 to identify the binary"
     echo "short_commit=$short_commit"
     echo "tree_state=$tree_state"
     echo "build_date=$build_date"
