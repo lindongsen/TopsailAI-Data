@@ -136,9 +136,13 @@ echo
 
 # --- Build both artifacts from this commit ----------------------------------
 
-# The release target clears the packaging output directory itself. `make clean`
-# removes only ./bin and the Go test cache, so a stale package survives it and a
-# "newest artifact in this directory" lookup can read the old value.
+# The release target clears the packaging output directory itself, even though
+# `make clean` now clears it too. The two are not redundant: this script must
+# produce a package set that contains only what it just built, and it cannot
+# assume the operator ran `make clean` first. A stale package left beside the
+# new one is what makes a "newest artifact in this directory" lookup read the
+# wrong version, and the packager's own staging directory (.deb/) lives inside
+# the output directory as well.
 deb_output_dir="$project_dir/build/output"
 rm -rf "$deb_output_dir"
 echo "  cleared packaging output directory [$deb_output_dir]"
