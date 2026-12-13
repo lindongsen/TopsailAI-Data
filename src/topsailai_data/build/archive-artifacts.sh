@@ -209,7 +209,8 @@ done
 # The commit date is a separate fact and keeps its own name. git renders it
 # with the correct offset, so no format string is imposed on it.
 commit_date=$(git -C "$deb_dir" show -s --format=%cd --date=iso-strict HEAD 2>/dev/null || true)
-archived_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+# archived_at is resolved after target_dir is known, because a re-run must reuse
+# the timestamp already recorded there. See the Archive section.
 archived_by=$(hostname 2>/dev/null || echo unknown)
 
 # --- Payload lookup ----------------------------------------------------------
@@ -265,6 +266,18 @@ payload_md5_for() {
 # --- Archive -----------------------------------------------------------------
 
 target_dir="$archive_root/$project/$version/$short_commit"
+
+# archived_at means "when this package set was first archived", not "when this
+# script last ran". Reusing the recorded value is what makes a re-run produce a
+# byte-identical manifest, so the comparison below can leave the file untouched.
+# Without this, every run wrote a new timestamp, the comparison never matched,
+# and the manifest was rewritten on every invocation -- which made the
+# "unchanged" branch dead code and its comment a lie.
+archived_at=
+if [ -e "$target_dir/manifest.txt" ]; then
+    archived_at=$(awk -F= '$1=="archived_at" {print substr($0, index($0,"=")+1); exit}' "$target_dir/manifest.txt")
+fi
+[ -n "$archived_at" ] || archived_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 if [ "$dry_run" -eq 1 ]; then
     echo "dry run: would archive [$deb_dir] to [$target_dir]"
