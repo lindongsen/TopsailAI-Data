@@ -110,7 +110,7 @@ mkdir -p "$home"
 TOPSAILAI_HOME="$home" HOME="$work/ignored-home" "$work/postinst" configure > "$work/postinst.out" 2>&1 \
     || { cat "$work/postinst.out" >&2; fail "the postinst exited non-zero"; }
 
-link="$home/skill/$skill_name"
+link="$home/skills/$skill_name"
 [ -L "$link" ] || fail "the postinst did not create the skill link [$link]"
 pass "the postinst created the skill link [$link]"
 
@@ -158,10 +158,10 @@ TOPSAILAI_HOME="$home" HOME="$work/ignored-home" "$work/prerm" remove > "$work/p
 pass "the prerm removed the skill link"
 
 # A real directory at that path belongs to the operator and must survive.
-mkdir -p "$home/skill/$skill_name"
+mkdir -p "$home/skills/$skill_name"
 TOPSAILAI_HOME="$home" HOME="$work/ignored-home" "$work/prerm" remove > "$work/prerm2.out" 2>&1 \
     || { cat "$work/prerm2.out" >&2; fail "the prerm failed when the path was a real directory"; }
-[ -d "$home/skill/$skill_name" ] || fail "the prerm deleted a real directory it did not create"
+[ -d "$home/skills/$skill_name" ] || fail "the prerm deleted a real directory it did not create"
 pass "the prerm kept a real directory it did not create"
 
 echo

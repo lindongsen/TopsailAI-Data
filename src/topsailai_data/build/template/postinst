@@ -45,7 +45,10 @@ case "$1" in
         # some other package happened to create it first.
         mkdir -p "$${BIN_DIR}"
 
-        SKILL_HOME="$(resolve_home)/skill"
+        # The directory is the plural `skills`, which is the name the loader and
+        # the rest of the skill tooling use; the singular `skill` is only a
+        # legacy fallback root.
+        SKILL_HOME="$(resolve_home)/skills"
         mkdir -p "$${SKILL_HOME}"
         ln -sfn "$${LIB_HOME}/skills/$${SKILL_NAME}" "$${SKILL_HOME}/$${SKILL_NAME}"
         echo "linked skill $${SKILL_NAME} into $${SKILL_HOME}"

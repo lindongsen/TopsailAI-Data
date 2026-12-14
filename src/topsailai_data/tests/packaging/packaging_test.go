@@ -257,9 +257,15 @@ func TestPostinstResolvesTheProductHomeOrder(t *testing.T) {
 			explicit, userHome, fallback)
 	}
 
-	// The link must land in the skill directory of that home.
-	if !strings.Contains(postinst, "/skill") {
-		t.Fatalf("the postinst does not link into the skill directory:\n%s", postinst)
+	// The link must land in the plural skill directory of that home. The
+	// singular `skill` is only a legacy fallback root, so a postinst that links
+	// there installs a skill the loader's primary root never sees. The exact
+	// expression is asserted rather than a bare "/skills", because the source
+	// path $${LIB_HOME}/skills/$${SKILL_NAME} contains that substring too and
+	// would satisfy a looser check while the link still landed in the wrong
+	// directory.
+	if !strings.Contains(postinst, `SKILL_HOME="$(resolve_home)/skills"`) {
+		t.Fatalf("the postinst does not link into the plural skills directory:\n%s", postinst)
 	}
 }
 

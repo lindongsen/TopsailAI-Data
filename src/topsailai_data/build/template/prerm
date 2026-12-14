@@ -32,7 +32,9 @@ case "$1" in
     #   debian: upgrade and remove
     #   centos: remove only
     remove|upgrade|0)
-        SKILL_HOME="$(resolve_home)/skill"
+        # The directory is the plural `skills`, matching the postinst, so the
+        # link that is removed is the link that was created.
+        SKILL_HOME="$(resolve_home)/skills"
         # Only a link this package created is removed. A real directory at that
         # path belongs to the operator, so it is left untouched and the reason is
         # printed instead of being silently skipped.
