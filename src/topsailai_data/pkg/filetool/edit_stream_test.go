@@ -45,7 +45,7 @@ func TestOverwriteLinesBoundedDiffMatchesWholeFileDiff(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := OverwriteWarning + unifiedDiff(before, string(afterBytes), "before", path)
+			want := unifiedDiff(before, string(afterBytes), "before", path)
 			if got != want {
 				t.Fatalf("diff mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
 			}

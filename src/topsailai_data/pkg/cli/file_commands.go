@@ -87,8 +87,9 @@ func runFile(ctx context.Context, b backend.Backend, args []string) error {
 			for _, a := range args[1:] {
 				if a == "-h" || a == "--help" {
 					PrintCommandUsage(os.Stdout, Command{
-						Name:  "file " + sub.Name,
-						Usage: "file " + sub.Usage,
+						Name:    "file " + sub.Name,
+						Usage:   "file " + sub.Usage,
+						Details: sub.Details,
 					})
 					return nil
 				}
@@ -101,7 +102,7 @@ func runFile(ctx context.Context, b backend.Backend, args []string) error {
 
 // fileSubcommands returns the registered "file" subcommands.
 func fileSubcommands() []Command {
-	return []Command{
+	commands := []Command{
 		{Name: "read", Usage: "read <file_path> --object <id> [--seek n] [--size n]", Run: runFileRead},
 		{Name: "read-lines", Usage: "read-lines <file_path> --object <id> [--start n] [--end n]", Run: runFileReadLines},
 		{Name: "read-around", Usage: "read-around <file_path> <line_number> --object <id> [--context n]", Run: runFileReadAround},
@@ -117,6 +118,32 @@ func fileSubcommands() []Command {
 		{Name: "insert", Usage: "insert <file_path> <line_num> --object <id> [--content <text>|--from <path|->] [--before]", Run: runFileInsert},
 		{Name: "delete", Usage: "delete <file_path> --object <id>", Run: runFileDelete},
 	}
+	for i := range commands {
+		commands[i].Details = fileSubcommandDetails(commands[i].Name)
+	}
+	return commands
+}
+
+// fileSubcommandDetails documents every flag and the non-obvious behavior of
+// one file subcommand.
+func fileSubcommandDetails(name string) []string {
+	details := map[string]string{
+		"read":            "Flags: --object <id> (required), --seek <bytes> (negative counts from EOF), --size <bytes> (-1 reads to EOF). Non-whitelisted extensions are bounded by TOPSAILAI_DATA_FILE_MAX_BYTES.",
+		"read-lines":      "Flags: --object <id> (required), --start <line> (default 1), --end <line> (0 reads only start; -1 reads to EOF).",
+		"read-around":     "Flags: --object <id> (required), --context <lines> (default 10). line_number is 1-based.",
+		"read-context":    "Flags: --object <id> (required), --context <lines> (default 10), --case-sensitive. pattern is a regular expression.",
+		"read-files":      "Flags: --object <id> (required), --format yaml|json (default yaml). Per-file failures are returned as Error values.",
+		"write":           "Flags: --object <id> (required), --content <text>, --from <path|->, --seek <bytes>, --insert. --from wins over --content; redirected stdin is used when both are absent. Content is byte-exact and no newline is added.",
+		"append":          "Flags: --object <id> (required), --content <text>, --from <path|->. --from wins over --content; redirected stdin is used when both are absent. Content is byte-exact and no newline is added.",
+		"exists":          "Flags: --object <id> (required), --format yaml|json (default yaml). Each positional argument must be name=path.",
+		"mkdirs":          "Flags: --object <id> (required). Explicitly created folders receive AGENTS.md markers; an empty path or . addresses the object root and adds no marker.",
+		"list-dirs":       "Flags: --object <id> (required), --format yaml|json (default yaml). An empty path or . lists the object root; per-folder failures are returned as Error values.",
+		"size":            "Flags: --object <id> (required). Reports bytes for a regular file and refuses folders.",
+		"overwrite-lines": "Flags: --object <id> (required), --end <line> (0 replaces only start; -1 replaces to EOF), --content <text>, --from <path|->. Returns only a unified diff; re-read line numbers before another edit.",
+		"insert":          "Flags: --object <id> (required), --before, --content <text>, --from <path|->. The reference line must exist; returns a unified diff.",
+		"delete":          "Flags: --object <id> (required). Removes one regular file; refuses the object root, folders, and the mandatory <object>.md boundary.",
+	}
+	return []string{details[name]}
 }
 
 // printFileUsage writes the "file" command group usage.
@@ -132,7 +159,7 @@ func printFileUsage(w io.Writer) {
 	fmt.Fprintln(w, "  read truncates content whose extension is not whitelisted; the limit is")
 	fmt.Fprintln(w, "  TOPSAILAI_DATA_FILE_MAX_BYTES (default 30000).")
 	fmt.Fprintln(w, "  --end 0 reads only --start; --end -1 reads through the end of the file.")
-	fmt.Fprintln(w, "  overwrite-lines and insert print a unified diff of the change.")
+	fmt.Fprintln(w, "  overwrite-lines and insert print only a unified diff; re-read before another line edit.")
 	fmt.Fprintln(w, "  write, append, overwrite-lines, and insert read redirected stdin when")
 	fmt.Fprintln(w, "  neither --content nor --from is given.")
 	fmt.Fprintln(w, "  --object <id> is required. Every command runs against the actual data of")

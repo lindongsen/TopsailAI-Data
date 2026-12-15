@@ -28,6 +28,7 @@ type Command struct {
 	Details []string
 	Run     func(ctx context.Context, b backend.Backend, args []string) error
 }
+
 // Run parses the command line and dispatches to the appropriate subcommand.
 // When no command is provided, Run prints usage and returns nil.
 func Run(ctx context.Context, b backend.Backend, args []string) error {
@@ -315,8 +316,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  put-archive <id> <archive> reads the archive from the positional argument (use - for stdin).")
 	fmt.Fprintln(w, "  create reads initial object data from --from <path|-> or from redirected stdin.")
 	fmt.Fprintln(w, "  version, -v, and --version print the build version, commit, and build date.")
-	fmt.Fprintln(w, "  push, pull, and sync transfer only <id>.md, the description, and the tags;")
-	fmt.Fprintln(w, "  other files, subfolders, and the classify path are not transferred.")
+	fmt.Fprintln(w, "  push, pull, and sync transfer the complete payload archive, description, tags,")
+	fmt.Fprintln(w, "  and classify path; usage statistics and CreatedAt are not transferred.")
 	fmt.Fprintln(w, "  Run \"topsailai-data <command> -h\" to see that command's own flags.")
 	fmt.Fprintln(w)
 

@@ -501,10 +501,10 @@ Feature: File and folder capabilities inside a data object
     Then the command succeeds
     And stdout contains "5"
 
-  Scenario: Replace a single line and report a diff
+  Scenario: Replace a single line and report a clean diff
     Given an isolated topsailai-data store
     And an object "demo" with files:
-      | path         | content            |
+      | path          | content            |
       | notes/edit.md | one\ntwo\nthree\n |
     When I run the file command with arguments:
       | overwrite-lines |
@@ -515,7 +515,7 @@ Feature: File and folder capabilities inside a data object
       | --content |
       | TWO\n |
     Then the command succeeds
-    And stdout contains "You CANNOT call continuously"
+    And stdout contains "--- before"
     And stdout contains "+TWO"
     And object "demo" file "notes/edit.md" equals "one\nTWO\nthree\n"
 
@@ -599,6 +599,22 @@ Feature: File and folder capabilities inside a data object
       | --before |
     Then the command succeeds
     And object "demo" file "notes/insert-line.md" equals "one\nbefore-two\ntwo\n"
+
+  Scenario: Reject an insert reference beyond the file length
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path                 | content   |
+      | notes/insert-line.md | one\ntwo\n |
+    When I run the file command with arguments:
+      | insert |
+      | notes/insert-line.md |
+      | 3 |
+      | --object |
+      | demo |
+      | --content |
+      | stale |
+    Then the command fails with "exceeds file length"
+    And object "demo" file "notes/insert-line.md" equals "one\ntwo\n"
 
   Scenario: Report the size of a written file
     Given an isolated topsailai-data store
@@ -813,7 +829,7 @@ Feature: File and folder capabilities inside a data object
       | ../outside.md |
       | --object |
       | demo |
-    Then the command fails with "object not found"
+    Then the command fails with "parent traversal"
 
   Scenario: Read a file whose name matches the object marker
     Given an isolated topsailai-data store

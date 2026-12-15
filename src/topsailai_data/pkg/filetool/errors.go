@@ -34,6 +34,9 @@ type ParameterError struct {
 
 // Error renders the parameter error with its parameter name and reason.
 func (e *ParameterError) Error() string {
+	if value, ok := e.Value.(string); ok {
+		return fmt.Sprintf("%v: invalid %s=%q: %s", ErrInvalidParameter, e.Parameter, value, e.Reason)
+	}
 	return fmt.Sprintf("%v: invalid %s=%v: %s", ErrInvalidParameter, e.Parameter, e.Value, e.Reason)
 }
 

@@ -486,14 +486,16 @@ func TestFileMkdirsCommandIsIdempotent(t *testing.T) {
 }
 
 // TestFileMkdirsCommandSkipsObjectRoot proves the object root is never given a
-// marker file.
+// marker file. Both documented root spellings behave identically.
 func TestFileMkdirsCommandSkipsObjectRoot(t *testing.T) {
 	mgr, ctx := setupFileManager(t, 0, nil)
 	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{"demo.md": "marker"})
 
-	out := runFileCommand(t, ctx, mgr, "mkdirs", ".", "--object", "demo")
-	if strings.TrimSpace(out) != "OK" {
-		t.Fatalf("expected OK, got %q", out)
+	for _, rootPath := range []string{"", "."} {
+		out := runFileCommand(t, ctx, mgr, "mkdirs", rootPath, "--object", "demo")
+		if strings.TrimSpace(out) != "OK" {
+			t.Fatalf("path %q: expected OK, got %q", rootPath, out)
+		}
 	}
 
 	root := decodeListing(t, runFileCommand(t, ctx, mgr, "list-dirs", "", "--format", "json", "--object", "demo"))
@@ -592,8 +594,8 @@ func TestFileOverwriteLinesCommand(t *testing.T) {
 	})
 
 	out := runFileCommand(t, ctx, mgr, "overwrite-lines", "note.md", "2", "--content", "TWO\n", "--object", "demo")
-	if !strings.Contains(out, "You CANNOT call continuously") {
-		t.Fatalf("expected the overwrite warning, got %q", out)
+	if !strings.HasPrefix(out, "--- before\n") {
+		t.Fatalf("expected a clean unified diff, got %q", out)
 	}
 	if !strings.Contains(out, "-two") || !strings.Contains(out, "+TWO") {
 		t.Fatalf("expected a unified diff, got %q", out)
@@ -665,6 +667,22 @@ func TestFileInsertCommand(t *testing.T) {
 	}
 }
 
+func TestFileInsertCommandRejectsLinePastEnd(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
+		"demo.md": "marker",
+		"note.md": "one\ntwo\n",
+	})
+
+	err := runFileCommandError(t, ctx, mgr, "insert", "note.md", "3", "--content", "stale", "--object", "demo")
+	if err == nil || !strings.Contains(err.Error(), "exceeds file length") {
+		t.Fatalf("expected stale line rejection, got %v", err)
+	}
+	if got := readObjectFile(t, ctx, mgr, "demo", "note.md"); got != "one\ntwo\n" {
+		t.Fatalf("stale insert changed the file: %q", got)
+	}
+}
+
 func TestFileInsertCommandBefore(t *testing.T) {
 	mgr, ctx := setupFileManager(t, 0, nil)
 	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
@@ -676,6 +694,42 @@ func TestFileInsertCommandBefore(t *testing.T) {
 
 	if got := readObjectFile(t, ctx, mgr, "demo", "note.md"); got != "one\nbefore-two\ntwo\n" {
 		t.Fatalf("expected insertion before line 2, got %q", got)
+	}
+}
+
+func TestFileWriteCreatesOnlyRequestedFile(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{"demo.md": "marker"})
+
+	runFileCommand(t, ctx, mgr, "write", "deep/x/note.md", "--content", "body", "--object", "demo")
+	listing := decodeListing(t, runFileCommand(t, ctx, mgr, "list-dirs", "deep", "deep/x", "--format", "json", "--object", "demo"))
+	for _, folder := range []string{"deep", "deep/x"} {
+		if containsEntry(listing[folder], "AGENTS.md") {
+			t.Fatalf("ordinary write created a marker in %q: %v", folder, listing[folder])
+		}
+	}
+}
+
+func TestFileSizeCommandRejectsFolder(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
+		"demo.md":    "marker",
+		"notes/a.md": "body",
+	})
+
+	err := runFileCommandError(t, ctx, mgr, "size", "notes", "--object", "demo")
+	if err == nil || !strings.Contains(err.Error(), "is a folder") {
+		t.Fatalf("expected folder rejection, got %v", err)
+	}
+}
+
+func TestFileCommandsRejectTraversal(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{"demo.md": "marker"})
+
+	err := runFileCommandError(t, ctx, mgr, "write", "../outside.md", "--content", "wrong", "--object", "demo")
+	if err == nil || !strings.Contains(err.Error(), "parent traversal") {
+		t.Fatalf("expected traversal rejection, got %v", err)
 	}
 }
 
@@ -693,6 +747,20 @@ func TestFileGroupPrintsUsage(t *testing.T) {
 	}
 	if !strings.Contains(out, "--object <id> is required") {
 		t.Fatalf("expected usage to state the required object flag, got %q", out)
+	}
+}
+
+func TestEveryFileSubcommandHelpDocumentsItsFlags(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+
+	for _, sub := range fileSubcommands() {
+		out := runFileCommand(t, ctx, mgr, sub.Name, "-h")
+		if !strings.Contains(out, "Flags:") {
+			t.Fatalf("file %s -h lacks flag details: %s", sub.Name, out)
+		}
+		if !strings.Contains(out, "--object <id> (required)") {
+			t.Fatalf("file %s -h lacks the object requirement: %s", sub.Name, out)
+		}
 	}
 }
 

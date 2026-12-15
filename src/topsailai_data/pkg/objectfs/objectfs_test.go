@@ -186,15 +186,11 @@ func TestReadFileRejectsObjectRoot(t *testing.T) {
 	}
 }
 
-// TestNormalizeKeepsTraversalInsideObject normalises a traversal path into the
-// object instead of escaping it.
-func TestNormalizeKeepsTraversalInsideObject(t *testing.T) {
-	got, err := normalize("../../etc/passwd")
-	if err != nil {
-		t.Fatalf("normalize: %v", err)
-	}
-	if got != "etc/passwd" {
-		t.Fatalf("unexpected normalised path: %q", got)
+// TestNormalizeRejectsTraversal rejects a path that could silently address a
+// different file at the object root.
+func TestNormalizeRejectsTraversal(t *testing.T) {
+	if _, err := normalize("../../etc/passwd"); err == nil {
+		t.Fatal("expected parent traversal to be rejected")
 	}
 }
 
@@ -241,6 +237,33 @@ func TestWriteFileReplacesExistingContent(t *testing.T) {
 	}
 	if string(data) != "new" {
 		t.Fatalf("unexpected content: %q", data)
+	}
+}
+
+// TestOpenDirectoryErrorUsesObjectRelativePath keeps the local store root out
+// of object-scoped stream errors.
+func TestOpenDirectoryErrorUsesObjectRelativePath(t *testing.T) {
+	mgr, ctx := newTestManager(t)
+	createObject(t, ctx, mgr, "demo", map[string]string{
+		"demo.md":    "markdown",
+		"notes/a.md": "body",
+	})
+	fs := newObjectFS(t, ctx, mgr, "demo")
+
+	file, err := fs.Open("notes")
+	if err != nil {
+		t.Fatalf("open directory stream: %v", err)
+	}
+	defer file.Close()
+	_, err = file.Read(make([]byte, 1))
+	if err == nil {
+		t.Fatal("expected a directory read error")
+	}
+	if strings.Contains(err.Error(), mgr.Root()) {
+		t.Fatalf("error exposed the store root: %v", err)
+	}
+	if !strings.Contains(err.Error(), "notes") {
+		t.Fatalf("error omitted the object-relative path: %v", err)
 	}
 }
 
@@ -595,31 +618,15 @@ func TestStatReportsMissingPath(t *testing.T) {
 	}
 }
 
-// TestMkdirAllKeepsTraversalInsideObject proves a traversal path is clamped
-// into the object instead of reaching outside it, matching normalize.
-func TestMkdirAllKeepsTraversalInsideObject(t *testing.T) {
+// TestMkdirAllRejectsTraversal proves explicit folder creation never silently
+// changes a traversal path into a different object-relative target.
+func TestMkdirAllRejectsTraversal(t *testing.T) {
 	mgr, ctx := newTestManager(t)
 	createObject(t, ctx, mgr, "demo", map[string]string{"demo.md": "markdown"})
 	fs := newObjectFS(t, ctx, mgr, "demo")
 
-	if err := fs.MkdirAll("../outside", 0o755); err != nil {
-		t.Fatalf("mkdirs: %v", err)
-	}
-
-	entries, err := fs.ReadDir("")
-	if err != nil {
-		t.Fatalf("list root: %v", err)
-	}
-	if !hasEntry(entries, "outside") {
-		t.Fatalf("expected the clamped folder inside the object, got %v", entryNames(entries))
-	}
-
-	marker, err := fs.ReadFile("outside/AGENTS.md")
-	if err != nil {
-		t.Fatalf("expected the marker inside the object: %v", err)
-	}
-	if !strings.Contains(string(marker), "AGENTS") {
-		t.Fatalf("expected marker content, got %q", string(marker))
+	if err := fs.MkdirAll("../outside", 0o755); err == nil {
+		t.Fatal("expected parent traversal to be rejected")
 	}
 }
 

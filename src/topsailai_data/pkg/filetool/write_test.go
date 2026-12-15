@@ -163,8 +163,8 @@ func TestOverwriteLinesReplacesRange(t *testing.T) {
 	if !strings.Contains(diff, "TWO") {
 		t.Fatalf("expected diff to mention new content, got %q", diff)
 	}
-	if !strings.HasPrefix(diff, OverwriteWarning) {
-		t.Fatalf("expected warning prefix, got %q", diff)
+	if !strings.HasPrefix(diff, "--- before\n") {
+		t.Fatalf("expected a clean unified diff, got %q", diff)
 	}
 }
 
@@ -297,6 +297,22 @@ func TestInsertContentEmptyFileReturnsEmptyDiff(t *testing.T) {
 	}
 }
 
+func TestInsertContentRejectsLinePastEnd(t *testing.T) {
+	path := writeFixture(t, "code.go", "one\ntwo\n")
+
+	_, err := InsertContent(path, InsertContentOptions{LineNum: 3, Content: "x"})
+	if !errors.Is(err, ErrInvalidRange) {
+		t.Fatalf("expected range error, got %v", err)
+	}
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != "one\ntwo\n" {
+		t.Fatalf("stale insert changed the file: %q", got)
+	}
+}
+
 func TestInsertContentRejectsInvalidLineNum(t *testing.T) {
 	path := writeFixture(t, "code.go", "one\n")
 
@@ -386,6 +402,13 @@ func TestFileSize(t *testing.T) {
 	}
 	if got != 5 {
 		t.Fatalf("expected 5, got %d", got)
+	}
+}
+
+func TestFileSizeRejectsFolder(t *testing.T) {
+	_, err := FileSize(t.TempDir())
+	if !errors.Is(err, ErrInvalidParameter) {
+		t.Fatalf("expected parameter error, got %v", err)
 	}
 }
 

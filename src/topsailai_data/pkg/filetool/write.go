@@ -89,20 +89,17 @@ func resolvePosition64(seek, length int64, insert bool) int64 {
 // writeAt streams a positional write after creating missing parent folders.
 func writeAt(path, content string, seek int64, insert bool, fs FS) error {
 	target := resolveFS(fs)
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := target.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	if err := ensureWriteParent(target, path); err != nil {
+		return err
 	}
 	return target.WriteAt(path, strings.NewReader(content), seek, insert, 0o644)
 }
+
 // writeText writes content to a file, creating parent folders as needed.
 func writeText(path, content string, fs FS) error {
 	target := resolveFS(fs)
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := target.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	if err := ensureWriteParent(target, path); err != nil {
+		return err
 	}
 	return target.WriteFile(path, []byte(content), 0o644)
 }
@@ -125,10 +122,8 @@ func AppendFileWithFS(path, content string, fs FS) error {
 // appendText appends content to a file, creating parent folders as needed.
 func appendText(path, content string, fs FS) error {
 	target := resolveFS(fs)
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := target.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	if err := ensureWriteParent(target, path); err != nil {
+		return err
 	}
 	return target.AppendFile(path, []byte(content), 0o644)
 }
@@ -143,10 +138,8 @@ func WriteFileFrom(path string, r io.Reader, fs FS) error {
 		return invalidParameter("file_path", path, "must be a non-empty string")
 	}
 	target := resolveFS(fs)
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := target.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	if err := ensureWriteParent(target, path); err != nil {
+		return err
 	}
 	return target.WriteFileFrom(path, r, 0o644)
 }
@@ -160,12 +153,29 @@ func AppendFrom(path string, r io.Reader, fs FS) error {
 		return invalidParameter("file_path", path, "must be a non-empty string")
 	}
 	target := resolveFS(fs)
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := target.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	if err := ensureWriteParent(target, path); err != nil {
+		return err
 	}
 	return target.AppendFrom(path, r, 0o644)
+}
+
+// writeParentCreator lets object-backed storage create implicit parent
+// directories without materializing marker files. Explicit mkdirs still uses
+// FS.MkdirAll and retains its discoverability contract.
+type writeParentCreator interface {
+	EnsureWriteParent(path string) error
+}
+
+// ensureWriteParent creates only the parent directories needed for a write.
+func ensureWriteParent(target FS, filePath string) error {
+	dir := filepath.Dir(filePath)
+	if dir == "" || dir == "." {
+		return nil
+	}
+	if creator, ok := target.(writeParentCreator); ok {
+		return creator.EnsureWriteParent(dir)
+	}
+	return target.MkdirAll(dir, 0o755)
 }
 
 // unifiedDiff renders a unified diff between two texts.

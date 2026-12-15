@@ -899,35 +899,22 @@ field names as every other object payload:
 An empty result is `{"code":0,"message":"success","data":[]}`. A non-`GET`
 method returns `405` with `code` `Method Not Allowed`.
 
-## Client Sync Limitations
+## Client Sync Semantics
 
-The `push`, `pull`, and `sync` CLI commands synchronize only the mandatory
-`<id>.md` marker file of an object. They do not transfer the object's full
-payload directory tree.
+The `push`, `pull`, and `sync` CLI commands transfer the complete payload tar
+archive, the description, the tags, and the classify path. Additional files and
+subdirectories therefore arrive with the mandatory `<id>.md` file.
 
-Concretely:
+Usage statistics and `CreatedAt` are not transferred. A newly created
+destination gets its own creation time and time prefix, while retaining the
+source classify directories. An existing destination is updated in place and
+keeps its current path. Transfers publish the source `UpdatedAt`, making an
+immediate repeat a no-op.
 
-- `push <id>` reads the local object's `<id>.md` file and sends it to the
-  server as the object's actual data. Any other files or subdirectories that
-  exist inside the local object folder are **not** sent.
-- `pull <id>` writes the server's `<id>.md` content into the local object.
-  It does not recreate remote subdirectories or additional files.
-- `sync <id>` applies the same marker-file-only rule in both directions.
-
-This is a deliberate design decision, not a defect. The marker file is the
-object's identity and primary content carrier; transferring the complete
-payload tree would require archive-level endpoints and conflict-resolution
-semantics that are out of scope for the current sync commands.
-
-If you need to move a full payload tree between stores, use the archive
-endpoints directly:
-
-```
-GET  /api/v1/objects/{id}/archive   # export the whole payload as tar
-PUT  /api/v1/objects/{id}/archive   # replace the whole payload from tar
-```
-
-or the local equivalents `get-archive` and `put-archive`.
+The payload, description, and tags are written sequentially rather than as one
+transaction. If a later step fails, retry with `--force` after correcting the
+cause because the successful payload write may already have published the
+source timestamp.
 
 ## Rate Limiting
 

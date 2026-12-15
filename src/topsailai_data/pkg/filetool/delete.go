@@ -13,7 +13,7 @@ func DeleteFile(path string) error {
 // DeleteFileWithFS removes one file through the given file system. A nil file
 // system uses the operating system file system.
 func DeleteFileWithFS(path string, fs FS) error {
-	if path == "" {
+	if path == "" && fs == nil {
 		return invalidParameter("file_path", path, "must be a non-empty string")
 	}
 	return resolveFS(fs).DeleteFile(path)

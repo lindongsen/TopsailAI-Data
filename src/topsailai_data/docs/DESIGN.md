@@ -701,12 +701,9 @@ on. The object folder is the root of every path:
   file.
 - An empty path addresses the object root. `list-dirs ""` and `list-dirs .`
   both list the top level of the object folder.
-- A path that escapes the object folder, such as `../outside.md`, is clamped
-  rather than rejected. The path is normalized against the object root, so
-  `../outside.md` addresses `outside.md` inside the object and the command
-  succeeds. A caller cannot reach a file outside the object, but it also
-  receives no error, so a path that was meant to fail silently addresses a
-  different file at the object root.
+- A path containing a `..` segment, such as `../outside.md`, is rejected before
+  normalization. This prevents a caller from silently addressing a different
+  file at the object root while still ensuring no path can escape the object.
 - An unknown object id returns `ErrObjectNotFound` before any file is touched.
 
 Because every operation is routed through the manager, the guarantees of the
@@ -722,7 +719,9 @@ object store apply unchanged:
 `mkdirs` creates every missing level of the requested path and writes an
 `AGENTS.md` marker into each level it creates. Object storage has no meaningful
 empty folder, so a folder becomes discoverable only once it holds a file; the
-marker is what makes the new folder visible to `list-dirs` and `exists`.
+marker is what makes an explicitly created folder visible to `list-dirs` and
+`exists`. Ordinary file writes create only the requested file and do not seed
+markers in implicit parent folders.
 
 - A level that already exists is skipped, so an existing `AGENTS.md` is never
   overwritten and a populated folder receives no marker.
@@ -748,8 +747,8 @@ marker is what makes the new folder visible to `list-dirs` and `exists`.
 - `--end 0` addresses only `--start`; `--end -1` reads through the end of the
   file; any other negative value is rejected.
 - `overwrite-lines` and `insert` preserve the surrounding line endings and
-  return a unified diff. `overwrite-lines` also returns the warning that line
-  numbers change after each call.
+  return only a unified diff. Callers must re-read the file before another line
+  edit because line numbers may have changed.
 - `read-files`, `list-dirs`, and `exists` record a per-item failure instead of
   hiding the other items.
 
@@ -1023,10 +1022,10 @@ A command whose behaviour cannot be expressed in one usage line carries
 global options. `push`, `pull`, and `sync` use it to state three facts a caller
 must know before running them, because each one is silent or surprising:
 
-- **Transfer scope.** Only `<id>.md`, the description, and the tags move. Extra
-  files, subfolders, and the classify path are not transferred, and a newly
-  created copy is placed under a fresh time prefix with no classify
-  directories. The command still reports success, so the loss is silent.
+- **Transfer scope.** The complete payload archive, description, tags, and
+  classify path move. Usage statistics and `CreatedAt` remain local to each
+  store; a newly created destination therefore has a fresh time prefix while
+  retaining the source classify directories.
 - **Conflict behaviour, which differs per command.** `push` fails when the
   remote copy is newer. `pull` does not fail in the mirror case; it prints
   `object <id> is up to date locally` and exits `0`, so a script that checks

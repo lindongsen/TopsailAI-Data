@@ -1691,10 +1691,10 @@ Besides the payload and the classify path, two more fields stay behind:
 
 ### A transfer is not a transaction
 
-A transfer writes three things in sequence: the marker file, then the
-description, then the tags. Each write is individually atomic, but the three
-are not one transaction. A failure part-way leaves the destination with the
-new marker file and the old description or tags, and the command reports the
+A transfer writes three things in sequence: the complete payload archive,
+then the description, then the tags. Each write is individually atomic, but the
+three are not one transaction. A failure part-way leaves the destination with
+the new payload and the old description or tags, and the command reports the
 error without rolling back.
 
 Tag reconciliation is also not atomic: it removes the tags that should
@@ -1827,7 +1827,7 @@ mode: a file command without `--object` is rejected.
 | `exists` | `file exists <name=path...> --object <id> [--format yaml\|json]` | Check several paths for existence. |
 | `mkdirs` | `file mkdirs <dir...> --object <id>` | Create folders, each seeded with an `AGENTS.md` marker so the folder is discoverable. An existing folder is left untouched. |
 | `list-dirs` | `file list-dirs <dir...> --object <id> [--format yaml\|json]` | List several folders with sorted entries. |
-| `size` | `file size <file_path> --object <id>` | Report a file size in bytes. |
+| `size` | `file size <file_path> --object <id>` | Report a regular file size in bytes; folders are refused. |
 | `overwrite-lines` | `file overwrite-lines <file_path> <start_num> --object <id> [--end n] [--content <text>\|--from <path\|->]` | Replace a line range and print a unified diff. Redirected standard input is read when neither `--content` nor `--from` is given. |
 | `insert` | `file insert <file_path> <line_num> --object <id> [--content <text>\|--from <path\|->] [--before]` | Insert content before or after a line and print a unified diff. Redirected standard input is read when neither `--content` nor `--from` is given. |
 | `delete` | `file delete <file_path> --object <id>` | Remove one file. The object root, the mandatory `<object>.md` boundary file, and folders are refused. A missing file reports `object not found`. |
@@ -1985,8 +1985,6 @@ bin/topsailai-data file overwrite-lines notes/design.md 4 --object project--acme
 ```
 
 ```text
-> You CANNOT call continuously due to the line number will change after each call.
-> Invoke the tool that provides line numbers to check content Now!
 --- before
 +++ notes/design.md
 @@ -1,8 +1,7 @@
@@ -2176,11 +2174,9 @@ on. The object folder is the root of every path:
   both list the top level of the object folder. The output key echoes the
   argument as given, so `list-dirs .` prints `.:` while `list-dirs ""` prints
   `"":`; the listed entries are identical.
-- A path that climbs above the object root is clamped to the root, not
-  rejected. `../outside.md` and `../../outside.md` both address
-  `outside.md` inside the object, so a file command can never reach a file
-  outside the object. The clamp is silent: the command succeeds and writes
-  inside the object.
+- A path containing a `..` segment is rejected. `../outside.md` and
+  `../../outside.md` fail before touching any file, so a traversal typo cannot
+  silently address a different file at the object root.
 - An unknown object id fails with `object not found` before any file is
   touched.
 
@@ -2270,24 +2266,23 @@ waiting, so an interactive invocation never hangs.
   Use `*` to disable truncation for every extension and `!*` to force it.
 - `--seek` and `--size` count bytes, not characters. This differs from the
   Python file tool, which counts characters.
-- `overwrite-lines` and `insert` print a unified diff. `overwrite-lines` also
-  prints the warning that line numbers change after each call, so re-read the
-  file before the next edit.
+- `overwrite-lines` and `insert` print only a unified diff. Re-read the file
+  before the next line edit because line numbers may have changed.
 - `read-files`, `list-dirs`, and `exists` record a per-item failure instead of
   hiding the other items. A failed item appears as an `Error: ...` value and the
   command still exits `0`, so inspect the values rather than the exit code.
 - `read-lines`, `read-around`, and `read-context` print their rows joined by a
   newline with no trailing newline, so chained output runs into the next line.
   Add `echo` when chaining commands in a terminal.
-- `read` on a folder fails with `is a directory`, while `size` on a folder
-  reports `0`. Use `list-dirs` to inspect a folder.
+- `read` and `size` on a folder fail because the path is not a regular file.
+  Use `list-dirs` to inspect a folder.
 - `write --seek` past the end of a file appends instead of failing, and
   `read --seek` past the end returns empty output with exit `0`.
 - `exists` requires `name=path` pairs. A bare path is rejected with
   `expected name=path`.
 - `file` with no subcommand prints the subcommand list and exits `0`. `-h` or
-  `--help` after a subcommand prints the generic `file` usage line, not that
-  subcommand's own flags, so read the table above for exact arguments.
+  `--help` after a subcommand prints that subcommand's usage, behavior, and flag
+  details together with the global target option.
 - `delete` removes exactly one regular file and prints `OK`. It refuses the
   mandatory `<object>.md` boundary file, any folder, and the object root, so it
   can never invalidate the object. Empty parent folders created only for the
@@ -2328,8 +2323,9 @@ object.
 ### Folders and the AGENTS.md marker
 
 Object storage has no meaningful empty folder: a folder becomes discoverable
-only once it holds a file. Both `mkdirs` and the ordinary write commands
-therefore seed a marker file.
+only once it holds a file. Explicit `mkdirs` therefore seeds marker files.
+Ordinary write commands create only the requested file; their implicit parent
+folders become discoverable through that file and receive no marker.
 
 `mkdirs` creates every missing level of the requested path and writes an
 `AGENTS.md` marker into each level it creates:
@@ -2350,9 +2346,9 @@ bin/topsailai-data file read notes/2026/AGENTS.md --object demo
   mode, because every path is already relative to the object folder.
 
 `write`, `append`, `overwrite-lines`, and `insert` also create missing parent
-folders, and those parents receive the same `AGENTS.md` marker. A write into a
-new folder therefore succeeds without a separate `mkdirs` call, but the marker
-appears as an extra file:
+folders, but those parents do not receive `AGENTS.md`. A write into a new folder
+therefore succeeds without a separate `mkdirs` call and creates only the
+requested file:
 
 ```
 bin/topsailai-data file write deep/x/y.md --object demo --content "hi"
@@ -2362,13 +2358,11 @@ bin/topsailai-data file list-dirs deep/x --object demo
 
 ```text
 deep:
-    - AGENTS.md
     - x
 deep/x:
-    - AGENTS.md
     - y.md
 ```
 
 Use `mkdirs` when the folder itself is the deliverable, and a plain write when
-only the file matters. Do not be surprised by the marker: it is created by the
-tool, not by the caller, and it is ordinary actual data afterwards.
+only the file matters. Markers belong only to explicit `mkdirs` results and are
+ordinary actual data afterwards.

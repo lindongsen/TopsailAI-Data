@@ -92,19 +92,19 @@ func TestDeleteFileWithFSRoutesThroughSuppliedFS(t *testing.T) {
 	}
 }
 
-// TestDeleteFileWithFSRejectsEmptyPath proves the empty-path guard also applies
-// when a custom file system is supplied.
-func TestDeleteFileWithFSRejectsEmptyPath(t *testing.T) {
+// TestDeleteFileWithFSRoutesEmptyPath proves an object-like file system can
+// apply its own root guard while the operating-system entry point still rejects
+// an empty path.
+func TestDeleteFileWithFSRoutesEmptyPath(t *testing.T) {
 	fs := &recordingFS{}
 
-	err := DeleteFileWithFS("", fs)
-	if err == nil {
-		t.Fatal("expected an empty path rejection")
+	if err := DeleteFileWithFS("", fs); err != nil {
+		t.Fatalf("delete empty path with fs: %v", err)
 	}
-	if !errors.Is(err, ErrInvalidParameter) {
-		t.Fatalf("expected ErrInvalidParameter, got %v", err)
+	if len(fs.deleted) != 1 || fs.deleted[0] != "" {
+		t.Fatalf("expected the supplied file system to receive the root path, got %v", fs.deleted)
 	}
-	if len(fs.deleted) != 0 {
-		t.Fatalf("expected no recorded deletion, got %v", fs.deleted)
+	if err := DeleteFile(""); !errors.Is(err, ErrInvalidParameter) {
+		t.Fatalf("expected OS empty-path rejection, got %v", err)
 	}
 }

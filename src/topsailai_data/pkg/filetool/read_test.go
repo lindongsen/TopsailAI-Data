@@ -325,6 +325,9 @@ func TestReadFileWithContextInvalidPattern(t *testing.T) {
 	if !errors.Is(err, ErrInvalidParameter) {
 		t.Fatalf("expected parameter error, got %v", err)
 	}
+	if !strings.Contains(err.Error(), `pattern="("`) {
+		t.Fatalf("expected the pattern value to be quoted, got %v", err)
+	}
 }
 
 func TestReadFileLinesHandlesCRLF(t *testing.T) {

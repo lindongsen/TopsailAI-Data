@@ -6,11 +6,6 @@ import (
 	"strings"
 )
 
-// OverwriteWarning is prepended to every line-range edit result so a caller
-// knows the line numbers of the file have changed.
-const OverwriteWarning = "> You CANNOT call continuously due to the line number will change after each call.\n" +
-	"> Invoke the tool that provides line numbers to check content Now!\n"
-
 // OverwriteLinesOptions controls a line-range replacement.
 type OverwriteLinesOptions struct {
 	// StartNum is the 1-based first line to replace. It is always replaced.
@@ -52,7 +47,7 @@ func OverwriteLines(path string, opts OverwriteLinesOptions) (string, error) {
 		return "", err
 	}
 
-	return OverwriteWarning + diff, nil
+	return diff, nil
 }
 
 // overwriteRange applies a byte-range replacement inside one lock scope.
@@ -89,9 +84,9 @@ type InsertContentOptions struct {
 // InsertContent inserts content before or after a line and returns a unified
 // diff of the change.
 //
-// The insertion index is clamped to the valid range, so inserting after the last
-// line appends and inserting before the first line prepends. An empty file
-// yields an empty diff because there is nothing to compare against.
+// The reference line must exist, except line 1 is accepted for an empty file.
+// Inserting after the actual final line appends. An empty file yields an empty
+// diff because there is nothing to compare against.
 func InsertContent(path string, opts InsertContentOptions) (string, error) {
 	if path == "" {
 		return "", invalidParameter("file_path", path, "must be a non-empty string")

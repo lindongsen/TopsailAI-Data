@@ -113,6 +113,9 @@ func FileSizeWithFS(path string, fs FS) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if info.IsDir() {
+		return 0, invalidParameter("file_path", path, "is a folder, not a file")
+	}
 	return info.Size(), nil
 }
 
@@ -135,7 +138,7 @@ func MakeDirsWithFS(dirs []string, fs FS) error {
 		return invalidParameter("dirs", dirs, "must be a non-empty list")
 	}
 	for _, dir := range dirs {
-		if dir == "" {
+		if dir == "" && fs == nil {
 			return invalidParameter("dirs", dirs, "must contain non-empty paths")
 		}
 		if fs == nil && !filepath.IsAbs(dir) {

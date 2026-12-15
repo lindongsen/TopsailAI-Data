@@ -62,6 +62,11 @@ func normalize(p string) (string, error) {
 // accepts an empty result, which denotes the object root. Folder operations use
 // it so the root can be listed and inspected.
 func normalizeAllowRoot(p string) (string, error) {
+	for _, segment := range strings.Split(filepath.ToSlash(p), "/") {
+		if segment == ".." {
+			return "", fmt.Errorf("objectfs: path %q contains a parent traversal segment", p)
+		}
+	}
 	cleaned := path.Clean("/" + filepath.ToSlash(p))
 	cleaned = strings.TrimPrefix(cleaned, "/")
 	if cleaned == "" || cleaned == "." {
@@ -96,7 +101,7 @@ func (f *ObjectFS) Open(p string) (filetool.ReadSeekCloser, error) {
 		return nil, err
 	}
 	if seeker, ok := rc.(io.ReadSeeker); ok {
-		return &streamFile{ReadSeeker: seeker, closer: rc}, nil
+		return &streamFile{ReadSeeker: seeker, closer: rc, name: name}, nil
 	}
 
 	data, err := io.ReadAll(rc)
@@ -328,6 +333,14 @@ Record instructions for agents working in this folder here.
 // A level that already exists is left untouched, so an existing AGENTS.md is
 // never overwritten and no marker is added to a folder that already holds
 // content. The object root always exists and is never modified.
+// EnsureWriteParent validates an implicit write parent. The local actual-data
+// adapter creates real parents while publishing the requested file, so no
+// marker file is needed here.
+func (f *ObjectFS) EnsureWriteParent(p string) error {
+	_, err := normalizeAllowRoot(p)
+	return err
+}
+
 func (f *ObjectFS) MkdirAll(p string, _ os.FileMode) error {
 	name, err := normalizeAllowRoot(p)
 	if err != nil {
@@ -374,7 +387,7 @@ func (f *ObjectFS) MkdirAll(p string, _ os.FileMode) error {
 // root and the mandatory object Markdown are refused, because removing either
 // would leave a metadata record whose payload is no longer a valid object.
 func (f *ObjectFS) DeleteFile(p string) error {
-	name, err := normalize(p)
+	name, err := normalizeAllowRoot(p)
 	if err != nil {
 		return err
 	}
@@ -463,6 +476,27 @@ func (e objectDirEntry) Info() (os.FileInfo, error) {
 type streamFile struct {
 	io.ReadSeeker
 	closer io.Closer
+	name   string
+}
+
+// Read forwards bytes while replacing an operating-system path in a PathError
+// with the object-relative file name.
+func (s *streamFile) Read(p []byte) (int, error) {
+	n, err := s.ReadSeeker.Read(p)
+	if pathErr, ok := err.(*os.PathError); ok {
+		err = &os.PathError{Op: pathErr.Op, Path: s.name, Err: pathErr.Err}
+	}
+	return n, err
+}
+
+// Seek forwards positioning while replacing an operating-system path in a
+// PathError with the object-relative file name.
+func (s *streamFile) Seek(offset int64, whence int) (int64, error) {
+	position, err := s.ReadSeeker.Seek(offset, whence)
+	if pathErr, ok := err.(*os.PathError); ok {
+		err = &os.PathError{Op: pathErr.Op, Path: s.name, Err: pathErr.Err}
+	}
+	return position, err
 }
 
 // Close closes the underlying adapter stream.

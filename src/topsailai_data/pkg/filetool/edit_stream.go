@@ -232,6 +232,9 @@ func planInsertContent(current io.Reader, path string, opts InsertContentOptions
 	if err != nil {
 		return FileEdit{}, "", false, err
 	}
+	if lineCount > 0 && opts.LineNum > lineCount {
+		return FileEdit{}, "", false, fmt.Errorf("%w: line_num (%d) exceeds file length (%d lines)", ErrInvalidRange, opts.LineNum, lineCount)
+	}
 	if !triggered {
 		position = fileSize
 	}

@@ -44,4 +44,4 @@ PUT  /api/v1/objects/{id}/archive   # replace the whole payload from tar
 
 or the local equivalents `get-archive` and `put-archive`.
 
-Status: accepted limitation. Not scheduled for change.
+Status: superseded by commit 1975b4a. The current implementation transfers the complete payload archive and classify path; this file is retained only as historical context.

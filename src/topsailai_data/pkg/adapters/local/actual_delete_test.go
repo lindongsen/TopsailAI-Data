@@ -1,10 +1,13 @@
 package local
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
@@ -53,6 +56,30 @@ func TestDeleteFileRemovesNestedFile(t *testing.T) {
 	}
 	if _, err := adapter.StatFile(ctx, ref, "notes/b.txt"); err != nil {
 		t.Fatalf("expected the sibling to survive, got %v", err)
+	}
+}
+
+// TestDeleteFileLogsRelativeIdentityAtDebug proves successful deletion remains
+// observable without exposing the absolute store layout or writing at INFO.
+func TestDeleteFileLogsRelativeIdentityAtDebug(t *testing.T) {
+	adapter, ctx, ref := deleteFixture(t, map[string]string{
+		"obj.md":     "marker",
+		"notes/a.md": "note body",
+	})
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	if err := adapter.DeleteFile(ctx, ref, "notes/a.md"); err != nil {
+		t.Fatalf("delete file: %v", err)
+	}
+	output := logs.String()
+	if !strings.Contains(output, "level=DEBUG") || !strings.Contains(output, "ref="+ref) || !strings.Contains(output, "file=notes/a.md") {
+		t.Fatalf("expected relative DEBUG deletion log, got %q", output)
+	}
+	if strings.Contains(output, adapter.root) || strings.Contains(output, "path=") {
+		t.Fatalf("deletion log exposed an absolute path: %q", output)
 	}
 }
 
