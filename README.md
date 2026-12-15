@@ -9,8 +9,8 @@ Keep everything you write down in one place, and still find it a year later.
 | You are | You want | Data gives you |
 |---|---|---|
 | A person who writes things down all day | One habit instead of five apps | One place for notes and files, with the same actions for both |
-| Someone who saves reference material | To find a document again without remembering where it went | Search by label, by words, or by when you saved it |
-| A person who keeps a work journal | To look back over months of entries | A list you can narrow by time, and a description on every entry |
+| Someone who saves reference material | To find a document again without remembering where it went | Search by label, or by a word in the name |
+| A person who keeps a work journal | To look back over months of entries | A list you can order by time, and a description on every entry |
 | Anyone who has ever deleted the wrong thing | To undo a mistake | Setting something aside is reversible, and clearing it out is a separate step |
 
 ## The problem
@@ -61,13 +61,54 @@ The whole thing takes a few seconds, which is short enough that you actually do
 it.
 
 **Finding something from months ago.** You remember writing down how a particular
-problem was solved. You search for a word you think was in it, or you narrow the
-list to the months you were working on that project, and the entry comes back
+problem was solved. You search for a word in its name or for a label you put on
+it, or you order the list by the time you saved things, and the entry comes back
 with the description you wrote at the time.
 
 **Tidying up without fear.** A project is over and you want the space back. You
 set the old items aside first, which is reversible. Later you ask what would be
 cleared out, look at the list, and only then let it go.
+
+## Common scenarios
+
+**A project is over and you want the space back.**
+
+```mermaid
+flowchart TD
+    A["A project is over"] --> B["Set the old items aside"]
+    B --> C{"Want them back?"}
+    C -->|"Yes"| D["Bring them back. Nothing was lost"]
+    C -->|"No"| E["Ask what would be cleared out"]
+    E --> F["Look at the list"]
+    F --> G["Only then let them go"]
+```
+
+**A note and a document are about the same thing.**
+
+```mermaid
+flowchart LR
+    A["A note you typed"] --> C["One kind of item"]
+    B["A document you brought in"] --> C
+    C --> D["A name, a description, labels, a place"]
+    D --> E["The same actions for both"]
+```
+
+**You want one item somewhere else.**
+
+```mermaid
+flowchart LR
+    A["You want one item somewhere else"] --> B["Take it out whole as a single archive"]
+    B --> C["Put it back there"]
+```
+
+**You need a place for a kind of work.**
+
+```mermaid
+flowchart TD
+    A["You need a place for a kind of work"] --> B["Give it a store of its own"]
+    B --> C["That store keeps to itself"]
+    C --> D["What it stands for, and who may reach it, is decided outside"]
+```
 
 ## The journey
 
@@ -97,7 +138,7 @@ flowchart LR
 
 - Write a note, or bring in a file you already have.
 - Give an item a name, a description, labels, and a place in your structure.
-- Find items by label, by words in the description, or by when you saved them.
+- Find items by label, or by a word in the name. Order the list by when you saved them.
 - Read an item, or read just part of a large one.
 - Move an item, change its labels, correct its description.
 - Set an item aside, and bring it back later.
@@ -119,21 +160,31 @@ contents are gone, so you can still see what it was and when it went.
 
 ## Supported platforms
 
-Linux, macOS and Windows. The rules about which names are allowed, how deep your
-structure may go, and how a path is resolved work the same way on all three, so
-the difference between platforms is a set of file naming rules rather than a
-second implementation.
+Linux and macOS. Windows is not there yet: the lock that keeps two changes from
+landing on the same item at the same time is not implemented on it. The rules
+about which names are allowed, how deep your structure may go, and how a path is
+resolved are the same everywhere, so the difference between platforms is a set
+of file naming rules rather than a second implementation.
 
 ## Status
 
-Available, and local only. Everything described above works today against
-storage on your own computer, and is tested at every level, including
-deliberately hostile cases.
+Available. Everything described above works today, and is tested at every level,
+including deliberately hostile cases.
 
-Keeping the descriptions in a shared service, and the contents in cloud storage,
-are both designed but not released. They describe intended behaviour and are not
-a promise of the current build. Because the description and the contents are
-already kept apart, adding either one does not change how you use the tool.
+Your data lives in ordinary files on your own computer. The tool can also run as
+a shared service, where each person gets their own store that no one else can
+see, and items can be moved between the two.
+
+The shared service can hold as many separate stores as you need, and each one
+keeps to itself. What a store stands for — your own, a project's, a team's, a
+company's — and who may reach which one, is decided outside the tool. The tool
+only keeps the stores apart; it does not decide what they mean or who belongs
+to which.
+
+Keeping the contents in cloud storage is designed but not released. It describes
+intended behaviour and is not a promise of the current build. Because the
+description and the contents are already kept apart, adding it does not change
+how you use the tool.
 
 ## License
 
