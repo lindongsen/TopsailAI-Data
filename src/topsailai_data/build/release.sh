@@ -117,9 +117,19 @@ release_tag="v$version"
 # is a legitimate need: it takes a higher revision and no second tag. The remedy
 # names the next revision rather than a fixed 2, so the message stays useful when
 # the operator already passed 2.
+#
+# Idempotent release: if the tag already exists and points at HEAD, the release
+# is already done and we skip. If the tag exists but points at a different commit,
+# that is an error (the tag names a different version).
 if [ -n "$(git tag --list "$release_tag")" ]; then
-    next_revision=$((revision + 1))
-    fail "tag [$release_tag] already exists; a tag is never moved. To repackage the already-released version $version, run: make release REVISION=$next_revision"
+    tag_commit=$(git rev-parse -q --verify "refs/tags/${release_tag}^{commit}" 2>/dev/null || true)
+    head_commit=$(git rev-parse HEAD)
+    if [ "$tag_commit" = "$head_commit" ]; then
+        echo "tag [$release_tag] already points at HEAD [$head_commit]; release is idempotent, skipping"
+        exit 0
+    else
+        fail "tag [$release_tag] exists but points at [$tag_commit], not HEAD [$head_commit]; a tag is never moved. To repackage the already-released version $version, run: make release REVISION=$((revision + 1))"
+    fi
 fi
 
 commit=$(git rev-parse HEAD)
