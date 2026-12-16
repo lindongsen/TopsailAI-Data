@@ -139,6 +139,8 @@ The HTTP status is the reliable signal. The `code` string is diagnostic.
 |-------------|--------|-------|
 | 400 | `Bad Request` | Malformed request: invalid JSON body, missing or invalid `x-external-user-id`, missing object ID |
 | 400 | `invalid_name` | Object name fails validation |
+| 400 | `invalid_path` | A payload path is unsafe |
+| 400 | `invalid_argument` | A file operation targets an invalid path type or protected boundary |
 | 400 | `invalid_tag` | Tag fails validation |
 | 400 | `missing_markdown` | The archive carries no `<object>.md` |
 | 400 | `missing_description` | No description supplied and none extractable from frontmatter |
@@ -618,6 +620,14 @@ PUT /api/v1/objects/{id}/data/{path}
 ```
 
 Request body: Raw file content
+
+Optional query parameters:
+
+- `seek` (integer): apply a positional write at this byte offset; negative
+  values count from the end using the same semantics as the local file command.
+- `insert` (boolean): with `seek`, insert rather than overwrite. The server
+  delegates this operation to the same manager and adapter path used locally,
+  so the mutation is applied exactly once under object custody.
 
 Response:
 

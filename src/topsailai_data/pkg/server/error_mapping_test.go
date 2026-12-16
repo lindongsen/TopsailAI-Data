@@ -83,3 +83,21 @@ func TestServer_ErrorResponseBody(t *testing.T) {
 		t.Error("message must not be empty")
 	}
 }
+
+// TestMapErrorToStatusFileValidation verifies file and path input failures are
+// client errors rather than internal server failures.
+func TestMapErrorToStatusFileValidation(t *testing.T) {
+	cases := []struct {
+		err      error
+		wantCode string
+	}{
+		{fmt.Errorf("write file: %w: folder", apperrors.ErrInvalidArgument), "invalid_argument"},
+		{fmt.Errorf("read file: %w: traversal", apperrors.ErrInvalidPath), "invalid_path"},
+	}
+	for _, tc := range cases {
+		status, code := mapErrorToStatus(tc.err)
+		if status != http.StatusBadRequest || code != tc.wantCode {
+			t.Fatalf("mapErrorToStatus(%v) = (%d, %q), want (400, %q)", tc.err, status, code, tc.wantCode)
+		}
+	}
+}

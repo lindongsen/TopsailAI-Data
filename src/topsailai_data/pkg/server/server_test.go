@@ -302,6 +302,64 @@ func TestServer_BodySizeLimit(t *testing.T) {
 	}
 }
 
+// positionalWriteBackend records the transport-level positional write passed
+// through by the HTTP handler.
+type positionalWriteBackend struct {
+	mockBackend
+	seek   int64
+	insert bool
+	body   string
+	calls  int
+}
+
+func (b *positionalWriteBackend) WriteActualFileAt(_ context.Context, _ models.ObjectID, _ string, r io.Reader, seek int64, insert bool) error {
+	data, _ := io.ReadAll(r)
+	b.seek, b.insert, b.body, b.calls = seek, insert, string(data), b.calls+1
+	return nil
+}
+
+// directoryReadBackend reports one payload path as a directory.
+type directoryReadBackend struct{ mockBackend }
+
+func (b *directoryReadBackend) StatActualFile(_ context.Context, _ models.ObjectID, filename string) (adapters.FileInfo, error) {
+	return adapters.FileInfo{IsDir: filename == "notes"}, nil
+}
+
+// TestServer_FileReadRejectsDirectory verifies raw GET does not silently stream
+// a directory as an empty successful file.
+func TestServer_FileReadRejectsDirectory(t *testing.T) {
+	srv := New(&directoryReadBackend{}, &Config{Token: testToken, MaxBodyBytes: 1024})
+	req := authedReq(http.MethodGet, "/api/v1/objects/demo/data/notes", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.Code)
+	}
+	var response map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response["message"] != "read notes: is a directory" {
+		t.Fatalf("message = %v, want directory detail", response["message"])
+	}
+}
+
+// TestServer_PositionalWriteDelegatesOnce verifies seek and insert are handled
+// by the authoritative backend operation instead of a client-side rewrite.
+func TestServer_PositionalWriteDelegatesOnce(t *testing.T) {
+	backend := &positionalWriteBackend{}
+	srv := New(backend, &Config{Token: testToken, MaxBodyBytes: 1024})
+	req := authedReq(http.MethodPut, "/api/v1/objects/demo/data/notes/a.txt?seek=3&insert=true", strings.NewReader("XY"))
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if backend.calls != 1 || backend.seek != 3 || !backend.insert || backend.body != "XY" {
+		t.Fatalf("write = calls:%d seek:%d insert:%t body:%q", backend.calls, backend.seek, backend.insert, backend.body)
+	}
+}
+
 func TestServer_ListObjects(t *testing.T) {
 	cfg := &Config{
 		Addr:         "127.0.0.1:0",

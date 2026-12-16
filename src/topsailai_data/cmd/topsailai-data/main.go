@@ -30,7 +30,7 @@ type dependencies struct {
 	loadConfig       func() (*config.Config, error)
 	newManager       func(*config.Config) (*manager.Manager, error)
 	newBackend       func(*manager.Manager) backend.Backend
-	newRemoteBackend func(string, string, string) backend.Backend
+	newRemoteBackend func(string, string, string, *config.Config) backend.Backend
 	runCLI           func(context.Context, backend.Backend, []string) error
 }
 
@@ -39,7 +39,7 @@ func realDependencies() dependencies {
 		loadConfig:       config.Load,
 		newManager:       manager.New,
 		newBackend:       backend.NewLocalBackend,
-		newRemoteBackend: backend.NewHTTPBackend,
+		newRemoteBackend: backend.NewHTTPBackendWithConfig,
 		runCLI:           cli.Run,
 	}
 }
@@ -101,7 +101,7 @@ func parseTarget(args []string) (string, []string, error) {
 // local-only command use the local backend. Selecting the server without
 // TOPSAILAI_DATA_SERVER_URL is an error rather than a silent fallback, because a
 // command that believes it writes to the server must never write locally.
-func selectBackend(target string, args []string, local backend.Backend, newRemote func(string, string, string) backend.Backend) (backend.Backend, error) {
+func selectBackend(target string, args []string, local backend.Backend, newRemote func(string, string, string, *config.Config) backend.Backend) (backend.Backend, error) {
 	if target != targetServer || len(args) == 0 || newRemote == nil || localOnlyCommands[args[0]] {
 		return local, nil
 	}
@@ -109,7 +109,7 @@ func selectBackend(target string, args []string, local backend.Backend, newRemot
 	if serverURL == "" {
 		return nil, fmt.Errorf("-t server requires TOPSAILAI_DATA_SERVER_URL to be set")
 	}
-	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"), os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID")), nil
+	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"), os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID"), local.Config()), nil
 }
 
 // run loads configuration, initializes the manager, and dispatches the CLI.

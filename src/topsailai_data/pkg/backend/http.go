@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +26,25 @@ type HTTPBackend struct {
 	token      string
 	userID     string
 	httpClient *http.Client
+	config     *config.Config
 }
 
 // NewHTTPBackend creates a new HTTPBackend for the given server URL. The userID
 // is sent as the x-external-user-id header on every request and selects the
 // caller's space on the server; an empty userID sends no space header.
 func NewHTTPBackend(baseURL, token, userID string) Backend {
+	return NewHTTPBackendWithConfig(baseURL, token, userID, nil)
+}
+
+// NewHTTPBackendWithConfig creates a remote backend carrying the client-side
+// boundary configuration used by CLI-only behavior such as file truncation.
+func NewHTTPBackendWithConfig(baseURL, token, userID string, clientConfig *config.Config) Backend {
+	var cfg *config.Config
+	if clientConfig != nil {
+		copy := *clientConfig
+		copy.FileNoTruncateExtensions = append([]string(nil), clientConfig.FileNoTruncateExtensions...)
+		cfg = &copy
+	}
 	return &HTTPBackend{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		token:   token,
@@ -38,6 +52,7 @@ func NewHTTPBackend(baseURL, token, userID string) Backend {
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
+		config: cfg,
 	}
 }
 
@@ -68,14 +83,7 @@ func (b *HTTPBackend) decodeResponse(resp *http.Response, target interface{}) er
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var errResp struct {
-			Code    json.RawMessage `json:"code"`
-			Message string          `json:"message"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
-			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
-		}
-		return mapHTTPError(resp.StatusCode, decodeErrorCode(errResp.Code), errResp.Message)
+		return decodeHTTPError(resp)
 	}
 
 	var wrapper struct {
@@ -114,36 +122,69 @@ func decodeErrorCode(raw json.RawMessage) string {
 	return ""
 }
 
-// mapHTTPError converts an HTTP status and server error code into the matching
-// sentinel error so callers can inspect the cause with errors.Is.
-func mapHTTPError(status int, code, message string) error {
-	switch status {
-	case http.StatusNotFound:
-		return fmt.Errorf("%w: %s", apperrors.ErrObjectNotFound, message)
-	case http.StatusConflict:
-		switch code {
-		case "object_exists":
-			return fmt.Errorf("%w: %s", apperrors.ErrObjectExists, message)
-		case "object_locked":
-			return fmt.Errorf("%w: %s", apperrors.ErrObjectLocked, message)
-		case "object_not_active":
-			return fmt.Errorf("%w: %s", apperrors.ErrObjectNotActive, message)
-		}
-		return fmt.Errorf("HTTP %d %s: %s", status, code, message)
-	case http.StatusBadRequest:
-		switch code {
-		case "invalid_name":
-			return fmt.Errorf("%w: %s", apperrors.ErrInvalidName, message)
-		case "invalid_tag":
-			return fmt.Errorf("%w: %s", apperrors.ErrInvalidTag, message)
-		case "missing_markdown":
-			return fmt.Errorf("%w: %s", apperrors.ErrMissingMarkdown, message)
-		case "missing_description":
-			return fmt.Errorf("%w: %s", apperrors.ErrMissingDescription, message)
-		}
-		return fmt.Errorf("HTTP %d %s: %s", status, code, message)
+// transportedError preserves the server's exact message while retaining a
+// sentinel cause for errors.Is checks.
+type transportedError struct {
+	message string
+	cause   error
+}
+
+func (e *transportedError) Error() string { return e.message }
+func (e *transportedError) Unwrap() error { return e.cause }
+
+// decodeHTTPError converts a non-success response into the server's detailed
+// error. Raw-file endpoints use it too, so authentication and file errors do
+// not degrade to an HTTP status line.
+func decodeHTTPError(resp *http.Response) error {
+	defer resp.Body.Close()
+	var errResp struct {
+		Code    json.RawMessage `json:"code"`
+		Message string          `json:"message"`
 	}
-	return fmt.Errorf("HTTP %d %s: %s", status, code, message)
+	if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
+		return mapHTTPError(resp.StatusCode, "", resp.Status)
+	}
+	return mapHTTPError(resp.StatusCode, decodeErrorCode(errResp.Code), errResp.Message)
+}
+
+// mapHTTPError preserves the server message and attaches a matching sentinel
+// error when the status or machine-readable code identifies one.
+func mapHTTPError(status int, code, message string) error {
+	if message == "" {
+		message = http.StatusText(status)
+	}
+	var cause error
+	switch code {
+	case "object_not_found":
+		cause = apperrors.ErrObjectNotFound
+	case "object_exists":
+		cause = apperrors.ErrObjectExists
+	case "object_locked":
+		cause = apperrors.ErrObjectLocked
+	case "object_not_active":
+		cause = apperrors.ErrObjectNotActive
+	case "invalid_name":
+		cause = apperrors.ErrInvalidName
+	case "invalid_path":
+		cause = apperrors.ErrInvalidPath
+	case "invalid_argument":
+		cause = apperrors.ErrInvalidArgument
+	case "invalid_tag":
+		cause = apperrors.ErrInvalidTag
+	case "missing_markdown":
+		cause = apperrors.ErrMissingMarkdown
+	case "missing_description":
+		cause = apperrors.ErrMissingDescription
+	case "tag_not_found":
+		cause = apperrors.ErrTagNotFound
+	}
+	if cause == nil && status == http.StatusNotFound {
+		cause = apperrors.ErrObjectNotFound
+	}
+	if cause == nil {
+		return fmt.Errorf("%s", message)
+	}
+	return &transportedError{message: message, cause: cause}
 }
 
 // Metadata operations
@@ -358,8 +399,7 @@ func (b *HTTPBackend) ReadActualFile(ctx context.Context, id models.ObjectID, fi
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+		return nil, decodeHTTPError(resp)
 	}
 
 	return resp.Body, nil
@@ -399,60 +439,15 @@ func (b *HTTPBackend) AppendActualFile(ctx context.Context, id models.ObjectID, 
 }
 
 func (b *HTTPBackend) WriteActualFileAt(ctx context.Context, id models.ObjectID, filename string, r io.Reader, seek int64, insert bool) error {
-	// For seek writes, we read the existing content, modify it, and write it back
-	existing, err := b.ReadActualFile(ctx, id, filename)
-	if err != nil && !insert {
-		// File doesn't exist and not inserting, just write
-		return b.WriteActualFile(ctx, id, filename, r)
+	path := fmt.Sprintf("/api/v1/objects/%s/data/%s?seek=%s", id, filename, url.QueryEscape(strconv.FormatInt(seek, 10)))
+	if insert {
+		path += "&insert=true"
 	}
-
-	var existingBytes []byte
-	if err == nil {
-		existingBytes, err = io.ReadAll(existing)
-		existing.Close()
-		if err != nil {
-			return err
-		}
-	}
-
-	newBytes, err := io.ReadAll(r)
+	resp, err := b.doRequest(ctx, http.MethodPut, path, r)
 	if err != nil {
 		return err
 	}
-
-	var result []byte
-	if insert {
-		// Insert at seek position
-		seek = int64(len(existingBytes)) - 1 - seek // Convert from end if negative
-		if seek < 0 {
-			seek = 0
-		}
-		if seek > int64(len(existingBytes)) {
-			seek = int64(len(existingBytes))
-		}
-		result = append(existingBytes[:seek], newBytes...)
-		result = append(result, existingBytes[seek:]...)
-	} else {
-		// Overwrite at seek position
-		seek = int64(len(existingBytes)) - 1 - seek // Convert from end if negative
-		if seek < 0 {
-			seek = 0
-		}
-		if seek > int64(len(existingBytes)) {
-			seek = int64(len(existingBytes))
-		}
-		end := seek + int64(len(newBytes))
-		if end > int64(len(existingBytes)) {
-			end = int64(len(existingBytes))
-		}
-		result = append(result, existingBytes[:seek]...)
-		result = append(result, newBytes...)
-		if end < int64(len(existingBytes)) {
-			result = append(result, existingBytes[end:]...)
-		}
-	}
-
-	return b.WriteActualFile(ctx, id, filename, bytes.NewReader(result))
+	return b.decodeResponse(resp, nil)
 }
 
 func (b *HTTPBackend) EditActualFile(ctx context.Context, id models.ObjectID, filename string, planner manager.FileEditPlanner) error {
@@ -529,8 +524,7 @@ func (b *HTTPBackend) ReadActualArchive(ctx context.Context, id models.ObjectID)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+		return nil, decodeHTTPError(resp)
 	}
 
 	return resp.Body, nil
@@ -692,7 +686,9 @@ func (b *HTTPBackend) Root() string {
 // Configuration
 
 func (b *HTTPBackend) Config() *config.Config {
-	// Return a minimal config for remote mode
+	if b.config != nil {
+		return b.config
+	}
 	return &config.Config{}
 }
 

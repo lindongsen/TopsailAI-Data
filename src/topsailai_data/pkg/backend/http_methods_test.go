@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/topsailai/topsailai_data/pkg/config"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 )
 
@@ -241,5 +243,92 @@ func TestHTTPBackend_NumericErrorCodeStillDecodes(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "boom") {
 		t.Errorf("error = %v, want it to contain boom", err)
+	}
+}
+
+// TestHTTPBackend_RawFileErrorPreservesServerMessage verifies raw payload reads
+// use the JSON error envelope instead of reducing it to an HTTP status line.
+func TestHTTPBackend_RawFileErrorPreservesServerMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":    "object_not_found",
+			"message": "object not found: file \"notes/nope.md\"",
+		})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	_, err := b.ReadActualFile(context.Background(), "demo", "notes/nope.md")
+	if err == nil {
+		t.Fatal("expected error but got none")
+	}
+	if got, want := err.Error(), "object not found: file \"notes/nope.md\""; got != want {
+		t.Fatalf("error = %q, want %q", got, want)
+	}
+	if !errors.Is(err, apperrors.ErrObjectNotFound) {
+		t.Fatalf("error = %v, want ErrObjectNotFound", err)
+	}
+}
+
+// TestHTTPBackend_AdmissionErrorPreservesServerMessage verifies direct
+// middleware failures retain diagnostic details even without a stable code.
+func TestHTTPBackend_AdmissionErrorPreservesServerMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code":    "Unauthorized",
+			"message": "invalid token",
+		})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "wrong", "space")
+	_, err := b.ReadActualFile(context.Background(), "demo", "demo.md")
+	if err == nil || err.Error() != "invalid token" {
+		t.Fatalf("error = %v, want invalid token", err)
+	}
+}
+
+// TestHTTPBackend_WriteActualFileAtUsesServerOperation verifies a positional
+// write is sent once with its seek semantics instead of being reimplemented by
+// a client-side read-modify-write.
+func TestHTTPBackend_WriteActualFileAtUsesServerOperation(t *testing.T) {
+	var method, path, query, body string
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		method, path, query = r.Method, r.URL.Path, r.URL.RawQuery
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"code": 0, "message": "success"})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	if err := b.WriteActualFileAt(context.Background(), "demo", "notes/a.txt", strings.NewReader("XY"), 3, true); err != nil {
+		t.Fatalf("WriteActualFileAt: %v", err)
+	}
+	if calls != 1 || method != http.MethodPut || path != "/api/v1/objects/demo/data/notes/a.txt" || query != "seek=3&insert=true" || body != "XY" {
+		t.Fatalf("request = calls:%d method:%s path:%s query:%s body:%q", calls, method, path, query, body)
+	}
+}
+
+// TestHTTPBackend_ConfigCarriesClientBoundaryOptions verifies remote file
+// commands receive the same client configuration as local commands.
+func TestHTTPBackend_ConfigCarriesClientBoundaryOptions(t *testing.T) {
+	input := &config.Config{FileMaxBytes: 10, FileNoTruncateExtensions: []string{"txt"}}
+	b := NewHTTPBackendWithConfig("http://example.invalid", "", "", input)
+	got := b.Config()
+	if got.FileMaxBytes != 10 || len(got.FileNoTruncateExtensions) != 1 || got.FileNoTruncateExtensions[0] != "txt" {
+		t.Fatalf("Config() = %+v, want file boundary options", got)
+	}
+	input.FileMaxBytes = 99
+	input.FileNoTruncateExtensions[0] = "bin"
+	if got.FileMaxBytes != 10 || got.FileNoTruncateExtensions[0] != "txt" {
+		t.Fatalf("Config() aliases caller: got %+v after mutation", got)
 	}
 }

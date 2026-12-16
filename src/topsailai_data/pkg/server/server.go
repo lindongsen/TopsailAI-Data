@@ -250,6 +250,10 @@ func mapErrorToStatus(err error) (int, string) {
 		return http.StatusConflict, "object_not_active"
 	case errors.Is(err, apperrors.ErrInvalidName):
 		return http.StatusBadRequest, "invalid_name"
+	case errors.Is(err, apperrors.ErrInvalidPath):
+		return http.StatusBadRequest, "invalid_path"
+	case errors.Is(err, apperrors.ErrInvalidArgument):
+		return http.StatusBadRequest, "invalid_argument"
 	case errors.Is(err, apperrors.ErrInvalidTag):
 		return http.StatusBadRequest, "invalid_tag"
 	case errors.Is(err, apperrors.ErrMissingMarkdown):
@@ -506,7 +510,16 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 	filename := strings.TrimPrefix(r.URL.Path, "/api/v1/objects/"+string(id)+"/data/")
 
 	switch r.Method {
-	case http.MethodGet, http.MethodHead:
+	case http.MethodGet:
+		info, err := s.spaceBackend(r).StatActualFile(r.Context(), id, filename)
+		if err != nil {
+			s.errorResponseFor(w, err)
+			return
+		}
+		if info.IsDir {
+			s.errorResponseCode(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("read %s: is a directory", filename))
+			return
+		}
 		rc, err := s.spaceBackend(r).ReadActualFile(r.Context(), id, filename)
 		if err != nil {
 			s.errorResponseFor(w, err)
@@ -514,21 +527,31 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 		}
 		defer rc.Close()
 		w.Header().Set("Content-Type", "application/octet-stream")
-		if r.Method == http.MethodHead {
-			// A HEAD request reports the file size without streaming the body.
-			info, statErr := s.spaceBackend(r).StatActualFile(r.Context(), id, filename)
-			if statErr != nil {
-				s.errorResponseFor(w, statErr)
-				return
-			}
-			w.Header().Set("X-File-Size", strconv.FormatInt(info.Size, 10))
-			w.Header().Set("X-Is-Dir", strconv.FormatBool(info.IsDir))
+		_, _ = io.Copy(w, rc)
+	case http.MethodHead:
+		info, err := s.spaceBackend(r).StatActualFile(r.Context(), id, filename)
+		if err != nil {
+			s.errorResponseFor(w, err)
 			return
 		}
-		io.Copy(w, rc)
+		w.Header().Set("X-File-Size", strconv.FormatInt(info.Size, 10))
+		w.Header().Set("X-Is-Dir", strconv.FormatBool(info.IsDir))
 	case http.MethodPut:
-		if err := s.spaceBackend(r).WriteActualFile(r.Context(), id, filename, r.Body); err != nil {
-			s.errorResponseFor(w, err)
+		seekValue := r.URL.Query().Get("seek")
+		var writeErr error
+		if seekValue != "" {
+			seek, parseErr := strconv.ParseInt(seekValue, 10, 64)
+			if parseErr != nil {
+				s.errorResponse(w, http.StatusBadRequest, "invalid seek")
+				return
+			}
+			insert := parseBoolOrDefault(r.URL.Query().Get("insert"), false)
+			writeErr = s.spaceBackend(r).WriteActualFileAt(r.Context(), id, filename, r.Body, seek, insert)
+		} else {
+			writeErr = s.spaceBackend(r).WriteActualFile(r.Context(), id, filename, r.Body)
+		}
+		if writeErr != nil {
+			s.errorResponseFor(w, writeErr)
 			return
 		}
 		s.successResponse(w, nil)

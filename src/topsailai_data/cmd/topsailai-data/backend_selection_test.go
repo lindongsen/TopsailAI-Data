@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/topsailai/topsailai_data/pkg/backend"
+	"github.com/topsailai/topsailai_data/pkg/config"
 )
 
 // stubBackend identifies a backend instance. It embeds the interface so it
@@ -14,6 +15,14 @@ type stubBackend struct {
 	backend.Backend
 	name string
 }
+
+// configBackend supplies only the configuration method used during selection.
+type configBackend struct {
+	backend.Backend
+	config *config.Config
+}
+
+func (b configBackend) Config() *config.Config { return b.config }
 
 // TestParseTarget verifies that -t/--target selects the target, is removed from
 // the remaining arguments, and defaults to local.
@@ -78,11 +87,13 @@ func TestParseTargetRejectsInvalid(t *testing.T) {
 // backend, the default stays local even when the server environment is fully
 // configured, and local-only commands ignore the target.
 func TestSelectBackend(t *testing.T) {
-	local := &stubBackend{name: "local"}
+	clientConfig := &config.Config{FileMaxBytes: 17}
+	local := &stubBackend{Backend: configBackend{config: clientConfig}, name: "local"}
 	remote := &stubBackend{name: "remote"}
 	var gotURL, gotToken, gotUserID string
-	newRemote := func(url, token, userID string) backend.Backend {
-		gotURL, gotToken, gotUserID = url, token, userID
+	var gotConfig *config.Config
+	newRemote := func(url, token, userID string, cfg *config.Config) backend.Backend {
+		gotURL, gotToken, gotUserID, gotConfig = url, token, userID, cfg
 		return remote
 	}
 
@@ -138,6 +149,9 @@ func TestSelectBackend(t *testing.T) {
 				}
 				if gotUserID != tc.userID {
 					t.Fatalf("remote user id = %q, want %q", gotUserID, tc.userID)
+				}
+				if gotConfig != clientConfig {
+					t.Fatalf("remote config = %p, want %p", gotConfig, clientConfig)
 				}
 			}
 		})

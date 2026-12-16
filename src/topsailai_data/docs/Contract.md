@@ -82,6 +82,12 @@ The product has three principal boundaries:
 
 - Admission and space-selection failures are rejected before any storage
   access; no partial read or write occurs.
+- The remote CLI preserves the server's detailed error message and maps stable
+  error codes back to their local sentinel causes; transport wrapping must not
+  hide whether a failure is authentication, validation, object, or file scope.
+- File operations use the same manager and adapter semantics locally and over
+  HTTP. The HTTP boundary may carry operation parameters, but must not
+  reimplement read-modify-write logic in the client.
 - The multi-space cutover is a clean start: pre-multi-space stores are not
   migrated or imported. A store created before this change is not a valid
   multi-space root.
