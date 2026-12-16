@@ -610,8 +610,17 @@ no body; the information is returned in response headers:
 | `X-File-Size` | integer (decimal string) | File size in bytes. |
 | `X-Is-Dir` | boolean (`true`/`false`) | Whether the path addresses a directory. |
 
-A missing file returns `404` with the standard error envelope. Other failures
-follow the error code mapping documented in the Error Codes section.
+A failed HEAD response cannot carry the standard JSON error body. It therefore
+returns the same machine-readable error metadata in headers:
+
+| Header | Type | Description |
+|--------|------|-------------|
+| `X-Topsailai-Error-Code` | string | Stable error code from the standard error envelope. |
+| `X-Topsailai-Error-Message` | string | Detailed error message from the standard error envelope. |
+
+A missing object and a missing file both return `404`, but the detailed message
+preserves which lookup failed. Other failures follow the error code mapping
+documented in the Error Codes section.
 
 #### Write File
 
@@ -623,6 +632,8 @@ Request body: Raw file content
 
 Optional query parameters:
 
+- `append` (boolean): append the request body through the same manager operation
+  used locally. It is mutually exclusive with `seek`.
 - `seek` (integer): apply a positional write at this byte offset; negative
   values count from the end using the same semantics as the local file command.
 - `insert` (boolean): with `seek`, insert rather than overwrite. The server

@@ -134,17 +134,23 @@ func (e *transportedError) Unwrap() error { return e.cause }
 
 // decodeHTTPError converts a non-success response into the server's detailed
 // error. Raw-file endpoints use it too, so authentication and file errors do
-// not degrade to an HTTP status line.
+// not degrade to an HTTP status line. HEAD responses carry the same metadata in
+// headers because HTTP omits their response bodies.
 func decodeHTTPError(resp *http.Response) error {
 	defer resp.Body.Close()
 	var errResp struct {
 		Code    json.RawMessage `json:"code"`
 		Message string          `json:"message"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
-		return mapHTTPError(resp.StatusCode, "", resp.Status)
+	if err := json.NewDecoder(resp.Body).Decode(&errResp); err == nil {
+		return mapHTTPError(resp.StatusCode, decodeErrorCode(errResp.Code), errResp.Message)
 	}
-	return mapHTTPError(resp.StatusCode, decodeErrorCode(errResp.Code), errResp.Message)
+	code := resp.Header.Get("X-Topsailai-Error-Code")
+	message := resp.Header.Get("X-Topsailai-Error-Message")
+	if message == "" {
+		message = resp.Status
+	}
+	return mapHTTPError(resp.StatusCode, code, message)
 }
 
 // mapHTTPError preserves the server message and attaches a matching sentinel
@@ -415,27 +421,12 @@ func (b *HTTPBackend) WriteActualFile(ctx context.Context, id models.ObjectID, f
 }
 
 func (b *HTTPBackend) AppendActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
-	// For append, we read the existing content and write it back with the new content appended
-	// This is a simplified implementation; a proper implementation would use a dedicated append endpoint
-	existing, err := b.ReadActualFile(ctx, id, filename)
-	if err != nil {
-		// File doesn't exist, just write
-		return b.WriteActualFile(ctx, id, filename, r)
-	}
-	defer existing.Close()
-
-	existingBytes, err := io.ReadAll(existing)
+	path := fmt.Sprintf("/api/v1/objects/%s/data/%s?append=true", id, filename)
+	resp, err := b.doRequest(ctx, http.MethodPut, path, r)
 	if err != nil {
 		return err
 	}
-
-	newBytes, err := io.ReadAll(r)
-	if err != nil {
-		return err
-	}
-
-	combined := append(existingBytes, newBytes...)
-	return b.WriteActualFile(ctx, id, filename, bytes.NewReader(combined))
+	return b.decodeResponse(resp, nil)
 }
 
 func (b *HTTPBackend) WriteActualFileAt(ctx context.Context, id models.ObjectID, filename string, r io.Reader, seek int64, insert bool) error {
@@ -545,11 +536,11 @@ func (b *HTTPBackend) StatActualFile(ctx context.Context, id models.ObjectID, fi
 	if err != nil {
 		return adapters.FileInfo{}, err
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return adapters.FileInfo{}, mapHTTPError(resp.StatusCode, "", resp.Status)
+		return adapters.FileInfo{}, decodeHTTPError(resp)
 	}
+	defer resp.Body.Close()
 
 	info := adapters.FileInfo{}
 	if size := resp.Header.Get("X-File-Size"); size != "" {

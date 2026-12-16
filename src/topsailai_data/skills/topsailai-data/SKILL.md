@@ -1757,8 +1757,10 @@ therefore cannot be used to preview a push that the real command would refuse.
   Request: a valid x-external-user-id header is required`. Set
   `TOPSAILAI_DATA_SERVER_USER_ID` to a space id matching `[a-z0-9._-]{1,128}`.
 - Unknown object on the remote: `404`, reported as `object not found`.
-- Unreachable server: the command fails with the underlying dial error, for
-  example `dial tcp 127.0.0.1:1: connect: connection refused`.
+- Unreachable server: the command fails with the underlying Go HTTP transport
+  error. It may include the request method and public API URL before the dial
+  detail, for example `Head "http://127.0.0.1:1/api/v1/objects/demo/data/demo.md":
+  dial tcp 127.0.0.1:1: connect: connection refused`.
 - Object in a non-visible lifecycle state: see the lifecycle table above.
 
 ### Container deployment
@@ -2177,8 +2179,11 @@ on. The object folder is the root of every path:
 - A path containing a `..` segment is rejected. `../outside.md` and
   `../../outside.md` fail before touching any file, so a traversal typo cannot
   silently address a different file at the object root.
-- An unknown object id fails with `object not found` before any file is
-  touched.
+- Most commands fail with `object not found` for an unknown object id before
+  touching any file. The aggregate inspection commands are exceptions:
+  `exists` records every requested path as `false`, while `read-files` and
+  `list-dirs` record an `Error: ...` value for each item; all three still exit
+  `0`, so callers must inspect every returned value.
 
 Because every operation is routed through the manager, the object store
 guarantees apply unchanged:
@@ -2217,8 +2222,10 @@ script can rely on the exit code.
 | `delete` on a folder | `error: file delete: delete file: invalid argument: "notes" is a folder, only files can be deleted` |
 | `delete` on the object root | `error: file delete: objectfs: cannot delete the object root` |
 
-A missing folder is not an error for `list-dirs`: the folder is reported with a
-single `Error: ...` entry and the command still exits `0`.
+A missing folder is not a command-level error for `list-dirs`: the folder is
+reported with a single `Error: ...` entry and the command still exits `0`. An
+unknown object follows the same per-item contract and reports its lookup error
+under every requested folder key.
 
 ```
 bin/topsailai-data file list-dirs nope --object demo

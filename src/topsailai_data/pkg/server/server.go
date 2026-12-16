@@ -219,8 +219,12 @@ func (s *Server) errorResponse(w http.ResponseWriter, status int, message string
 
 // errorResponseCode writes a JSON error response with a stable machine-readable
 // error code, matching the error response format defined in the design plan.
+// Error metadata is duplicated into headers because HTTP HEAD responses never
+// expose a body to clients, even when a handler writes one.
 func (s *Server) errorResponseCode(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Topsailai-Error-Code", code)
+	w.Header().Set("X-Topsailai-Error-Message", message)
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"code":    code,
@@ -538,8 +542,15 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 		w.Header().Set("X-Is-Dir", strconv.FormatBool(info.IsDir))
 	case http.MethodPut:
 		seekValue := r.URL.Query().Get("seek")
+		appendMode := parseBoolOrDefault(r.URL.Query().Get("append"), false)
+		if seekValue != "" && appendMode {
+			s.errorResponse(w, http.StatusBadRequest, "seek and append are mutually exclusive")
+			return
+		}
 		var writeErr error
-		if seekValue != "" {
+		if appendMode {
+			writeErr = s.spaceBackend(r).AppendActualFile(r.Context(), id, filename, r.Body)
+		} else if seekValue != "" {
 			seek, parseErr := strconv.ParseInt(seekValue, 10, 64)
 			if parseErr != nil {
 				s.errorResponse(w, http.StatusBadRequest, "invalid seek")

@@ -122,6 +122,64 @@ func TestHTTPBackend_StatActualFileNotFound(t *testing.T) {
 	}
 }
 
+// TestHTTPBackend_StatActualFilePreservesHeadError verifies HEAD error headers
+// retain the server's distinction between a missing file and a missing object.
+func TestHTTPBackend_StatActualFilePreservesHeadError(t *testing.T) {
+	cases := []struct {
+		name    string
+		message string
+	}{
+		{name: "missing file", message: "object not found: file \"notes/nope.md\""},
+		{name: "missing object", message: "metadata for \"nosuchobj\": object not found"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Topsailai-Error-Code", "object_not_found")
+				w.Header().Set("X-Topsailai-Error-Message", tc.message)
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer server.Close()
+
+			b := NewHTTPBackend(server.URL, "", "")
+			_, err := b.StatActualFile(context.Background(), "demo", "notes/nope.md")
+			if err == nil {
+				t.Fatal("expected error but got none")
+			}
+			if err.Error() != tc.message {
+				t.Fatalf("error = %q, want %q", err, tc.message)
+			}
+			if !errors.Is(err, apperrors.ErrObjectNotFound) {
+				t.Fatalf("error = %v, want ErrObjectNotFound", err)
+			}
+		})
+	}
+}
+
+// TestHTTPBackend_AppendActualFileUsesServerOperation verifies append sends one
+// mutation request and does not perform a client-side read-modify-write.
+func TestHTTPBackend_AppendActualFileUsesServerOperation(t *testing.T) {
+	var method, path, query, body string
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		method, path, query = r.Method, r.URL.Path, r.URL.RawQuery
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"code": 0, "message": "success"})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	if err := b.AppendActualFile(context.Background(), "demo", "notes/a.txt", strings.NewReader("tail")); err != nil {
+		t.Fatalf("AppendActualFile: %v", err)
+	}
+	if calls != 1 || method != http.MethodPut || path != "/api/v1/objects/demo/data/notes/a.txt" || query != "append=true" || body != "tail" {
+		t.Fatalf("request = calls:%d method:%s path:%s query:%s body:%q", calls, method, path, query, body)
+	}
+}
+
 // TestHTTPBackend_ListCreatingObjects verifies the creating endpoint path and
 // the decoded object list.
 func TestHTTPBackend_ListCreatingObjects(t *testing.T) {

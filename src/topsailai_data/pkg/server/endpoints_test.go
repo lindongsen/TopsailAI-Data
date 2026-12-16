@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/topsailai/topsailai_data/pkg/models"
 )
 
 // newTestHandler builds a handler backed by the shared mock backend.
@@ -98,6 +102,58 @@ func TestServer_StatActualFileHeadNotFound(t *testing.T) {
 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
+	}
+}
+
+// TestServer_StatActualFileHeadNotFoundMetadata verifies a HEAD error exposes
+// its stable code and detailed message in headers.
+func TestServer_StatActualFileHeadNotFoundMetadata(t *testing.T) {
+	handler := newTestHandler()
+	req := authedReq(http.MethodHead, "/api/v1/objects/demo/data/missing.md", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if got := w.Header().Get("X-Topsailai-Error-Code"); got != "object_not_found" {
+		t.Fatalf("X-Topsailai-Error-Code = %q, want object_not_found", got)
+	}
+	if got := w.Header().Get("X-Topsailai-Error-Message"); got != "object not found" {
+		t.Fatalf("X-Topsailai-Error-Message = %q, want object not found", got)
+	}
+}
+
+type appendTrackingBackend struct {
+	mockBackend
+	called   bool
+	filename string
+	body     string
+}
+
+// AppendActualFile records an append request for endpoint dispatch assertions.
+func (b *appendTrackingBackend) AppendActualFile(_ context.Context, _ models.ObjectID, filename string, r io.Reader) error {
+	b.called = true
+	b.filename = filename
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	b.body = string(data)
+	return nil
+}
+
+// TestServer_AppendActualFile verifies append=true dispatches to the manager's
+// append operation rather than the ordinary write operation.
+func TestServer_AppendActualFile(t *testing.T) {
+	backend := &appendTrackingBackend{}
+	handler := New(backend, &Config{Addr: "127.0.0.1:0", Token: testToken, MaxBodyBytes: 1024 * 1024}).Handler()
+	req := authedReq(http.MethodPut, "/api/v1/objects/demo/data/notes/a.txt?append=true", strings.NewReader("tail"))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if !backend.called || backend.filename != "notes/a.txt" || backend.body != "tail" {
+		t.Fatalf("append = called:%v filename:%q body:%q", backend.called, backend.filename, backend.body)
 	}
 }
 
