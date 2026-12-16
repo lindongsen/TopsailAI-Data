@@ -49,7 +49,14 @@ func ReadFile(path string, opts ReadFileOptions) (string, error) {
 	defer fd.Close()
 
 	if opts.Seek < 0 {
-		if _, err := fd.Seek(opts.Seek, io.SeekEnd); err != nil {
+		size, err := fd.Seek(0, io.SeekEnd)
+		if err != nil {
+			return "", err
+		}
+		if opts.Seek < -size {
+			return "", invalidParameter("seek", opts.Seek, fmt.Sprintf("is before the start of the %d-byte file", size))
+		}
+		if _, err := fd.Seek(size+opts.Seek, io.SeekStart); err != nil {
 			return "", err
 		}
 	} else if _, err := fd.Seek(opts.Seek, io.SeekStart); err != nil {

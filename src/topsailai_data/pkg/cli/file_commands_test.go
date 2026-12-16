@@ -710,6 +710,43 @@ func TestFileWriteCreatesOnlyRequestedFile(t *testing.T) {
 	}
 }
 
+func TestFileWritingCommandsRejectFolderWithoutStorageDetails(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
+		"demo.md":    "marker",
+		"notes/a.md": "body",
+	})
+
+	commands := [][]string{
+		{"write", "notes", "--content", "x", "--object", "demo"},
+		{"append", "notes", "--content", "x", "--object", "demo"},
+		{"write", "notes", "--seek", "1", "--content", "x", "--object", "demo"},
+		{"overwrite-lines", "notes", "1", "--content", "x", "--object", "demo"},
+		{"insert", "notes", "1", "--content", "x", "--object", "demo"},
+	}
+
+	for _, args := range commands {
+		t.Run(strings.Join(args[:2], "-"), func(t *testing.T) {
+			err := runFileCommandError(t, ctx, mgr, args...)
+			if err == nil || !strings.Contains(err.Error(), `"notes" is a folder, only files can be written`) {
+				t.Fatalf("expected object-relative folder rejection, got %v", err)
+			}
+			if strings.Contains(err.Error(), ".topsailai-data-write-") || strings.Contains(err.Error(), string(filepath.Separator)+"object"+string(filepath.Separator)) {
+				t.Fatalf("error leaks storage details: %v", err)
+			}
+		})
+	}
+}
+
+func TestFileReadRejectsNegativeSeekBeforeStartClearly(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{"demo.md": "marker"})
+
+	err := runFileCommandError(t, ctx, mgr, "read", "demo.md", "--seek", "-7", "--object", "demo")
+	if err == nil || !strings.Contains(err.Error(), "invalid seek=-7") || !strings.Contains(err.Error(), "6-byte file") {
+		t.Fatalf("expected explicit negative seek error, got %v", err)
+	}
+}
 func TestFileSizeCommandRejectsFolder(t *testing.T) {
 	mgr, ctx := setupFileManager(t, 0, nil)
 	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{

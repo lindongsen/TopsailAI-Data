@@ -1817,13 +1817,13 @@ mode: a file command without `--object` is rejected.
 
 | Subcommand | Usage | Description |
 |------------|-------|-------------|
-| `read` | `file read <file_path> --object <id> [--seek n] [--size n]` | Read a file, optionally a byte window. A negative `--seek` counts from the end; `--size -1` reads to the end. |
-| `read-lines` | `file read-lines <file_path> --object <id> [--start n] [--end n]` | Read a line range as `{n}-{content}`. `--end 0` reads only `--start`; `--end -1` reads to the end. |
-| `read-around` | `file read-around <file_path> <line_number> --object <id> [--context n]` | Read a line with surrounding context. The target is marked `:` and context lines `-`. |
-| `read-context` | `file read-context <file_path> <pattern> --object <id> [--context n] [--case-sensitive]` | Read lines matching a regular expression with context. Matching is case-insensitive by default. |
-| `read-files` | `file read-files <file_path...> --object <id> [--format yaml\|json]` | Read several files into one path-to-content map. |
+| `read` | `file read <file_path> --object <id> [--seek n] [--size n]` | Read a file, optionally a byte window. A negative `--seek` counts from the end; `--size -1` reads to the end and `--size 0` reads zero bytes. |
+| `read-lines` | `file read-lines <file_path> --object <id> [--start n] [--end n]` | Read a line range as `{n}-{content}`. Defaults to `--start 1 --end 0`, so omitting both reads line 1. A non-positive start is normalized to 1; `--end 0` reads only `--start`; `--end -1` reads to the end. |
+| `read-around` | `file read-around <file_path> <line_number> --object <id> [--context n]` | Read a line with surrounding context. The default context is 10 lines. The target is marked `:` and context lines `-`. |
+| `read-context` | `file read-context <file_path> <pattern> --object <id> [--context n] [--case-sensitive]` | Read lines matching a regular expression with context. The default context is 10 lines, and matching is case-insensitive by default. |
+| `read-files` | `file read-files <file_path...> --object <id> [--format yaml\|json]` | Read one or more files into a path-to-content map. Map keys are sorted by the selected serializer; do not infer input order from output order. |
 | `write` | `file write <file_path> --object <id> [--content <text>\|--from <path\|->] [--seek n] [--insert]` | Write content. `--insert` inserts at the offset instead of overwriting. Redirected standard input is read when neither `--content` nor `--from` is given. |
-| `append` | `file append <file_path> --object <id> [--content <text>\|--from <path\|->]` | Append content to a file. Redirected standard input is read when neither `--content` nor `--from` is given. |
+| `append` | `file append <file_path> --object <id> [--content <text>\|--from <path\|->]` | Append content exactly as supplied, without adding a newline. Redirected standard input is read when neither `--content` nor `--from` is given. |
 | `exists` | `file exists <name=path...> --object <id> [--format yaml\|json]` | Check several paths for existence. |
 | `mkdirs` | `file mkdirs <dir...> --object <id>` | Create folders, each seeded with an `AGENTS.md` marker so the folder is discoverable. An existing folder is left untouched. |
 | `list-dirs` | `file list-dirs <dir...> --object <id> [--format yaml\|json]` | List several folders with sorted entries. |
@@ -2202,7 +2202,16 @@ script can rely on the exit code.
 | `exists` without `name=path` | `error: file exists: expected name=path, got "notes/tail.md"` |
 | Invalid `--format` | `error: invalid --format "xml": must be yaml or json` |
 | Invalid regex in `read-context` | `error: file read-context: invalid parameter: invalid pattern=[: invalid regular expression: ...` |
-| `read` on a folder | `error: file read: read <absolute-path>: is a directory` |
+| `read` on a folder | `error: file read: read notes: is a directory` |
+| Negative `read --seek` before the file start | `error: file read: invalid parameter: invalid seek=-99999: is before the start of the 129-byte file` |
+| A writing command targets a folder | `error: file <command>: ... invalid argument: "notes" is a folder, only files can be written` |
+| `read-around` line number is zero | `error: file read-around: invalid parameter: invalid line_number=0: must be a positive line number` |
+| `read-around` line is beyond EOF | `error: file read-around: invalid line range: line number 999 is out of range (file has 2 lines)` |
+| `insert` line number is zero | `error: file insert: invalid parameter: invalid line_num=0: must be >= 1` |
+| `overwrite-lines` start number is zero | `error: file overwrite-lines: invalid parameter: invalid start_num=0: must be >= 1` |
+| `size` on a folder | `error: file size: invalid parameter: invalid file_path="notes": is a folder, not a file` |
+| `read-lines` start is greater than end | `error: file read-lines: invalid line range: start_num (5) > end_num (3)` |
+| `read-files` without paths | `error: file read-files: expected at least 1 argument(s), got 0` |
 | Competing writer holds the lock | `error: ... object is locked by another process` |
 | `delete` on the boundary Markdown | `error: file delete: delete file: invalid argument: "<object>.md" marks the object boundary and cannot be deleted` |
 | `delete` on a folder | `error: file delete: delete file: invalid argument: "notes" is a folder, only files can be deleted` |

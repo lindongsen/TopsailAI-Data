@@ -50,6 +50,18 @@ func TestReadFileSeekAndSize(t *testing.T) {
 	}
 }
 
+func TestReadFileRejectsNegativeSeekBeforeStart(t *testing.T) {
+	path := writeFixture(t, "note.txt", "0123456789")
+
+	_, err := ReadFile(path, ReadFileOptions{Seek: -11, Size: -1})
+	if !errors.Is(err, ErrInvalidParameter) {
+		t.Fatalf("expected parameter error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "invalid seek=-11") || !strings.Contains(err.Error(), "10-byte file") {
+		t.Fatalf("expected seek and file size in error, got %v", err)
+	}
+}
+
 func TestReadFileTruncatesUnknownExtension(t *testing.T) {
 	content := strings.Repeat("a", 200)
 	path := writeFixture(t, "blob.bin", content)

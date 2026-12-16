@@ -229,6 +229,9 @@ func (a *actualDataAdapter) WriteFile(ctx context.Context, ref string, filename 
 	if err != nil {
 		return "", err
 	}
+	if err := rejectFolderDestination(fullPath, filename); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		return "", fmt.Errorf("create parent directories for file %q: %w", filename, err)
 	}
@@ -293,6 +296,9 @@ func (a *actualDataAdapter) AppendFile(ctx context.Context, ref string, filename
 	if err != nil {
 		return "", err
 	}
+	if err := rejectFolderDestination(fullPath, filename); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		return "", fmt.Errorf("create parent directories for file %q: %w", filename, err)
 	}
@@ -338,6 +344,9 @@ func (a *actualDataAdapter) WriteFileAt(ctx context.Context, ref string, filenam
 	}
 	fullPath, err := resolvePayloadFile(ref, filename)
 	if err != nil {
+		return "", err
+	}
+	if err := rejectFolderDestination(fullPath, filename); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
@@ -437,6 +446,9 @@ func (a *actualDataAdapter) ReplaceFileRange(ctx context.Context, ref string, fi
 	if err != nil {
 		return "", err
 	}
+	if err := rejectFolderDestination(fullPath, filename); err != nil {
+		return "", err
+	}
 	old, err := os.Open(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -517,6 +529,22 @@ func resolveWritePosition(seek, size int64, insert bool) int64 {
 		return size
 	}
 	return seek
+}
+
+// rejectFolderDestination rejects an existing folder before a write can create
+// a temporary file or expose the adapter's absolute storage path.
+func rejectFolderDestination(fullPath string, filename string) error {
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat destination file %q: %w", filename, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%w: %q is a folder, only files can be written", errors.ErrInvalidArgument, filename)
+	}
+	return nil
 }
 
 // ReadFile returns a stream that reads a single file from the object's actual

@@ -433,6 +433,60 @@ func TestActualDataAdapterWriteFileAndReadFile(t *testing.T) {
 	}
 }
 
+func TestActualDataAdapterWriteOperationsRejectFolderWithoutPathLeak(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	adapter := NewActualDataAdapter(root)
+	refPath := filepath.Join(root, "object", "2026", "1111", "1200", "obj")
+	folderPath := filepath.Join(refPath, "notes")
+	if err := os.MkdirAll(folderPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ref := actualFixtureRef(t, root, refPath)
+
+	operations := map[string]func() error{
+		"write": func() error {
+			_, err := adapter.WriteFile(ctx, ref, "notes", strings.NewReader("replacement"))
+			return err
+		},
+		"append": func() error {
+			_, err := adapter.AppendFile(ctx, ref, "notes", strings.NewReader("addition"))
+			return err
+		},
+		"positional write": func() error {
+			_, err := adapter.WriteFileAt(ctx, ref, "notes", strings.NewReader("replacement"), 0, false)
+			return err
+		},
+		"range replacement": func() error {
+			_, err := adapter.ReplaceFileRange(ctx, ref, "notes", strings.NewReader("replacement"), 0, 0)
+			return err
+		},
+	}
+
+	for name, operation := range operations {
+		t.Run(name, func(t *testing.T) {
+			err := operation()
+			if !errors.Is(err, apperrors.ErrInvalidArgument) {
+				t.Fatalf("expected ErrInvalidArgument, got %v", err)
+			}
+			message := err.Error()
+			if !strings.Contains(message, `"notes" is a folder, only files can be written`) {
+				t.Fatalf("expected object-relative folder error, got %q", message)
+			}
+			if strings.Contains(message, root) || strings.Contains(message, writeTempPrefix) {
+				t.Fatalf("error leaks storage details: %q", message)
+			}
+		})
+	}
+
+	entries, err := os.ReadDir(folderPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("folder changed after rejected writes: %v", entries)
+	}
+}
 func TestActualDataAdapterReadFileNotFound(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

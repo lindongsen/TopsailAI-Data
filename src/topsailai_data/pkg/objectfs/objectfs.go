@@ -212,6 +212,13 @@ func (f *ObjectFS) EditFile(p string, planner filetool.FileEditPlanner, _ os.Fil
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot update the object root as a file")
 	}
+	info, err := f.Stat(name)
+	if err == nil && info.IsDir() {
+		return fmt.Errorf("invalid argument: %q is a folder, only files can be written", name)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	return f.b.EditActualFile(f.ctx, f.id, name, func(current io.Reader, exists bool) (manager.FileEdit, error) {
 		edit, err := planner(current, exists)
 		return manager.FileEdit{Start: edit.Start, End: edit.End, Replacement: edit.Replacement}, err
