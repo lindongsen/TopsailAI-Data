@@ -191,6 +191,7 @@ prefer an existing kind over inventing a synonym.
 | `config` | Configuration facts: paths, variables, topology | — |
 | `habit` | A personal working habit or preference | — |
 | `idea` | An idea, proposal, or thing worth trying later | — |
+| `library` | Binary reference material: documents, videos, images | — |
 
 `kind` answers *what the object is*, never *who uses it* or *where it runs*.
 An environment or a role belongs in `scope`:
@@ -235,6 +236,50 @@ note--hmac-request-signing-practice
 runbook--query-token-usage
 habit--commit-message-style
 ```
+
+### The `library` kind: binary reference material
+
+Use `library` (ID `library--{scope}--{topic}`) when the object holds a binary
+reference file the user wants to keep and find again: a document (PDF, DOCX),
+a video, an image, an audio recording, an archive. The object folder holds both
+the original binary file and the reading of it:
+
+```text
+library--acme--product-handbook/
+  library--acme--product-handbook.md   # mandatory marker: summary and index note
+  handbook.pdf                          # the original binary payload
+```
+
+Rules for handling material of this kind:
+
+- **Prefer the server store.** Create or put the object on the server target
+  (`-t server create`, `-t server put`) whenever `TOPSAILAI_DATA_SERVER_URL` is
+  reachable. Fall back to the local store (`-t local`) only when the server is
+  unavailable, and run `sync <id>` afterwards so the object reaches the server
+  when it comes back. A library object is expected to live on the server, not
+  only on one machine.
+- **Read the material, do not just store it.** On receipt, convert a document to
+  text and interpret it, and look at an image or video frame with the available
+  reading capability. Write the interpretation — what it is, its key points,
+  the facts a later search would ask for — into the object as Markdown, next to
+  the original file.
+- **Large files: read the beginning and the end.** When the content is too large
+  to read through, inspect the head and the tail, record that in the note, and
+  say what part was not read. A recorded partial reading is honest; a fabricated
+  full summary is not.
+- **Update the index in the same step.** A library object that cannot be found
+  is lost. Give it a searchable description and tags (subject, format, date,
+  people or project involved) and add or update one line in the relevant index
+  object so a later keyword search reaches it.
+- **Keep the original bytes.** Do not transcode, recompress, or edit the binary
+  file. `get <id> <file>` returns raw bytes; `file read` decodes text and is the
+  wrong tool for binary content.
+- **Archive the object folder without a wrapper directory.** When creating a
+  library object from a tar archive with `--from <archive.tar>`, the mandatory
+  `<object>.md` must sit at the archive root; an archive that nests the object
+  folder (`<object>/<object>.md`) is rejected with `archive must contain
+  <object>.md`. Pack from inside the object folder (`tar -cf archive.tar .`)
+  and verify with `tar -tf archive.tar` before the `create`.
 
 ### What the validator does and does not enforce
 
