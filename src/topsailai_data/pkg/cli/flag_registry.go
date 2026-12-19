@@ -33,6 +33,8 @@ var commandFlagDeclarers = map[string][]flagDeclarer{
 	"gc":      {func(fs *pflag.FlagSet) { declareGCFlags(fs) }},
 	"put":     {func(fs *pflag.FlagSet) { declarePutFlags(fs) }},
 	"serve":   {func(fs *pflag.FlagSet) { declareServeFlags(fs) }},
+	"encrypt": {func(fs *pflag.FlagSet) { declareEncryptFlags(fs) }},
+	"decrypt": {func(fs *pflag.FlagSet) { declareDecryptFlags(fs) }},
 	"push":    {func(fs *pflag.FlagSet) { declarePushFlags(fs) }},
 	"pull":    {func(fs *pflag.FlagSet) { declarePullFlags(fs) }},
 	"sync":    {func(fs *pflag.FlagSet) { declareSyncFlags(fs) }},

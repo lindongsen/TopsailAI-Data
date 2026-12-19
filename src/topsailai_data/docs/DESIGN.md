@@ -316,6 +316,8 @@ The CLI is named `topsailai-data`. Commands include:
 | `get-archive <id>` | Output the actual data archive (tar) of an object. |
 | `put <id> <dest-file> [--from <src-file|->]` | Write a single actual data file to an object. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
 | `put-archive <id> <archive>` | Replace object actual data from a tar archive. |
+| `encrypt <output.enc> [--from <path\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path; with `--object` it is a file path inside that object and must end with `.enc`. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. |
+| `decrypt <input.enc> [--object <id>] [--out <local-path>] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out` the verified plaintext goes to stdout; with `--out` it is written through a temporary file so a failure leaves an existing destination untouched. A wrong passphrase and modified ciphertext return the same error. |
 | `recover <id>` | Restore a `deleted` object to `active`. The object's actual data must still exist. Returns an error for `creating`, `active`, or `ceased` objects. |
 | `gc [--dry-run] [--status creating|deleted|ceased]` | Scan and clean up objects in the specified status. Default scans `creating` and `ceased`, honoring `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`. When `--status ceased` is explicitly provided, all ceased objects are removed immediately. |
 
@@ -1133,3 +1135,79 @@ round trip, and the timestamp comparison are all exercised. `sync.go` reports
 100% statement coverage. `TestPushKeepsTheClassifyPath`,
 `TestPushTransfersTheWholePayload`, and `TestSyncIsIdempotent` pin the three
 properties described above.
+
+## 22. Encrypted Payload Files
+
+Encryption applies to one standalone payload file, not to the object model. An
+object keeps its normal Markdown marker, metadata, tags, and lifecycle; the
+encrypted bytes live in a separate file inside the object, conventionally with
+the `.enc` extension. The same commands also work on local paths. The
+implementation lives in `pkg/encfile` (container format and streaming) and
+`pkg/cli/encrypt_commands.go` (command layer).
+
+### 22.1 Container Format
+
+The container is a standalone binary file: a fixed header followed by
+independently authenticated chunks. The header carries the format version,
+cipher identifier, Argon2id parameters, salt, nonce length, and chunk size, so a
+reader can detect and decrypt the file from its first bytes alone.
+
+| Field | Size | Meaning |
+|-------|------|---------|
+| magic | 4 | `TSE1` |
+| version | 1 | Format version, currently 1 |
+| cipher | 1 | 1 = XChaCha20-Poly1305, 2 = AES-256-GCM |
+| kdf | 1 | 1 = Argon2id |
+| chunk size | 4 | Plaintext bytes per chunk, little-endian |
+| salt length | 1 | Always 16 |
+| salt | 16 | Random per file |
+| memory | 4 | Argon2id memory in KiB, little-endian |
+| time | 4 | Argon2id iterations, little-endian |
+| parallelism | 1 | Argon2id lanes |
+| key length | 1 | Always 32 |
+| nonce length | 1 | 24 for XChaCha20-Poly1305, 12 for AES-256-GCM |
+| base nonce | nonce length | Random per file |
+
+Each chunk record is one flags byte (bit 0 = final chunk), a four-byte
+little-endian sealed length, then the sealed bytes (ciphertext plus the 16-byte
+tag). The per-chunk nonce is the base nonce with its last eight bytes replaced
+by the little-endian chunk index. The additional authenticated data binds the
+exact header bytes, the chunk index, the final flag, and the chunk plaintext
+length, so chunks cannot be reordered, duplicated, truncated, or transplanted
+between files.
+
+Defaults: XChaCha20-Poly1305, 64 KiB chunks, Argon2id 64 MiB / 3 iterations /
+parallelism 4. Chunk size is bounded to 4 KiB–8 MiB.
+
+### 22.2 Decryption Caps
+
+A header is validated before any key derivation or chunk allocation. Argon2id
+parameters are capped at 256 MiB memory, 6 iterations, and parallelism 8, and
+memory must be at least 8 × parallelism. A header above any cap is rejected with
+`ErrKDFParamsExceeded`. A process-wide semaphore bounds concurrent derivations
+to two slots, so concurrent commands cannot multiply KDF memory without bound.
+
+### 22.3 Key Material
+
+The passphrase comes from an interactive terminal prompt (read without echo) or
+from an owner-only (`0600`) key file. It is never accepted in a command argument
+or an environment variable and is never logged. A key file must be a regular
+file with no group or world permission bits on POSIX systems; one trailing
+newline is stripped. Derived keys and passphrase buffers are cleared on a
+best-effort basis after use.
+
+### 22.4 Failure Reporting
+
+A wrong passphrase and any modified header or ciphertext return the same
+`ErrDecryptFailed` error, so the failure is not an oracle. Malformed structure
+returns `ErrInvalidEncryptedFile`; an unknown format, cipher, or KDF returns
+`ErrUnsupportedEncryption`. Local output is written through a temporary file and
+published by rename, so a failed decryption leaves an existing destination
+untouched.
+
+### 22.5 Compatibility
+
+Existing plaintext objects and files are unchanged and remain fully readable.
+The format version lives in the container header, so a future format change can
+be detected without touching object metadata. An older build that does not know
+the container treats a `.enc` file as ordinary binary payload data.

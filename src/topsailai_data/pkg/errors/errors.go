@@ -92,3 +92,24 @@ var (
 	// ErrTagNotFound is returned when removing a tag that does not exist.
 	ErrTagNotFound = errors.New("tag not found")
 )
+
+// Encryption errors.
+var (
+	// ErrEncryptionKeyRequired is returned when an encryption or decryption operation needs a passphrase and none was supplied.
+	ErrEncryptionKeyRequired = errors.New("encryption key required")
+
+	// ErrDecryptFailed is returned when decryption fails authentication, including a wrong passphrase or modified ciphertext.
+	ErrDecryptFailed = errors.New("decryption failed")
+
+	// ErrUnsupportedEncryption is returned when an encrypted file uses an unknown format, cipher, or KDF.
+	ErrUnsupportedEncryption = errors.New("unsupported encryption format")
+
+	// ErrKDFParamsExceeded is returned when encrypted-file KDF parameters exceed the decryption caps.
+	ErrKDFParamsExceeded = errors.New("KDF parameters exceed limits")
+
+	// ErrInvalidEncryptedFile is returned when an encrypted file header or structure is malformed.
+	ErrInvalidEncryptedFile = errors.New("invalid encrypted file")
+
+	// ErrInvalidKeyFile is returned when a key file is missing, unreadable, empty, or has unsafe permissions.
+	ErrInvalidKeyFile = errors.New("invalid key file")
+)

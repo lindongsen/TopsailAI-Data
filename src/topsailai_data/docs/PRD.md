@@ -80,9 +80,47 @@ requests extended it:
 | PRD-M01 | Object store core: metadata, actual data, lifecycle, tags, stats, GC | Delivered (see `docs/DESIGN.md`) | `pkg/manager`, `pkg/adapters` |
 | PRD-M02 | HTTP server and remote CLI access (`serve`, `push`, `pull`, `sync`) | Delivered (see `docs/DESIGN.md`, `docs/API.md`) | `pkg/server`, `pkg/backend` |
 | PRD-M03 | Server admission (fail-closed token) and per-caller multi-space isolation | Approved, in progress | `pkg/server`, `pkg/backend`, `pkg/cli` |
+| PRD-M04 | Encrypted payload files: `encrypt` and `decrypt` for one standalone `.enc` file, local or inside an object | Delivered (see `docs/DESIGN.md`) | `pkg/encfile`, `pkg/cli` |
 
-A volume absent from this index does not exist. PRD-M03 is the volume this
+A volume absent from this index does not exist. PRD-M04 is the volume this
 document's current work belongs to.
+
+## PRD-M04: Encrypted payload files
+
+### User-visible requirement
+
+- A user can encrypt one file or one literal text into a standalone binary
+  `.enc` file, either at a local path or inside an existing object.
+- A user can decrypt one `.enc` file, local or inside an object, and write the
+  verified plaintext to a local file or to standard output.
+- Encryption changes nothing else: the object stays a normal Markdown object,
+  and its metadata, tags, list, search, lifecycle, and synchronization behave
+  exactly as before. The object's Markdown can point at the `.enc` file.
+- The passphrase comes from an interactive terminal prompt or from an
+  owner-only (`0600`) key file. It is never accepted in a command argument or an
+  environment variable and is never logged.
+- A wrong passphrase and any modified header or ciphertext are rejected with the
+  same error, and a failed decryption leaves an existing destination file
+  untouched.
+
+### Acceptance criteria
+
+- Encrypting a file and decrypting it with the same passphrase returns the
+  original bytes for both supported ciphers.
+- A corrupted header, a corrupted ciphertext, a reordered, duplicated, or
+  truncated chunk stream, and trailing bytes are all rejected.
+- A header whose Argon2id parameters exceed the decryption caps is rejected
+  before key derivation allocates memory.
+- An object target must end with `.enc`; the object's Markdown remains readable
+  through the normal file command after encryption.
+- Existing plaintext objects and files remain fully compatible.
+
+### Non-goals
+
+- No encryption of object metadata, tags, classify paths, or the object record.
+- No SM4 cipher in this phase.
+- No transparent encryption of ordinary object files; encryption is an explicit
+  command over one payload file.
 
 ## Priority
 
