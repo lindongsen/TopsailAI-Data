@@ -139,7 +139,7 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 		if err := rejectSameLocalFile(*from, target); err != nil {
 			return fmt.Errorf("encrypt: %w", err)
 		}
-		if err := rejectDirectoryTarget(target); err != nil {
+		if err := rejectNonRegularTarget(target); err != nil {
 			return fmt.Errorf("encrypt: %w", err)
 		}
 	}
@@ -219,16 +219,20 @@ func rejectSameLocalFile(source, target string) error {
 	return nil
 }
 
-// rejectDirectoryTarget refuses an existing directory destination before a
-// temporary file is created beside it, so the failure names the folder instead
-// of a rename error.
-func rejectDirectoryTarget(target string) error {
+// rejectNonRegularTarget refuses an existing destination that is not a regular
+// file before a temporary file is created beside it, so the failure names the
+// folder or special node instead of a rename error. A symlink to a regular file
+// is followed and accepted, matching the rename publish that replaces the link.
+func rejectNonRegularTarget(target string) error {
 	info, err := os.Stat(target)
 	if err != nil {
 		return nil
 	}
 	if info.IsDir() {
 		return fmt.Errorf("%w: %q is a folder, only files can be written", apperrors.ErrInvalidArgument, target)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: %q is not a regular file, only regular files can be written", apperrors.ErrInvalidArgument, target)
 	}
 	return nil
 }
@@ -386,7 +390,9 @@ func runDecrypt(ctx context.Context, b backend.Backend, args []string) error {
 		if err := rejectSameLocalFile(source, *out); err != nil {
 			return fmt.Errorf("decrypt: %w", err)
 		}
-		if err := rejectDirectoryTarget(*out); err != nil {
+	}
+	if *out != "" && *out != "-" {
+		if err := rejectNonRegularTarget(*out); err != nil {
 			return fmt.Errorf("decrypt: %w", err)
 		}
 	}

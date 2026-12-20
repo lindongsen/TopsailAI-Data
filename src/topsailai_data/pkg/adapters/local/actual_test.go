@@ -1401,3 +1401,52 @@ func assertFileBytes(t *testing.T, path string, want []byte) {
 		t.Fatalf("%s changed: got %q, want %q", path, got, want)
 	}
 }
+
+// TestActualDataAdapterWriteFileRejectsFileParentWithoutPathLeak verifies a
+// payload whose parent is an existing file is refused with the object-relative
+// message and never exposes the host path of the store.
+func TestActualDataAdapterWriteFileRejectsFileParentWithoutPathLeak(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	adapter := NewActualDataAdapter(root)
+	refPath := filepath.Join(root, "object", "2026", "1111", "1200", "obj")
+	if err := os.MkdirAll(refPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refPath, "pf4.txt"), []byte("iamfile"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref := actualFixtureRef(t, root, refPath)
+
+	operations := map[string]func() error{
+		"write": func() error {
+			_, err := adapter.WriteFile(ctx, ref, "pf4.txt/y.txt", strings.NewReader("x"))
+			return err
+		},
+		"append": func() error {
+			_, err := adapter.AppendFile(ctx, ref, "pf4.txt/y.txt", strings.NewReader("x"))
+			return err
+		},
+		"positional write": func() error {
+			_, err := adapter.WriteFileAt(ctx, ref, "pf4.txt/y.txt", strings.NewReader("x"), 0, false)
+			return err
+		},
+	}
+
+	for name, operation := range operations {
+		t.Run(name, func(t *testing.T) {
+			err := operation()
+			if !errors.Is(err, apperrors.ErrInvalidPath) {
+				t.Fatalf("expected ErrInvalidPath, got %v", err)
+			}
+			message := err.Error()
+			if !strings.Contains(message, `payload parent "pf4.txt" is not a directory`) {
+				t.Fatalf("expected object-relative parent error, got %q", message)
+			}
+			if strings.Contains(message, root) {
+				t.Fatalf("error leaks host path: %q", message)
+			}
+		})
+	}
+	assertFileBytes(t, filepath.Join(refPath, "pf4.txt"), []byte("iamfile"))
+}

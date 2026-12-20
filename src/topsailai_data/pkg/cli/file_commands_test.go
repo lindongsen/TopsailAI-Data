@@ -953,3 +953,35 @@ func TestFileWriteCommandFromFileBeatsContent(t *testing.T) {
 		t.Fatalf("expected --from to win over --content, got %q", got)
 	}
 }
+
+// TestFileWriteFromRejectsFileParentWithoutPathLeak verifies a streamed write
+// whose payload parent is an existing file reports the object-relative parent
+// and never exposes the host path of the store.
+func TestFileWriteFromRejectsFileParentWithoutPathLeak(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
+		"demo.md": "marker",
+		"pf4.txt": "iamfile",
+	})
+	src := writeTempFile(t, t.TempDir(), "src.txt", "x")
+
+	commands := [][]string{
+		{"write", "pf4.txt/y.txt", "--from", src, "--object", "demo"},
+		{"write", "pf4.txt/y.txt", "--seek", "0", "--from", src, "--object", "demo"},
+		{"append", "pf4.txt/y.txt", "--from", src, "--object", "demo"},
+	}
+	for _, args := range commands {
+		t.Run(strings.Join(args[:2], "-"), func(t *testing.T) {
+			err := runFileCommandError(t, ctx, mgr, args...)
+			if err == nil || !strings.Contains(err.Error(), `payload parent "pf4.txt" is not a directory`) {
+				t.Fatalf("expected object-relative parent rejection, got %v", err)
+			}
+			if strings.Contains(err.Error(), string(filepath.Separator)+"object"+string(filepath.Separator)) {
+				t.Fatalf("error leaks storage details: %v", err)
+			}
+		})
+	}
+	if got := readObjectFile(t, ctx, mgr, "demo", "pf4.txt"); got != "iamfile" {
+		t.Fatalf("parent file changed: %q", got)
+	}
+}

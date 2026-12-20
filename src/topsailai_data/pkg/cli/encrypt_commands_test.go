@@ -984,3 +984,127 @@ func TestEncryptDirectorySourceRejected(t *testing.T) {
 		t.Fatalf("encrypt wrote %s despite directory source", out)
 	}
 }
+
+// TestDecryptObjectOutFolderReportsFolder verifies an object-backed decrypt
+// refuses a folder --out with the folder message instead of a rename error,
+// because --out is always a local path regardless of where the input lives.
+func TestDecryptObjectOutFolderReportsFolder(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	obj := createTestObject(t, ctx, mgr, "secrets")
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	if err := Run(ctx, mgr, []string{"encrypt", "mykey.enc", "--object", string(obj.ID), "--from", src}); err != nil {
+		t.Fatalf("encrypt into object: %v", err)
+	}
+	outdir := filepath.Join(tmp, "outdir")
+	if err := os.Mkdir(outdir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	err := Run(ctx, mgr, []string{"decrypt", "mykey.enc", "--object", string(obj.ID), "--out", outdir})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "is a folder") {
+		t.Errorf("error = %v, want is a folder", err)
+	}
+	entries, readErr := os.ReadDir(outdir)
+	if readErr != nil {
+		t.Fatalf("read outdir: %v", readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("folder changed after rejected decrypt: %v", entries)
+	}
+}
+
+// TestDecryptOutSymlinkToFolderRejected verifies a symlink that resolves to a
+// folder is refused and left in place instead of being replaced by a file.
+func TestDecryptOutSymlinkToFolderRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	obj := createTestObject(t, ctx, mgr, "secrets")
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	if err := Run(ctx, mgr, []string{"encrypt", "mykey.enc", "--object", string(obj.ID), "--from", src}); err != nil {
+		t.Fatalf("encrypt into object: %v", err)
+	}
+	outdir := filepath.Join(tmp, "outdir")
+	if err := os.Mkdir(outdir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	link := filepath.Join(tmp, "outlink")
+	if err := os.Symlink(outdir, link); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	err := Run(ctx, mgr, []string{"decrypt", "mykey.enc", "--object", string(obj.ID), "--out", link})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "is a folder") {
+		t.Errorf("error = %v, want is a folder", err)
+	}
+	info, statErr := os.Lstat(link)
+	if statErr != nil {
+		t.Fatalf("stat link: %v", statErr)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was replaced by %v", info.Mode())
+	}
+}
+
+// TestDecryptOutSpecialTargetRejected verifies a non-regular destination such
+// as a named pipe is refused and left intact, so the rename publish never
+// destroys a special node.
+func TestDecryptOutSpecialTargetRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	obj := createTestObject(t, ctx, mgr, "secrets")
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	if err := Run(ctx, mgr, []string{"encrypt", "mykey.enc", "--object", string(obj.ID), "--from", src}); err != nil {
+		t.Fatalf("encrypt into object: %v", err)
+	}
+	special := makeSpecialTarget(t, tmp, "special.out")
+
+	err := Run(ctx, mgr, []string{"decrypt", "mykey.enc", "--object", string(obj.ID), "--out", special})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "is not a regular file") {
+		t.Errorf("error = %v, want is not a regular file", err)
+	}
+	info, statErr := os.Lstat(special)
+	if statErr != nil {
+		t.Fatalf("stat special target: %v", statErr)
+	}
+	if info.Mode().IsRegular() {
+		t.Fatalf("special target was replaced by a regular file")
+	}
+}
+
+// TestEncryptForceSpecialTargetRejected verifies --force onto a non-regular
+// destination is refused and leaves the node intact.
+func TestEncryptForceSpecialTargetRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	special := makeSpecialTarget(t, tmp, "special.enc")
+
+	err := Run(ctx, mgr, []string{"encrypt", special, "--from", src, "--force"})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "is not a regular file") {
+		t.Errorf("error = %v, want is not a regular file", err)
+	}
+	info, statErr := os.Lstat(special)
+	if statErr != nil {
+		t.Fatalf("stat special target: %v", statErr)
+	}
+	if info.Mode().IsRegular() {
+		t.Fatalf("special target was replaced by a regular file")
+	}
+}

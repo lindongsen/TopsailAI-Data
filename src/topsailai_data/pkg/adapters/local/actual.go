@@ -211,7 +211,10 @@ func (a *actualDataAdapter) WriteFile(ctx context.Context, ref string, filename 
 	if err := validateActualFilename(filename); err != nil {
 		return "", err
 	}
-	fullPath := filepath.Join(ref, filename)
+	fullPath, err := resolvePayloadFile(ref, filename)
+	if err != nil {
+		return "", err
+	}
 	if source, ok := r.(interface{ Stat() (os.FileInfo, error) }); ok {
 		sourceInfo, err := source.Stat()
 		if err != nil {
@@ -224,10 +227,6 @@ func (a *actualDataAdapter) WriteFile(ctx context.Context, ref string, filename 
 		if err != nil && !os.IsNotExist(err) {
 			return "", fmt.Errorf("stat destination file %q: %w", filename, err)
 		}
-	}
-	fullPath, err = resolvePayloadFile(ref, filename)
-	if err != nil {
-		return "", err
 	}
 	if err := rejectFolderDestination(fullPath, filename); err != nil {
 		return "", err
