@@ -383,3 +383,63 @@ func TestBinaryVersionFlagWithoutRoot(t *testing.T) {
 		t.Fatalf("version output missing program name: %s", out)
 	}
 }
+
+// TestBinaryLocalEncryptDoesNotCreateStore verifies that encrypting a local
+// file needs no store: a nonexistent TOPSAILAI_DATA_ROOT stays nonexistent.
+func TestBinaryLocalEncryptDoesNotCreateStore(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "absent-store")
+	src := filepath.Join(dir, "plain.txt")
+	if err := os.WriteFile(src, []byte("hello world"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "key")
+	if err := os.WriteFile(key, []byte("passphrase\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	enc := filepath.Join(dir, "plain.enc")
+
+	cmd := exec.Command(binaryPath, "encrypt", enc, "--from", src, "--key-file", key)
+	cmd.Env = append(os.Environ(), "TOPSAILAI_DATA_ROOT="+root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("encrypt failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("local encrypt created the store root: %v", err)
+	}
+	if _, err := os.Stat(enc); err != nil {
+		t.Fatalf("encrypted file missing: %v", err)
+	}
+}
+
+// TestBinaryConcurrentCommandsShareStore verifies that two commands against the
+// same store run at once instead of failing on the namespace lock, which is
+// what a decrypt | encrypt pipeline needs.
+func TestBinaryConcurrentCommandsShareStore(t *testing.T) {
+	root := t.TempDir()
+	// Initialize the store first so the test measures concurrent use of an
+	// existing store, not two processes racing to create one.
+	init := exec.Command(binaryPath, "list")
+	init.Env = append(os.Environ(), "TOPSAILAI_DATA_ROOT="+root)
+	if out, err := init.CombinedOutput(); err != nil {
+		t.Fatalf("initialize store: %v\n%s", err, out)
+	}
+	first := exec.Command(binaryPath, "list")
+	first.Env = append(os.Environ(), "TOPSAILAI_DATA_ROOT="+root)
+	second := exec.Command(binaryPath, "list")
+	second.Env = append(os.Environ(), "TOPSAILAI_DATA_ROOT="+root)
+
+	if err := first.Start(); err != nil {
+		t.Fatalf("start first: %v", err)
+	}
+	if err := second.Start(); err != nil {
+		_ = first.Process.Kill()
+		t.Fatalf("start second: %v", err)
+	}
+	if err := first.Wait(); err != nil {
+		t.Fatalf("first command failed: %v", err)
+	}
+	if err := second.Wait(); err != nil {
+		t.Fatalf("second command failed: %v", err)
+	}
+}

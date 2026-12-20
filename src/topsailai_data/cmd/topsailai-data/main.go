@@ -112,12 +112,35 @@ func selectBackend(target string, args []string, local backend.Backend, newRemot
 	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"), os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID"), local.Config()), nil
 }
 
+// localFileOnlyCommand reports whether args run encrypt or decrypt against
+// local paths only, so the command needs neither configuration nor a store.
+// A help request also qualifies: printing help must not create a store.
+func localFileOnlyCommand(args []string) bool {
+	if len(args) == 0 || (args[0] != "encrypt" && args[0] != "decrypt") {
+		return false
+	}
+	if cli.HelpRequested(args) {
+		return true
+	}
+	for _, arg := range args[1:] {
+		if arg == "--" {
+			break
+		}
+		if arg == "--object" || strings.HasPrefix(arg, "--object=") {
+			return false
+		}
+	}
+	return true
+}
+
 // run loads configuration, initializes the manager, and dispatches the CLI.
 // It returns an exit code (0 for success, 1 for any error) so that both main()
 // and unit tests can observe outcomes directly.
 //
 // A version request is answered before configuration loading, so querying the
-// build version never fails because of a broken store configuration.
+// build version never fails because of a broken store configuration. A local
+// encrypt or decrypt is dispatched the same way, because it touches only the
+// named local files and must not create or lock a store.
 func run(args []string, deps dependencies) int {
 	target, args, err := parseTarget(args)
 	if err != nil {
@@ -133,6 +156,13 @@ func run(args []string, deps dependencies) int {
 			return 0
 		}
 		if err := cli.PrintVersion(os.Stdout, args); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if target == targetLocal && localFileOnlyCommand(args) {
+		if err := deps.runCLI(context.Background(), nil, args); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			return 1
 		}

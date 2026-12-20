@@ -463,3 +463,231 @@ func TestEncryptObjectCancelledContext(t *testing.T) {
 		t.Fatal("expected error for cancelled context")
 	}
 }
+
+// TestEncryptRefusesExistingLocalTarget verifies that encrypting over an
+// existing local file is refused unless --force is given, and that the
+// existing file is left untouched.
+func TestEncryptRefusesExistingLocalTarget(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "token.txt", []byte("new secret"), 0o600)
+	enc := writeEncryptTempFile(t, tmp, "token.enc", []byte("keep me"), 0o600)
+
+	err := Run(ctx, mgr, []string{"encrypt", enc, "--from", src})
+	if !errors.Is(err, apperrors.ErrObjectExists) {
+		t.Fatalf("want ErrObjectExists, got %v", err)
+	}
+	got, readErr := os.ReadFile(enc)
+	if readErr != nil || string(got) != "keep me" {
+		t.Fatalf("existing target changed: %q, %v", got, readErr)
+	}
+
+	if err := Run(ctx, mgr, []string{"encrypt", enc, "--from", src, "--force"}); err != nil {
+		t.Fatalf("encrypt --force: %v", err)
+	}
+	container, readErr := os.ReadFile(enc)
+	if readErr != nil || !bytes.HasPrefix(container, []byte("TSE1")) {
+		t.Fatalf("forced encrypt did not replace target: %v", readErr)
+	}
+}
+
+// TestEncryptRefusesExistingObjectTarget verifies the same overwrite guard for
+// a file inside an object.
+func TestEncryptRefusesExistingObjectTarget(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	obj := createTestObject(t, ctx, mgr, "secrets")
+	src := writeEncryptTempFile(t, tmp, "token.txt", []byte("secret"), 0o600)
+	if err := Run(ctx, mgr, []string{"encrypt", "mykey.enc", "--object", string(obj.ID), "--from", src}); err != nil {
+		t.Fatalf("first encrypt: %v", err)
+	}
+	err := Run(ctx, mgr, []string{"encrypt", "mykey.enc", "--object", string(obj.ID), "--from", src})
+	if !errors.Is(err, apperrors.ErrObjectExists) {
+		t.Fatalf("want ErrObjectExists, got %v", err)
+	}
+	if err := Run(ctx, mgr, []string{"encrypt", "mykey.enc", "--object", string(obj.ID), "--from", src, "--force"}); err != nil {
+		t.Fatalf("forced encrypt into object: %v", err)
+	}
+}
+
+// TestDecryptOutDashWritesStdout verifies that --out - writes to stdout and
+// does not create a file named "-".
+func TestDecryptOutDashWritesStdout(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "token.txt", []byte("dash secret"), 0o600)
+	enc := filepath.Join(tmp, "token.enc")
+	if err := Run(ctx, mgr, []string{"encrypt", enc, "--from", src}); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = Run(ctx, mgr, []string{"decrypt", enc, "--out", "-"})
+	})
+	if runErr != nil {
+		t.Fatalf("decrypt --out -: %v", runErr)
+	}
+	if out != "dash secret" {
+		t.Fatalf("got %q, want %q", out, "dash secret")
+	}
+	if _, statErr := os.Stat(filepath.Join(tmp, "-")); !os.IsNotExist(statErr) {
+		t.Fatalf("--out - created a file named -: %v", statErr)
+	}
+}
+
+// TestEncryptEmptyRedirectedStdinRejected verifies that an empty pipe is
+// refused instead of silently encrypting nothing.
+func TestEncryptEmptyRedirectedStdinRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	oldStdin := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	w.Close()
+	os.Stdin = r
+	t.Cleanup(func() {
+		os.Stdin = oldStdin
+		_ = r.Close()
+	})
+
+	enc := filepath.Join(tmp, "empty.enc")
+	err = Run(ctx, mgr, []string{"encrypt", enc})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if _, statErr := os.Stat(enc); !os.IsNotExist(statErr) {
+		t.Fatalf("empty stdin created output: %v", statErr)
+	}
+}
+
+// TestEncryptHelpListsFlagsDefaultsAndExamples verifies that the help text
+// names every flag, its default, and at least one example.
+func TestEncryptHelpListsFlagsDefaultsAndExamples(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"encrypt", "--help"}); err != nil {
+			t.Fatalf("encrypt --help: %v", err)
+		}
+	})
+	for _, want := range []string{"--from", "--text", "--object", "--cipher", "--key-file", "--force", "xchacha20-poly1305 (default)", "Examples:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("encrypt help missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestDecryptHelpListsFlagsDefaultsAndExamples verifies the decrypt help text.
+func TestDecryptHelpListsFlagsDefaultsAndExamples(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+	out := captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"decrypt", "--help"}); err != nil {
+			t.Fatalf("decrypt --help: %v", err)
+		}
+	})
+	for _, want := range []string{"--object", "--out", "--key-file", "stdout", "Examples:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("decrypt help missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestPassphraseInputPrefersControllingTerminal verifies that the passphrase
+// prompt reads the controlling terminal rather than stdin, so --from - and the
+// prompt do not share one stream.
+func TestPassphraseInputPrefersControllingTerminal(t *testing.T) {
+	tty, err := os.CreateTemp(t.TempDir(), "tty")
+	if err != nil {
+		t.Fatalf("create fake tty: %v", err)
+	}
+	oldOpen := openControllingTerminal
+	openControllingTerminal = func() (*os.File, error) { return tty, nil }
+	t.Cleanup(func() { openControllingTerminal = oldOpen })
+
+	fd, closeInput, err := passphraseInput()
+	if err != nil {
+		t.Fatalf("passphraseInput: %v", err)
+	}
+	if fd != int(tty.Fd()) {
+		t.Fatalf("fd = %d, want tty fd %d", fd, tty.Fd())
+	}
+	closeInput()
+	if _, statErr := os.Stat(tty.Name()); statErr != nil {
+		t.Fatalf("closeInput removed the tty file: %v", statErr)
+	}
+}
+
+// TestPassphraseInputWithoutTerminalRejected verifies that a non-terminal
+// stdin with no controlling terminal returns the key-required error.
+func TestPassphraseInputWithoutTerminalRejected(t *testing.T) {
+	oldOpen := openControllingTerminal
+	openControllingTerminal = func() (*os.File, error) { return nil, errors.New("no tty") }
+	t.Cleanup(func() { openControllingTerminal = oldOpen })
+
+	oldStdin := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	w.Close()
+	os.Stdin = r
+	t.Cleanup(func() {
+		os.Stdin = oldStdin
+		_ = r.Close()
+	})
+
+	if _, _, err := passphraseInput(); !errors.Is(err, apperrors.ErrEncryptionKeyRequired) {
+		t.Fatalf("want ErrEncryptionKeyRequired, got %v", err)
+	}
+}
+
+// TestDecryptTrailingBytesWritesNothingToStdout verifies that a malformed
+// multi-chunk container is fully checked before stdout receives plaintext.
+func TestDecryptTrailingBytesWritesNothingToStdout(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	plain := bytes.Repeat([]byte("payload"), 20000)
+	src := writeEncryptTempFile(t, tmp, "large.txt", plain, 0o600)
+	enc := filepath.Join(tmp, "large.enc")
+	if err := Run(ctx, mgr, []string{"encrypt", enc, "--from", src}); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	f, err := os.OpenFile(enc, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open encrypted file: %v", err)
+	}
+	if _, err := f.Write([]byte{0}); err != nil {
+		_ = f.Close()
+		t.Fatalf("append trailing byte: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close encrypted file: %v", err)
+	}
+
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = Run(ctx, mgr, []string{"decrypt", enc})
+	})
+	if !errors.Is(runErr, apperrors.ErrInvalidEncryptedFile) {
+		t.Fatalf("want ErrInvalidEncryptedFile, got %v", runErr)
+	}
+	if out != "" {
+		t.Fatalf("malformed container wrote %d plaintext bytes", len(out))
+	}
+}

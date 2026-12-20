@@ -316,8 +316,8 @@ The CLI is named `topsailai-data`. Commands include:
 | `get-archive <id>` | Output the actual data archive (tar) of an object. |
 | `put <id> <dest-file> [--from <src-file|->]` | Write a single actual data file to an object. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
 | `put-archive <id> <archive>` | Replace object actual data from a tar archive. |
-| `encrypt <output.enc> [--from <path\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path; with `--object` it is a file path inside that object and must end with `.enc`. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. |
-| `decrypt <input.enc> [--object <id>] [--out <local-path>] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out` the verified plaintext goes to stdout; with `--out` it is written through a temporary file so a failure leaves an existing destination untouched. A wrong passphrase and modified ciphertext return the same error. |
+| `encrypt <output.enc> [--from <path\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>] [--force]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path; with `--object` it is a file path inside that object and must end with `.enc`. An existing target is refused unless `--force` is present. Local-path-only operation does not initialize or lock a store. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the controlling terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. |
+| `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified plaintext goes to stdout. Stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation does not initialize or lock a store. A wrong passphrase and modified ciphertext return the same error. |
 | `recover <id>` | Restore a `deleted` object to `active`. The object's actual data must still exist. Returns an error for `creating`, `active`, or `ceased` objects. |
 | `gc [--dry-run] [--status creating|deleted|ceased]` | Scan and clean up objects in the specified status. Default scans `creating` and `ceased`, honoring `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`. When `--status ceased` is explicitly provided, all ceased objects are removed immediately. |
 
@@ -1190,8 +1190,11 @@ to two slots, so concurrent commands cannot multiply KDF memory without bound.
 ### 22.3 Key Material
 
 The passphrase comes from an interactive terminal prompt (read without echo) or
-from an owner-only (`0600`) key file. It is never accepted in a command argument
-or an environment variable and is never logged. A key file must be a regular
+from an owner-only (`0600`) key file. The prompt prefers the controlling terminal
+instead of standard input, so `--from -` can carry plaintext without colliding
+with passphrase input. With no terminal, the command requires `--key-file`. The
+passphrase is never accepted in a command argument or an environment variable
+and is never logged. A key file must be a regular
 file with no group or world permission bits on POSIX systems; one trailing
 newline is stripped. Derived keys and passphrase buffers are cleared on a
 best-effort basis after use.
@@ -1203,9 +1206,25 @@ A wrong passphrase and any modified header or ciphertext return the same
 returns `ErrInvalidEncryptedFile`; an unknown format, cipher, or KDF returns
 `ErrUnsupportedEncryption`. Local output is written through a temporary file and
 published by rename, so a failed decryption leaves an existing destination
-untouched.
+untouched. Standard output is also staged in a private temporary file until the
+entire container is verified, so a malformed suffix cannot publish an earlier
+plaintext chunk.
 
-### 22.5 Compatibility
+### 22.5 Command and Store Behaviour
+
+Local-path-only `encrypt` and `decrypt` commands bypass configuration and store
+initialization. Object-backed operation uses the configured backend. Existing
+local and object encryption targets are refused unless `--force` is supplied.
+An omitted input source may fall back to redirected standard input only when at
+least one byte is available; use `--text ""` to request empty plaintext
+explicitly. Existing stores use a shared namespace gate for validation and
+object-lock opening, while fresh-store creation and namespace repair retain the
+exclusive gate. Concurrent readers and pipeline stages therefore do not fail
+merely because another reader is active.
+
+### 22.6 Compatibility
+
+### 22.6 Compatibility
 
 Existing plaintext objects and files are unchanged and remain fully readable.
 The format version lives in the container header, so a future format change can

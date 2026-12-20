@@ -92,12 +92,14 @@ document's current work belongs to.
 - A user can encrypt one file or one literal text into a standalone binary
   `.enc` file, either at a local path or inside an existing object.
 - A user can decrypt one `.enc` file, local or inside an object, and write the
-  verified plaintext to a local file or to standard output.
+  verified plaintext to a local file or to standard output. `--out -` explicitly
+  selects standard output.
 - Encryption changes nothing else: the object stays a normal Markdown object,
   and its metadata, tags, list, search, lifecycle, and synchronization behave
   exactly as before. The object's Markdown can point at the `.enc` file.
 - The passphrase comes from an interactive terminal prompt or from an
-  owner-only (`0600`) key file. It is never accepted in a command argument or an
+  owner-only (`0600`) key file. The terminal prompt is separate from redirected
+  standard input. A passphrase is never accepted in a command argument or an
   environment variable and is never logged.
 - A wrong passphrase and any modified header or ciphertext are rejected with the
   same error, and a failed decryption leaves an existing destination file
@@ -113,6 +115,14 @@ document's current work belongs to.
   before key derivation allocates memory.
 - An object target must end with `.enc`; the object's Markdown remains readable
   through the normal file command after encryption.
+- Encryption refuses an existing local or object target unless the user supplies
+  `--force`.
+- Local-path-only encryption and decryption do not initialize, create, or lock an
+  object store.
+- Decryption publishes nothing to standard output until the complete container,
+  including its end, has been authenticated and structurally validated.
+- Empty redirected standard input is rejected when no explicit input source was
+  selected; `--text ""` remains the explicit way to encrypt empty content.
 - Existing plaintext objects and files remain fully compatible.
 
 ### Non-goals

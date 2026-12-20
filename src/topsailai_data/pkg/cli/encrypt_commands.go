@@ -7,7 +7,9 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,11 +29,13 @@ import (
 // It is a variable so tests can supply a passphrase without a terminal; the
 // default implementation is the only production path.
 var readPassphrase = func(prompt string) ([]byte, error) {
-	if os.Stdin == nil || !term.IsTerminal(int(os.Stdin.Fd())) {
-		return nil, fmt.Errorf("%w: stdin is not a terminal; use --key-file", apperrors.ErrEncryptionKeyRequired)
+	fd, closeInput, err := passphraseInput()
+	if err != nil {
+		return nil, err
 	}
+	defer closeInput()
 	fmt.Fprint(os.Stderr, prompt)
-	pw, err := term.ReadPassword(int(os.Stdin.Fd()))
+	pw, err := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return nil, fmt.Errorf("read passphrase: %w", err)
@@ -40,6 +44,26 @@ var readPassphrase = func(prompt string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: empty passphrase", apperrors.ErrEncryptionKeyRequired)
 	}
 	return pw, nil
+}
+
+// openControllingTerminal opens the controlling terminal for the passphrase
+// prompt. It is a variable so tests can simulate a terminal or its absence.
+var openControllingTerminal = func() (*os.File, error) {
+	return os.OpenFile("/dev/tty", os.O_RDWR, 0)
+}
+
+// passphraseInput returns the file descriptor the passphrase prompt reads from.
+// The controlling terminal is preferred, so a command whose payload comes from
+// stdin (--from -) does not consume the passphrase from the same stream. When
+// no terminal is available the caller must use --key-file.
+func passphraseInput() (int, func(), error) {
+	if tty, err := openControllingTerminal(); err == nil {
+		return int(tty.Fd()), func() { _ = tty.Close() }, nil
+	}
+	if os.Stdin != nil && term.IsTerminal(int(os.Stdin.Fd())) {
+		return int(os.Stdin.Fd()), func() {}, nil
+	}
+	return 0, nil, fmt.Errorf("%w: no terminal for the passphrase prompt; use --key-file", apperrors.ErrEncryptionKeyRequired)
 }
 
 // resolvePassphrase returns the passphrase from --key-file or the terminal.
@@ -70,18 +94,19 @@ func resolvePassphrase(keyFile string, confirm bool) ([]byte, error) {
 }
 
 // declareEncryptFlags declares the flags of the "encrypt" command.
-func declareEncryptFlags(fs *pflag.FlagSet) (from, text, objectID, cipher, keyFile *string) {
+func declareEncryptFlags(fs *pflag.FlagSet) (from, text, objectID, cipher, keyFile *string, force *bool) {
 	return fs.String("from", "", "local file to encrypt (use - for stdin)"),
 		fs.String("text", "", "literal text to encrypt; prefer --from - for sensitive text so it is not in process arguments"),
 		fs.String("object", "", "write the encrypted file into this object instead of a local path"),
 		fs.String("cipher", "xchacha20-poly1305", "AEAD cipher: xchacha20-poly1305 or aes-256-gcm"),
-		fs.String("key-file", "", "read the passphrase from this owner-only (0600) file instead of prompting")
+		fs.String("key-file", "", "read the passphrase from this owner-only (0600) file instead of prompting"),
+		fs.Bool("force", false, "overwrite an existing target instead of refusing")
 }
 
 // runEncrypt implements the "encrypt" command.
 func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("encrypt")
-	from, text, objectID, cipherName, keyFile := declareEncryptFlags(fs)
+	from, text, objectID, cipherName, keyFile, force := declareEncryptFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -100,6 +125,11 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 	cipherID, err := encfile.ParseCipher(*cipherName)
 	if err != nil {
 		return fmt.Errorf("encrypt: %w", err)
+	}
+	if !*force {
+		if err := checkEncryptTargetAbsent(ctx, b, *objectID, target); err != nil {
+			return err
+		}
 	}
 
 	passphrase, err := resolvePassphrase(*keyFile, true)
@@ -121,8 +151,30 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 	return encryptToLocalPath(target, input, opts)
 }
 
+// checkEncryptTargetAbsent refuses an existing output unless --force was given,
+// so encrypting never silently replaces an earlier .enc file.
+func checkEncryptTargetAbsent(ctx context.Context, b backend.Backend, objectID, target string) error {
+	if objectID != "" {
+		_, err := b.StatActualFile(ctx, models.ObjectID(objectID), target)
+		if err == nil {
+			return fmt.Errorf("encrypt: %w: object %s already has %q; use --force to overwrite", apperrors.ErrObjectExists, objectID, target)
+		}
+		if errors.Is(err, apperrors.ErrObjectNotFound) {
+			return nil
+		}
+		return fmt.Errorf("encrypt: check target: %w", err)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return fmt.Errorf("encrypt: %w: %s already exists; use --force to overwrite", apperrors.ErrObjectExists, target)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("encrypt: check target: %w", err)
+	}
+	return nil
+}
+
 // openEncryptInput selects the plaintext source: --from, --text, or redirected
-// stdin. It returns a closer for the source.
+// stdin. It returns a closer for the source. Redirected stdin must carry at
+// least one byte, so an empty pipe is refused instead of encrypting nothing.
 func openEncryptInput(from, text string, textSet bool) (io.Reader, func(), error) {
 	if from != "" {
 		r, err := openInput(from)
@@ -137,7 +189,14 @@ func openEncryptInput(from, text string, textSet bool) (io.Reader, func(), error
 	if stdinIsTerminal() {
 		return nil, nil, fmt.Errorf("%w: provide --from, --text, or redirect stdin", apperrors.ErrInvalidArgument)
 	}
-	return os.Stdin, func() {}, nil
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := reader.Peek(1); err != nil {
+		if err == io.EOF {
+			return nil, nil, fmt.Errorf("%w: no input: provide --from, --text, or pipe data to stdin", apperrors.ErrInvalidArgument)
+		}
+		return nil, nil, fmt.Errorf("read stdin: %w", err)
+	}
+	return reader, func() {}, nil
 }
 
 // encryptToLocalPath encrypts into a temporary file beside the destination and
@@ -210,7 +269,7 @@ func removeTempFile(path string) {
 // declareDecryptFlags declares the flags of the "decrypt" command.
 func declareDecryptFlags(fs *pflag.FlagSet) (objectID, out, keyFile *string) {
 	return fs.String("object", "", "read the encrypted file from this object instead of a local path"),
-		fs.String("out", "", "local file to write plaintext to; default is stdout"),
+		fs.String("out", "", "local file to write plaintext to (use - for stdout); default is stdout"),
 		fs.String("key-file", "", "read the passphrase from this owner-only (0600) file instead of prompting")
 }
 
@@ -247,22 +306,40 @@ func runDecrypt(ctx context.Context, b backend.Backend, args []string) error {
 	}
 	defer input.Close()
 
-	if *out == "" {
+	if *out == "" || *out == "-" {
 		return decryptToStdout(input, passphrase)
 	}
 	return decryptToLocalPath(*out, input, passphrase)
 }
 
-// decryptToStdout writes verified plaintext to stdout. When stdout is a
-// terminal, the first chunk is inspected and binary content is refused, so a
-// terminal is never filled with unreadable bytes.
+// decryptToStdout verifies the complete container in a temporary file before
+// publishing any plaintext to stdout. This keeps a corrupt final record or
+// trailing byte from leaking an authenticated prefix into a pipeline.
 func decryptToStdout(input io.Reader, passphrase []byte) error {
-	var w io.Writer = os.Stdout
-	if stdoutIsTerminal() {
-		w = &terminalBinaryGuard{w: os.Stdout}
+	tmp, err := os.CreateTemp("", "topsailai-decrypt-stdout-*")
+	if err != nil {
+		return fmt.Errorf("decrypt: create verified output: %w", err)
 	}
-	if err := encfile.Decrypt(input, w, passphrase); err != nil {
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		removeTempFile(tmpPath)
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return fmt.Errorf("decrypt: set verified output mode: %w", err)
+	}
+	if err := encfile.Decrypt(input, tmp, passphrase); err != nil {
 		return fmt.Errorf("decrypt: %w", err)
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("decrypt: rewind verified output: %w", err)
+	}
+	var output io.Writer = os.Stdout
+	if stdoutIsTerminal() {
+		output = &terminalBinaryGuard{w: os.Stdout}
+	}
+	if _, err := io.Copy(output, tmp); err != nil {
+		return fmt.Errorf("decrypt: write stdout: %w", err)
 	}
 	return nil
 }

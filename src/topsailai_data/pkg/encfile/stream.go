@@ -238,16 +238,18 @@ func Decrypt(r io.Reader, w io.Writer, passphrase []byte) error {
 		if err != nil {
 			return fmt.Errorf("%w: chunk %d authentication failed", apperrors.ErrDecryptFailed, index)
 		}
+		if final {
+			var trailing [1]byte
+			if n, err := r.Read(trailing[:]); n > 0 || (err != nil && err != io.EOF) {
+				return fmt.Errorf("%w: trailing bytes after final chunk", apperrors.ErrInvalidEncryptedFile)
+			}
+		}
 		if _, err := w.Write(plain); err != nil {
 			return fmt.Errorf("write plaintext chunk %d: %w", index, err)
 		}
 		if final {
 			break
 		}
-	}
-	var trailing [1]byte
-	if n, err := r.Read(trailing[:]); n > 0 || (err != nil && err != io.EOF) {
-		return fmt.Errorf("%w: trailing bytes after final chunk", apperrors.ErrInvalidEncryptedFile)
 	}
 	return nil
 }

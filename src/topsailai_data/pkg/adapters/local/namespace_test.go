@@ -143,3 +143,37 @@ func TestNamespaceLockRejectsAliases(t *testing.T) {
 		})
 	}
 }
+
+// TestNamespaceSharedGateAllowsConcurrentReaders verifies that a shared gate
+// admits concurrent readers while still conflicting with a namespace mutation.
+func TestNamespaceSharedGateAllowsConcurrentReaders(t *testing.T) {
+	root := t.TempDir()
+	first, err := acquireNamespaceLock(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := acquireNamespaceLock(root, false)
+	if err != nil {
+		_ = first.Release()
+		t.Fatalf("second shared gate: %v", err)
+	}
+	if exclusive, err := AcquireNamespaceLock(root); !errors.Is(err, apperrors.ErrObjectLocked) {
+		if exclusive != nil {
+			_ = exclusive.Release()
+		}
+		t.Fatalf("exclusive gate bypassed shared readers: %v", err)
+	}
+	if err := first.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Release(); err != nil {
+		t.Fatal(err)
+	}
+	exclusive, err := AcquireNamespaceLock(root)
+	if err != nil {
+		t.Fatalf("exclusive gate after release: %v", err)
+	}
+	if err := exclusive.Release(); err != nil {
+		t.Fatal(err)
+	}
+}

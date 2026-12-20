@@ -13,6 +13,14 @@ import (
 // AcquireNamespaceLock serializes namespace-changing operations before object
 // locking. The persistent lock file must never be unlinked on release.
 func AcquireNamespaceLock(root string) (*Lock, error) {
+	return acquireNamespaceLock(root, true)
+}
+
+// acquireNamespaceLock opens the store gate with the requested mode. An
+// exclusive gate serializes namespace mutations; a shared gate lets concurrent
+// readers and object-lock holders proceed while still conflicting with a
+// mutation. The persistent lock file must never be unlinked on release.
+func acquireNamespaceLock(root string, exclusive bool) (*Lock, error) {
 	path := filepath.Join(root, ".topsailai-data-namespace.lock")
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
@@ -25,7 +33,7 @@ func AcquireNamespaceLock(root string) (*Lock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open namespace lock %q: %w", path, err)
 	}
-	if err := flockAcquire(f, true); err != nil {
+	if err := flockAcquire(f, exclusive); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("acquire namespace lock %q: %w", path, err)
 	}

@@ -147,3 +147,24 @@ func TestLayoutMarkerPublicationFailure(t *testing.T) {
 		t.Fatal("missing parent accepted")
 	}
 }
+
+// TestLayoutInitAllowsConcurrentSharedGate verifies that reopening a marked
+// store does not serialize against another command holding the shared gate,
+// so two commands can run at once instead of failing on the namespace lock.
+func TestLayoutInitAllowsConcurrentSharedGate(t *testing.T) {
+	layout, err := NewStoreLayout(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.Init(); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := acquireNamespaceLock(layout.storeRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Release()
+	if err := layout.Init(); err != nil {
+		t.Fatalf("reopen conflicted with a shared gate: %v", err)
+	}
+}

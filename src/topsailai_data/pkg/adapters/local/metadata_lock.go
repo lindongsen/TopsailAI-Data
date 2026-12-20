@@ -24,11 +24,14 @@ func (l StoreLayout) AcquireExistingMetadataLock(id models.ObjectID, exclusive b
 }
 
 // acquireGatedMetadataLock validates existence while namespace custody is held.
+// The gate is shared: it only has to conflict with a namespace mutation that
+// removes or replaces the metadata directory, so concurrent object-lock
+// openers do not serialize on it.
 func (l StoreLayout) acquireGatedMetadataLock(id models.ObjectID, exclusive, existing bool) (*Lock, error) {
 	if _, err := l.ObjectMetaPath(id); err != nil {
 		return nil, err
 	}
-	gate, err := AcquireNamespaceLock(l.storeRoot)
+	gate, err := acquireNamespaceLock(l.storeRoot, false)
 	if err != nil {
 		return nil, err
 	}
