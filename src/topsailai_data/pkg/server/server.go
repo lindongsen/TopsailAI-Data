@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/topsailai/topsailai_data/pkg/adapters"
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
@@ -104,8 +105,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/deleted", s.handleDeletedObjects)
 
 	// Admission runs first as the global token gate, then space resolution
-	// routes each request to the caller's own isolated store.
-	return s.authMiddleware(s.spaceMiddleware(mux))
+	// routes each request to the caller's own isolated store. The path guard
+	// runs before the mux so a traversal segment is rejected instead of being
+	// cleaned into a redirect to another object's route.
+	return s.authMiddleware(s.spaceMiddleware(s.pathGuard(mux)))
+}
+
+// pathGuard rejects a request whose decoded path contains a parent traversal
+// segment. The mux cleans such a path and answers with a redirect to the
+// cleaned route, which would let a filename escape its object; rejecting it
+// here keeps every request inside the object named in its own path.
+func (s *Server) pathGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, segment := range strings.Split(r.URL.Path, "/") {
+			if segment == ".." {
+				s.errorResponseCode(w, http.StatusBadRequest, "invalid_path",
+					fmt.Sprintf("invalid path: %q contains a parent traversal segment", r.URL.Path))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handleHealth reports server liveness. It is public and requires no token.
@@ -512,6 +532,10 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request, id models.Ob
 // handleActualData handles actual data operations.
 func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
 	filename := strings.TrimPrefix(r.URL.Path, "/api/v1/objects/"+string(id)+"/data/")
+	if err := adapters.ValidateActualFilename(filename); err != nil {
+		s.errorResponseFor(w, err)
+		return
+	}
 
 	switch r.Method {
 	case http.MethodGet:

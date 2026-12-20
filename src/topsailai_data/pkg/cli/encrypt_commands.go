@@ -115,6 +115,12 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("encrypt: %w", err)
 	}
 	target := remaining[0]
+	if target == "" {
+		return fmt.Errorf("encrypt: %w: empty output path", apperrors.ErrInvalidArgument)
+	}
+	if err := rejectEmptyKeyFileFlag(fs, *keyFile); err != nil {
+		return fmt.Errorf("encrypt: %w", err)
+	}
 
 	if *from != "" && fs.Changed("text") {
 		return fmt.Errorf("encrypt: %w: use either --from or --text, not both", apperrors.ErrInvalidArgument)
@@ -125,6 +131,14 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 	cipherID, err := encfile.ParseCipher(*cipherName)
 	if err != nil {
 		return fmt.Errorf("encrypt: %w", err)
+	}
+	if *objectID == "" {
+		if err := rejectSameLocalFile(*from, target); err != nil {
+			return fmt.Errorf("encrypt: %w", err)
+		}
+		if err := rejectDirectoryTarget(target); err != nil {
+			return fmt.Errorf("encrypt: %w", err)
+		}
 	}
 	if !*force {
 		if err := checkEncryptTargetAbsent(ctx, b, *objectID, target); err != nil {
@@ -149,6 +163,51 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 		return encryptIntoObject(ctx, b, models.ObjectID(*objectID), target, input, opts)
 	}
 	return encryptToLocalPath(target, input, opts)
+}
+
+// rejectEmptyKeyFileFlag refuses --key-file with an empty value, so the error
+// names the flag the caller passed instead of falling through to the terminal
+// prompt and telling the caller to use --key-file.
+func rejectEmptyKeyFileFlag(fs *pflag.FlagSet, keyFile string) error {
+	if fs.Changed("key-file") && keyFile == "" {
+		return fmt.Errorf("%w: --key-file requires a path", apperrors.ErrInvalidArgument)
+	}
+	return nil
+}
+
+// rejectSameLocalFile refuses a local source and destination that identify the
+// same file, so encrypt and decrypt never overwrite their own input. A missing
+// source or destination is left to the open path, which reports it.
+func rejectSameLocalFile(source, target string) error {
+	if source == "" || source == "-" || target == "" || target == "-" {
+		return nil
+	}
+	sourceInfo, err := os.Stat(source)
+	if err != nil {
+		return nil
+	}
+	targetInfo, err := os.Stat(target)
+	if err != nil {
+		return nil
+	}
+	if os.SameFile(sourceInfo, targetInfo) {
+		return fmt.Errorf("%w: %s", apperrors.ErrSourceDestinationSameFile, target)
+	}
+	return nil
+}
+
+// rejectDirectoryTarget refuses an existing directory destination before a
+// temporary file is created beside it, so the failure names the folder instead
+// of a rename error.
+func rejectDirectoryTarget(target string) error {
+	info, err := os.Stat(target)
+	if err != nil {
+		return nil
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%w: %q is a folder, only files can be written", apperrors.ErrInvalidArgument, target)
+	}
+	return nil
 }
 
 // checkEncryptTargetAbsent refuses an existing output unless --force was given,
@@ -287,6 +346,17 @@ func runDecrypt(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("decrypt: %w", err)
 	}
 	source := remaining[0]
+	if err := rejectEmptyKeyFileFlag(fs, *keyFile); err != nil {
+		return fmt.Errorf("decrypt: %w", err)
+	}
+	if *objectID == "" {
+		if err := rejectSameLocalFile(source, *out); err != nil {
+			return fmt.Errorf("decrypt: %w", err)
+		}
+		if err := rejectDirectoryTarget(*out); err != nil {
+			return fmt.Errorf("decrypt: %w", err)
+		}
+	}
 
 	passphrase, err := resolvePassphrase(*keyFile, false)
 	if err != nil {
@@ -307,11 +377,32 @@ func runDecrypt(ctx context.Context, b backend.Backend, args []string) error {
 		}
 	}
 	defer input.Close()
+	if err := rejectDirectoryInput(input, source); err != nil {
+		return fmt.Errorf("decrypt: %w", err)
+	}
 
 	if *out == "" || *out == "-" {
 		return decryptToStdout(input, passphrase)
 	}
 	return decryptToLocalPath(*out, input, passphrase)
+}
+
+// rejectDirectoryInput refuses a directory input before any header read, so the
+// error names the object-relative path instead of exposing the host path that
+// an operating-system read of a directory reports.
+func rejectDirectoryInput(input io.ReadCloser, name string) error {
+	statter, ok := input.(interface{ Stat() (os.FileInfo, error) })
+	if !ok {
+		return nil
+	}
+	info, err := statter.Stat()
+	if err != nil {
+		return nil
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%w: read %s: is a directory", apperrors.ErrInvalidArgument, name)
+	}
+	return nil
 }
 
 // decryptToStdout verifies the complete container in a temporary file before

@@ -1008,17 +1008,10 @@ func isMetadataMarker(name string) bool {
 }
 
 // validateActualFilename checks that filename is a safe relative path inside
-// an object directory.
+// an object directory, and rejects the adapter's reserved metadata markers.
 func validateActualFilename(filename string) error {
-	if filename == "" || filename == "." || strings.ContainsAny(filename, `\:`) {
-		return fmt.Errorf("%w: empty filename", errors.ErrInvalidArgument)
-	}
-	if filepath.IsAbs(filename) {
-		return fmt.Errorf("%w: filename must be relative", errors.ErrInvalidArgument)
-	}
-	clean := filepath.ToSlash(filepath.Clean(filename))
-	if strings.HasPrefix(clean, "..") || strings.Contains(clean, "../") {
-		return fmt.Errorf("%w: filename traverses outside object directory", errors.ErrInvalidPath)
+	if err := adapters.ValidateActualFilename(filename); err != nil {
+		return err
 	}
 	if isMetadataMarker(filepath.Base(filename)) {
 		return fmt.Errorf("%w: filename %q is a reserved metadata marker", errors.ErrInvalidName, filename)

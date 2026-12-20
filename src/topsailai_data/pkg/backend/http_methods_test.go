@@ -390,3 +390,65 @@ func TestHTTPBackend_ConfigCarriesClientBoundaryOptions(t *testing.T) {
 		t.Fatalf("Config() aliases caller: got %+v after mutation", got)
 	}
 }
+
+// TestHTTPBackend_ActualDataPathRejectsTraversal verifies that a filename with
+// a parent traversal segment is refused before any request is sent, so a
+// filename can never escape its object.
+func TestHTTPBackend_ActualDataPathRejectsTraversal(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	names := []string{"../escape.enc", "a/../../b", "..", "/abs.enc"}
+	for _, name := range names {
+		if _, err := b.ReadActualFile(context.Background(), "demo", name); err == nil {
+			t.Errorf("ReadActualFile(%q) = nil error, want rejection", name)
+		}
+		if err := b.WriteActualFile(context.Background(), "demo", name, strings.NewReader("x")); err == nil {
+			t.Errorf("WriteActualFile(%q) = nil error, want rejection", name)
+		}
+	}
+	if calls != 0 {
+		t.Errorf("server received %d requests, want 0", calls)
+	}
+}
+
+// TestHTTPBackend_ActualDataPathEscapesSegments verifies that a filename with
+// URL-significant characters is escaped per segment, so the server receives the
+// literal name instead of a truncated path or a decoded separator.
+func TestHTTPBackend_ActualDataPathEscapesSegments(t *testing.T) {
+	cases := []struct {
+		filename string
+		wantPath string
+	}{
+		{"a#b.txt", "/api/v1/objects/demo/data/a%23b.txt"},
+		{"q?x.enc", "/api/v1/objects/demo/data/q%3Fx.enc"},
+		{"100%.txt", "/api/v1/objects/demo/data/100%25.txt"},
+		{"e%2Ff.txt", "/api/v1/objects/demo/data/e%252Ff.txt"},
+		{"sp ace.enc", "/api/v1/objects/demo/data/sp%20ace.enc"},
+		{"notes/a.txt", "/api/v1/objects/demo/data/notes/a.txt"},
+		{"plus+x.enc", "/api/v1/objects/demo/data/plus+x.enc"},
+	}
+	for _, tc := range cases {
+		var captured string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			captured = r.URL.EscapedPath()
+			w.Header().Set("X-File-Size", "1")
+			w.Header().Set("X-Is-Dir", "false")
+			w.WriteHeader(http.StatusOK)
+		}))
+		b := NewHTTPBackend(server.URL, "", "")
+		if _, err := b.StatActualFile(context.Background(), "demo", tc.filename); err != nil {
+			server.Close()
+			t.Fatalf("StatActualFile(%q): %v", tc.filename, err)
+		}
+		server.Close()
+		if captured != tc.wantPath {
+			t.Errorf("StatActualFile(%q) path = %q, want %q", tc.filename, captured, tc.wantPath)
+		}
+	}
+}

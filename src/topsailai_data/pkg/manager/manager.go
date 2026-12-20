@@ -832,6 +832,16 @@ func (l *lockedReadCloser) Close() error {
 	return err
 }
 
+// Stat forwards to the underlying reader when it exposes Stat, so a caller can
+// still tell a directory from a file while a read lock wraps the stream.
+func (l *lockedReadCloser) Stat() (os.FileInfo, error) {
+	statter, ok := l.ReadCloser.(interface{ Stat() (os.FileInfo, error) })
+	if !ok {
+		return nil, fmt.Errorf("stat: underlying reader does not expose Stat")
+	}
+	return statter.Stat()
+}
+
 // extractDescriptionFromMarkdown attempts to read a YAML frontmatter block
 // from the beginning of path and return the value of the "description" key.
 // Any error (missing frontmatter, invalid YAML, missing key, non-string value)

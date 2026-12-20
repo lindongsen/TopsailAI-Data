@@ -189,7 +189,7 @@ func registeredCommands() []Command {
 			"Examples:",
 			"  topsailai-data encrypt secret.enc --from notes.txt",
 			"  printf 'token' | topsailai-data encrypt secret.enc --from -",
-			"  topsailai-data encrypt key.enc --object 2026/1209/1546/work/demo --from key.txt",
+			"  topsailai-data encrypt key.enc --object demo --from key.txt",
 			"  topsailai-data encrypt secret.enc --from notes.txt --cipher aes-256-gcm --key-file key",
 		}, Run: runEncrypt},
 		{Name: "decrypt", Usage: "decrypt <input.enc> [--object <id>] [--out <local-path|->] [--key-file <path>]", Details: []string{
@@ -215,7 +215,7 @@ func registeredCommands() []Command {
 			"Examples:",
 			"  topsailai-data decrypt secret.enc",
 			"  topsailai-data decrypt secret.enc --out notes.txt",
-			"  topsailai-data decrypt key.enc --object 2026/1209/1546/work/demo --out key.txt",
+			"  topsailai-data decrypt key.enc --object demo --out key.txt",
 			"  topsailai-data decrypt secret.enc --key-file key | wc -c",
 		}, Run: runDecrypt},
 		{Name: "file", Usage: "file <subcommand> [arguments] (read, read-lines, read-around, read-context, read-files, write, append, exists, mkdirs, list-dirs, size, overwrite-lines, insert, delete)", Run: runFile},

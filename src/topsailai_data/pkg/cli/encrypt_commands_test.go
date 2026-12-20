@@ -745,3 +745,144 @@ func TestDecryptTrailingBytesWritesNothingToStdout(t *testing.T) {
 		t.Fatalf("malformed container wrote %d plaintext bytes", len(out))
 	}
 }
+
+// TestEncryptHelpExamplesUseObjectID verifies the help examples name an object
+// id instead of a classify path, which the CLI rejects as an object name.
+func TestEncryptHelpExamplesUseObjectID(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+	for _, command := range []string{"encrypt", "decrypt"} {
+		out := captureStdout(t, func() {
+			if err := Run(ctx, mgr, []string{command, "--help"}); err != nil {
+				t.Fatalf("%s --help: %v", command, err)
+			}
+		})
+		if strings.Contains(out, "2026/1209/1546/work/demo") {
+			t.Errorf("%s help still shows a classify path as --object:\n%s", command, out)
+		}
+		if !strings.Contains(out, "--object demo") {
+			t.Errorf("%s help missing --object demo example:\n%s", command, out)
+		}
+	}
+}
+
+// TestDecryptFolderReportsDirectory verifies decrypting a folder reports that
+// it is a directory, and an object folder names the object-relative path
+// instead of exposing the host path of the store.
+func TestDecryptFolderReportsDirectory(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	folder := filepath.Join(tmp, "foldertest")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	err := Run(ctx, mgr, []string{"decrypt", folder})
+	if err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Fatalf("decrypt local folder = %v, want is a directory", err)
+	}
+
+	obj := createTestObject(t, ctx, mgr, "secrets")
+	if err := Run(ctx, mgr, []string{"file", "mkdirs", "foldertest", "--object", string(obj.ID)}); err != nil {
+		t.Fatalf("mkdirs: %v", err)
+	}
+	err = Run(ctx, mgr, []string{"decrypt", "foldertest", "--object", string(obj.ID)})
+	if err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Fatalf("decrypt object folder = %v, want is a directory", err)
+	}
+	if strings.Contains(err.Error(), tmp) {
+		t.Errorf("error leaks host path: %v", err)
+	}
+	if !strings.Contains(err.Error(), "read foldertest: is a directory") {
+		t.Errorf("error = %v, want object-relative name", err)
+	}
+}
+
+// TestEncryptEmptyTargetRejected verifies an empty output path is refused with
+// an argument error instead of a rename failure.
+func TestEncryptEmptyTargetRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	err := Run(ctx, mgr, []string{"encrypt", "", "--from", src})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+}
+
+// TestEncryptDirectoryTargetRejected verifies --force onto an existing folder
+// reports the folder instead of a rename error.
+func TestEncryptDirectoryTargetRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	outdir := filepath.Join(tmp, "outdir")
+	if err := os.Mkdir(outdir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	err := Run(ctx, mgr, []string{"encrypt", outdir, "--from", src, "--force"})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "is a folder") {
+		t.Errorf("error = %v, want is a folder", err)
+	}
+}
+
+// TestEncryptSameFileRejected verifies encrypt never overwrites its own input.
+func TestEncryptSameFileRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	same := writeEncryptTempFile(t, tmp, "same.txt", []byte("plaintext stays"), 0o600)
+	err := Run(ctx, mgr, []string{"encrypt", same, "--from", same, "--force"})
+	if !errors.Is(err, apperrors.ErrSourceDestinationSameFile) {
+		t.Fatalf("want ErrSourceDestinationSameFile, got %v", err)
+	}
+	got, readErr := os.ReadFile(same)
+	if readErr != nil || string(got) != "plaintext stays" {
+		t.Fatalf("input changed: %q, %v", got, readErr)
+	}
+}
+
+// TestDecryptSameFileRejected verifies decrypt never overwrites its own input.
+func TestDecryptSameFileRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	enc := filepath.Join(tmp, "h.enc")
+	if err := Run(ctx, mgr, []string{"encrypt", enc, "--from", src}); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	before, readErr := os.ReadFile(enc)
+	if readErr != nil {
+		t.Fatalf("read encrypted: %v", readErr)
+	}
+	err := Run(ctx, mgr, []string{"decrypt", enc, "--out", enc})
+	if !errors.Is(err, apperrors.ErrSourceDestinationSameFile) {
+		t.Fatalf("want ErrSourceDestinationSameFile, got %v", err)
+	}
+	after, readErr := os.ReadFile(enc)
+	if readErr != nil || !bytes.Equal(before, after) {
+		t.Fatalf("ciphertext changed: %v", readErr)
+	}
+}
+
+// TestEncryptEmptyKeyFileRejected verifies --key-file with an empty value names
+// the flag instead of falling through to the passphrase prompt.
+func TestEncryptEmptyKeyFileRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	out := filepath.Join(tmp, "out.enc")
+	err := Run(ctx, mgr, []string{"encrypt", out, "--from", src, "--key-file", ""})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "--key-file requires a path") {
+		t.Errorf("error = %v, want --key-file requires a path", err)
+	}
+}

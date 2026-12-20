@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -397,8 +398,25 @@ func (b *HTTPBackend) RemoveTag(ctx context.Context, id models.ObjectID, tag str
 
 // Actual data operations
 
+// actualDataPath builds the request path for one payload file. The filename is
+// validated and each segment is escaped, so a name containing '#', '?', '%' or
+// a traversal segment is sent literally and can never address another object.
+func actualDataPath(id models.ObjectID, filename string) (string, error) {
+	if err := adapters.ValidateActualFilename(filename); err != nil {
+		return "", err
+	}
+	segments := strings.Split(filepath.ToSlash(filename), "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return fmt.Sprintf("/api/v1/objects/%s/data/%s", id, strings.Join(segments, "/")), nil
+}
+
 func (b *HTTPBackend) ReadActualFile(ctx context.Context, id models.ObjectID, filename string) (io.ReadCloser, error) {
-	path := fmt.Sprintf("/api/v1/objects/%s/data/%s", id, filename)
+	path, err := actualDataPath(id, filename)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
@@ -412,7 +430,10 @@ func (b *HTTPBackend) ReadActualFile(ctx context.Context, id models.ObjectID, fi
 }
 
 func (b *HTTPBackend) WriteActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
-	path := fmt.Sprintf("/api/v1/objects/%s/data/%s", id, filename)
+	path, err := actualDataPath(id, filename)
+	if err != nil {
+		return err
+	}
 	resp, err := b.doRequest(ctx, http.MethodPut, path, r)
 	if err != nil {
 		return err
@@ -421,8 +442,11 @@ func (b *HTTPBackend) WriteActualFile(ctx context.Context, id models.ObjectID, f
 }
 
 func (b *HTTPBackend) AppendActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
-	path := fmt.Sprintf("/api/v1/objects/%s/data/%s?append=true", id, filename)
-	resp, err := b.doRequest(ctx, http.MethodPut, path, r)
+	path, err := actualDataPath(id, filename)
+	if err != nil {
+		return err
+	}
+	resp, err := b.doRequest(ctx, http.MethodPut, path+"?append=true", r)
 	if err != nil {
 		return err
 	}
@@ -430,7 +454,11 @@ func (b *HTTPBackend) AppendActualFile(ctx context.Context, id models.ObjectID, 
 }
 
 func (b *HTTPBackend) WriteActualFileAt(ctx context.Context, id models.ObjectID, filename string, r io.Reader, seek int64, insert bool) error {
-	path := fmt.Sprintf("/api/v1/objects/%s/data/%s?seek=%s", id, filename, url.QueryEscape(strconv.FormatInt(seek, 10)))
+	path, err := actualDataPath(id, filename)
+	if err != nil {
+		return err
+	}
+	path += "?seek=" + url.QueryEscape(strconv.FormatInt(seek, 10))
 	if insert {
 		path += "&insert=true"
 	}
@@ -531,7 +559,10 @@ func (b *HTTPBackend) UpdateActualData(ctx context.Context, id models.ObjectID, 
 }
 
 func (b *HTTPBackend) StatActualFile(ctx context.Context, id models.ObjectID, filename string) (adapters.FileInfo, error) {
-	path := fmt.Sprintf("/api/v1/objects/%s/data/%s", id, filename)
+	path, err := actualDataPath(id, filename)
+	if err != nil {
+		return adapters.FileInfo{}, err
+	}
 	resp, err := b.doRequest(ctx, http.MethodHead, path, nil)
 	if err != nil {
 		return adapters.FileInfo{}, err
@@ -567,7 +598,10 @@ func (b *HTTPBackend) ListActualFiles(ctx context.Context, id models.ObjectID) (
 }
 
 func (b *HTTPBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error {
-	path := fmt.Sprintf("/api/v1/objects/%s/data/%s", id, filename)
+	path, err := actualDataPath(id, filename)
+	if err != nil {
+		return err
+	}
 	resp, err := b.doRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return err

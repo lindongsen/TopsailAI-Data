@@ -554,3 +554,82 @@ func TestServer_FailClosedAdmission(t *testing.T) {
 		t.Errorf("data with bearer but no configured token: expected status 401, got %d", authedDataW.Code)
 	}
 }
+
+// countingActualBackend records how many actual-data calls reached the backend.
+type countingActualBackend struct {
+	mockBackend
+	calls int
+}
+
+func (b *countingActualBackend) ReadActualFile(_ context.Context, _ models.ObjectID, _ string) (io.ReadCloser, error) {
+	b.calls++
+	return io.NopCloser(strings.NewReader("content")), nil
+}
+
+func (b *countingActualBackend) WriteActualFile(_ context.Context, _ models.ObjectID, _ string, _ io.Reader) error {
+	b.calls++
+	return nil
+}
+
+func (b *countingActualBackend) StatActualFile(_ context.Context, _ models.ObjectID, _ string) (adapters.FileInfo, error) {
+	b.calls++
+	return adapters.FileInfo{Size: 1}, nil
+}
+
+// TestServer_PathGuardRejectsTraversal verifies a request path with a parent
+// traversal segment is refused with 400 invalid_path before the mux can clean
+// it into another object's route, and the backend is never called.
+func TestServer_PathGuardRejectsTraversal(t *testing.T) {
+	backend := &countingActualBackend{}
+	srv := New(backend, &Config{Token: testToken, MaxBodyBytes: 1024})
+
+	targets := []string{
+		"/api/v1/objects/demo/data/../../other/data/esc.enc",
+		"/api/v1/objects/demo/data/../esc.enc",
+		"/api/v1/objects/demo/data/a/../../b",
+	}
+	for _, target := range targets {
+		req := authedReq(http.MethodGet, target, nil)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400: %s", target, w.Code, w.Body.String())
+			continue
+		}
+		var response map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatalf("%s: decode response: %v", target, err)
+		}
+		if response["code"] != "invalid_path" {
+			t.Errorf("%s: code = %v, want invalid_path", target, response["code"])
+		}
+	}
+	if backend.calls != 0 {
+		t.Errorf("backend calls = %d, want 0", backend.calls)
+	}
+}
+
+// TestServer_ActualDataRejectsInvalidFilename verifies handleActualData refuses
+// an invalid filename with invalid_argument instead of passing it to the
+// backend.
+func TestServer_ActualDataRejectsInvalidFilename(t *testing.T) {
+	backend := &countingActualBackend{}
+	srv := New(backend, &Config{Token: testToken, MaxBodyBytes: 1024})
+
+	req := authedReq(http.MethodGet, "/api/v1/objects/demo/data/a%5Cb", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", w.Code, w.Body.String())
+	}
+	var response map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response["code"] != "invalid_argument" {
+		t.Errorf("code = %v, want invalid_argument", response["code"])
+	}
+	if backend.calls != 0 {
+		t.Errorf("backend calls = %d, want 0", backend.calls)
+	}
+}
