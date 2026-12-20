@@ -419,7 +419,9 @@ func TestHTTPBackend_ActualDataPathRejectsTraversal(t *testing.T) {
 
 // TestHTTPBackend_ActualDataPathEscapesSegments verifies that a filename with
 // URL-significant characters is escaped per segment, so the server receives the
-// literal name instead of a truncated path or a decoded separator.
+// literal name instead of a truncated path or a decoded separator, and that a
+// filename is cleaned before the request path is built so "./x.txt" and
+// "a//b.enc" address the same file the local adapter resolves.
 func TestHTTPBackend_ActualDataPathEscapesSegments(t *testing.T) {
 	cases := []struct {
 		filename string
@@ -432,6 +434,9 @@ func TestHTTPBackend_ActualDataPathEscapesSegments(t *testing.T) {
 		{"sp ace.enc", "/api/v1/objects/demo/data/sp%20ace.enc"},
 		{"notes/a.txt", "/api/v1/objects/demo/data/notes/a.txt"},
 		{"plus+x.enc", "/api/v1/objects/demo/data/plus+x.enc"},
+		{"./x.txt", "/api/v1/objects/demo/data/x.txt"},
+		{"a//b.enc", "/api/v1/objects/demo/data/a/b.enc"},
+		{"sub/./x.enc", "/api/v1/objects/demo/data/sub/x.enc"},
 	}
 	for _, tc := range cases {
 		var captured string

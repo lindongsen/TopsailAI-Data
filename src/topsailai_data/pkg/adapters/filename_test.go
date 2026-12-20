@@ -8,7 +8,8 @@ import (
 )
 
 // TestValidateActualFilenameAccepts verifies that ordinary relative names,
-// nested paths and non-ASCII names are accepted.
+// nested paths, non-ASCII names and names that merely start with two dots are
+// accepted.
 func TestValidateActualFilenameAccepts(t *testing.T) {
 	names := []string{
 		"a.txt",
@@ -19,6 +20,9 @@ func TestValidateActualFilenameAccepts(t *testing.T) {
 		"q?x.enc",
 		"100%.txt",
 		"plus+x.enc",
+		"..enc",
+		"..hidden",
+		"a/..enc",
 	}
 	for _, name := range names {
 		if err := ValidateActualFilename(name); err != nil {
@@ -28,8 +32,8 @@ func TestValidateActualFilenameAccepts(t *testing.T) {
 }
 
 // TestValidateActualFilenameRejects verifies that an empty name, an absolute
-// path, a Windows separator or drive colon, and any parent traversal segment
-// are refused.
+// path, a Windows separator or drive colon, a name that cleans to nothing, and
+// any parent traversal segment are refused.
 func TestValidateActualFilenameRejects(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -37,6 +41,9 @@ func TestValidateActualFilenameRejects(t *testing.T) {
 	}{
 		{"", apperrors.ErrInvalidArgument},
 		{".", apperrors.ErrInvalidArgument},
+		{"./", apperrors.ErrInvalidArgument},
+		{"./.", apperrors.ErrInvalidArgument},
+		{"a/..", apperrors.ErrInvalidArgument},
 		{"a\\b", apperrors.ErrInvalidArgument},
 		{"a:b", apperrors.ErrInvalidArgument},
 		{"/abs", apperrors.ErrInvalidArgument},

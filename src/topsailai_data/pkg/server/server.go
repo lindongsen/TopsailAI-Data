@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -111,10 +112,12 @@ func (s *Server) Handler() http.Handler {
 	return s.authMiddleware(s.spaceMiddleware(s.pathGuard(mux)))
 }
 
-// pathGuard rejects a request whose decoded path contains a parent traversal
-// segment. The mux cleans such a path and answers with a redirect to the
-// cleaned route, which would let a filename escape its object; rejecting it
-// here keeps every request inside the object named in its own path.
+// pathGuard rejects a request whose decoded path is not already canonical: a
+// parent traversal segment, a "." segment, or a doubled slash. The mux cleans
+// such a path and answers with a redirect to the cleaned route, which would let
+// a filename escape its object and turns a write into a read because a client
+// follows a 301 with GET; rejecting it here keeps every request inside the
+// object named in its own path.
 func (s *Server) pathGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, segment := range strings.Split(r.URL.Path, "/") {
@@ -124,8 +127,30 @@ func (s *Server) pathGuard(next http.Handler) http.Handler {
 				return
 			}
 		}
+		if cleanPathPreservingSlash(r.URL.Path) != r.URL.Path {
+			s.errorResponseCode(w, http.StatusBadRequest, "invalid_path",
+				fmt.Sprintf("invalid path: %q is not a canonical path", r.URL.Path))
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// cleanPathPreservingSlash mirrors the mux's own path cleaning, including its
+// trailing-slash rule, so the guard rejects exactly the paths the mux would
+// redirect instead of serving.
+func cleanPathPreservingSlash(p string) string {
+	if p == "" {
+		return "/"
+	}
+	if p[0] != '/' {
+		p = "/" + p
+	}
+	cleaned := path.Clean(p)
+	if strings.HasSuffix(p, "/") && cleaned != "/" {
+		cleaned += "/"
+	}
+	return cleaned
 }
 
 // handleHealth reports server liveness. It is public and requires no token.

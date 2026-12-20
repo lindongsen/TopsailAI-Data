@@ -633,3 +633,41 @@ func TestServer_ActualDataRejectsInvalidFilename(t *testing.T) {
 		t.Errorf("backend calls = %d, want 0", backend.calls)
 	}
 }
+
+// TestServer_PathGuardRejectsNonCanonicalPath verifies a request path that is
+// not already canonical (a "." segment or a doubled slash) is refused with 400
+// invalid_path instead of being redirected by the mux, so a write is never
+// turned into a read and a filename never escapes its object. A trailing slash
+// is canonical for the mux and stays served.
+func TestServer_PathGuardRejectsNonCanonicalPath(t *testing.T) {
+	backend := &countingActualBackend{}
+	srv := New(backend, &Config{Token: testToken, MaxBodyBytes: 1024})
+
+	targets := []string{
+		"/api/v1/objects/demo/data/./x.txt",
+		"/api/v1/objects/demo/data/a//b.enc",
+		"/api/v1/objects/demo/data/sub/./x.enc",
+	}
+	for _, target := range targets {
+		req := authedReq(http.MethodPut, target, strings.NewReader("x"))
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400: %s", target, w.Code, w.Body.String())
+			continue
+		}
+		if loc := w.Header().Get("Location"); loc != "" {
+			t.Errorf("%s: Location = %q, want none", target, loc)
+		}
+		var response map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatalf("%s: decode response: %v", target, err)
+		}
+		if response["code"] != "invalid_path" {
+			t.Errorf("%s: code = %v, want invalid_path", target, response["code"])
+		}
+	}
+	if backend.calls != 0 {
+		t.Errorf("backend calls = %d, want 0", backend.calls)
+	}
+}

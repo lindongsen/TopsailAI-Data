@@ -1051,6 +1051,9 @@ func runPut(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("put: open input: %w", err)
 	}
 	defer r.Close()
+	if err := rejectDirectoryInput(r, src); err != nil {
+		return fmt.Errorf("put: %w", err)
+	}
 
 	if err := b.WriteActualFile(ctx, id, filename, r); err != nil {
 		return fmt.Errorf("put: %w", err)

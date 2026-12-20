@@ -121,6 +121,9 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 	if err := rejectEmptyKeyFileFlag(fs, *keyFile); err != nil {
 		return fmt.Errorf("encrypt: %w", err)
 	}
+	if err := rejectEmptyObjectFlag(fs, *objectID); err != nil {
+		return fmt.Errorf("encrypt: %w", err)
+	}
 
 	if *from != "" && fs.Changed("text") {
 		return fmt.Errorf("encrypt: %w: use either --from or --text, not both", apperrors.ErrInvalidArgument)
@@ -171,6 +174,26 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 func rejectEmptyKeyFileFlag(fs *pflag.FlagSet, keyFile string) error {
 	if fs.Changed("key-file") && keyFile == "" {
 		return fmt.Errorf("%w: --key-file requires a path", apperrors.ErrInvalidArgument)
+	}
+	return nil
+}
+
+// rejectEmptyObjectFlag refuses --object with an empty value, so an explicitly
+// passed empty id never falls through to the local-path mode and writes a local
+// file instead of addressing an object.
+func rejectEmptyObjectFlag(fs *pflag.FlagSet, objectID string) error {
+	if fs.Changed("object") && objectID == "" {
+		return fmt.Errorf("%w: --object requires an object id", apperrors.ErrInvalidArgument)
+	}
+	return nil
+}
+
+// rejectEmptyOutFlag refuses --out with an empty value, so an empty shell
+// variable never falls through to the stdout default and dumps plaintext into a
+// pipeline. Use --out - to request stdout explicitly.
+func rejectEmptyOutFlag(fs *pflag.FlagSet, out string) error {
+	if fs.Changed("out") && out == "" {
+		return fmt.Errorf("%w: --out requires a path (use - for stdout)", apperrors.ErrInvalidArgument)
 	}
 	return nil
 }
@@ -241,6 +264,10 @@ func openEncryptInput(from, text string, textSet bool) (io.Reader, func(), error
 		r, err := openInput(from)
 		if err != nil {
 			return nil, nil, fmt.Errorf("open input: %w", err)
+		}
+		if err := rejectDirectoryInput(r, from); err != nil {
+			_ = r.Close()
+			return nil, nil, err
 		}
 		return r, func() { _ = r.Close() }, nil
 	}
@@ -347,6 +374,12 @@ func runDecrypt(ctx context.Context, b backend.Backend, args []string) error {
 	}
 	source := remaining[0]
 	if err := rejectEmptyKeyFileFlag(fs, *keyFile); err != nil {
+		return fmt.Errorf("decrypt: %w", err)
+	}
+	if err := rejectEmptyObjectFlag(fs, *objectID); err != nil {
+		return fmt.Errorf("decrypt: %w", err)
+	}
+	if err := rejectEmptyOutFlag(fs, *out); err != nil {
 		return fmt.Errorf("decrypt: %w", err)
 	}
 	if *objectID == "" {

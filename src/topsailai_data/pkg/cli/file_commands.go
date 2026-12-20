@@ -792,6 +792,10 @@ func openContent(content string, contentSet bool, from string) (io.ReadCloser, b
 	if err != nil {
 		return nil, false, err
 	}
+	if dirErr := rejectDirectoryInput(fd, from); dirErr != nil {
+		_ = fd.Close()
+		return nil, false, dirErr
+	}
 	return fd, true, nil
 }
 

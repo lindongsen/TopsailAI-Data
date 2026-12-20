@@ -399,13 +399,17 @@ func (b *HTTPBackend) RemoveTag(ctx context.Context, id models.ObjectID, tag str
 // Actual data operations
 
 // actualDataPath builds the request path for one payload file. The filename is
-// validated and each segment is escaped, so a name containing '#', '?', '%' or
-// a traversal segment is sent literally and can never address another object.
+// validated, cleaned and each segment is escaped, so a name containing '#', '?',
+// '%' or a traversal segment is sent literally and can never address another
+// object. Cleaning here keeps the request path identical to the one the local
+// adapter resolves, so "./x.txt" and "a//b.enc" address the same file on both
+// targets instead of making the server redirect a write into a read.
 func actualDataPath(id models.ObjectID, filename string) (string, error) {
 	if err := adapters.ValidateActualFilename(filename); err != nil {
 		return "", err
 	}
-	segments := strings.Split(filepath.ToSlash(filename), "/")
+	clean := filepath.ToSlash(filepath.Clean(filename))
+	segments := strings.Split(clean, "/")
 	for i, segment := range segments {
 		segments[i] = url.PathEscape(segment)
 	}

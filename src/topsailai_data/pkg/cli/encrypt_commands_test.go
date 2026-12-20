@@ -886,3 +886,101 @@ func TestEncryptEmptyKeyFileRejected(t *testing.T) {
 		t.Errorf("error = %v, want --key-file requires a path", err)
 	}
 }
+
+// TestEncryptEmptyObjectRejected verifies --object with an empty value is
+// refused instead of falling through to the local-path mode and writing a local
+// file the caller never asked for.
+func TestEncryptEmptyObjectRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	out := filepath.Join(tmp, "objempty.enc")
+	err := Run(ctx, mgr, []string{"encrypt", out, "--object", "", "--from", src})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "--object requires an object id") {
+		t.Errorf("error = %v, want --object requires an object id", err)
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Fatalf("encrypt wrote local file %s despite empty --object", out)
+	}
+}
+
+// TestDecryptEmptyObjectRejected verifies --object with an empty value is
+// refused instead of falling through to the local-path mode and printing
+// plaintext to stdout.
+func TestDecryptEmptyObjectRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	enc := filepath.Join(tmp, "a.enc")
+	if err := Run(ctx, mgr, []string{"encrypt", enc, "--from", src}); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = Run(ctx, mgr, []string{"decrypt", enc, "--object", ""})
+	})
+	if !errors.Is(runErr, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", runErr)
+	}
+	if out != "" {
+		t.Fatalf("decrypt printed %q to stdout despite empty --object", out)
+	}
+}
+
+// TestDecryptEmptyOutRejected verifies --out with an empty value is refused
+// instead of falling through to the stdout default and dumping plaintext into a
+// pipeline.
+func TestDecryptEmptyOutRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	src := writeEncryptTempFile(t, tmp, "plain.txt", []byte("secret"), 0o600)
+	enc := filepath.Join(tmp, "a.enc")
+	if err := Run(ctx, mgr, []string{"encrypt", enc, "--from", src}); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = Run(ctx, mgr, []string{"decrypt", enc, "--out", ""})
+	})
+	if !errors.Is(runErr, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", runErr)
+	}
+	if !strings.Contains(runErr.Error(), "--out requires a path") {
+		t.Errorf("error = %v, want --out requires a path", runErr)
+	}
+	if out != "" {
+		t.Fatalf("decrypt printed %q to stdout despite empty --out", out)
+	}
+}
+
+// TestEncryptDirectorySourceRejected verifies --from pointing at a directory is
+// refused before any header read, naming the source instead of reporting a
+// chunk read failure.
+func TestEncryptDirectorySourceRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	dir := filepath.Join(tmp, "outdir")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	out := filepath.Join(tmp, "dirsrc.enc")
+	err := Run(ctx, mgr, []string{"encrypt", out, "--from", dir})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "read "+dir+": is a directory") {
+		t.Errorf("error = %v, want read %s: is a directory", err, dir)
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Fatalf("encrypt wrote %s despite directory source", out)
+	}
+}

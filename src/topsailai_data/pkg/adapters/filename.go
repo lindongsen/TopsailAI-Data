@@ -23,7 +23,10 @@ func ValidateActualFilename(filename string) error {
 		return fmt.Errorf("%w: filename must be relative", errors.ErrInvalidArgument)
 	}
 	clean := filepath.ToSlash(filepath.Clean(filename))
-	if strings.HasPrefix(clean, "..") || strings.Contains(clean, "../") {
+	if clean == "." {
+		return fmt.Errorf("%w: empty filename", errors.ErrInvalidArgument)
+	}
+	if clean == ".." || strings.HasPrefix(clean, "../") {
 		return fmt.Errorf("%w: filename traverses outside object directory", errors.ErrInvalidPath)
 	}
 	// A parent segment in the middle of a path cleans away, so the raw segments
