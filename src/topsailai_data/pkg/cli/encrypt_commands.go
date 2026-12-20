@@ -173,10 +173,12 @@ func checkEncryptTargetAbsent(ctx context.Context, b backend.Backend, objectID, 
 }
 
 // openEncryptInput selects the plaintext source: --from, --text, or redirected
-// stdin. It returns a closer for the source. Redirected stdin must carry at
-// least one byte, so an empty pipe is refused instead of encrypting nothing.
+// stdin. It returns a closer for the source. A stdin source, whether selected
+// by --from - or by omitting every source, must carry at least one byte, so an
+// empty pipe is refused instead of encrypting nothing. A named file path is an
+// explicit source and is read as it is.
 func openEncryptInput(from, text string, textSet bool) (io.Reader, func(), error) {
-	if from != "" {
+	if from != "" && from != "-" {
 		r, err := openInput(from)
 		if err != nil {
 			return nil, nil, fmt.Errorf("open input: %w", err)
@@ -186,7 +188,7 @@ func openEncryptInput(from, text string, textSet bool) (io.Reader, func(), error
 	if textSet {
 		return strings.NewReader(text), func() {}, nil
 	}
-	if stdinIsTerminal() {
+	if from == "" && stdinIsTerminal() {
 		return nil, nil, fmt.Errorf("%w: provide --from, --text, or redirect stdin", apperrors.ErrInvalidArgument)
 	}
 	reader := bufio.NewReader(os.Stdin)

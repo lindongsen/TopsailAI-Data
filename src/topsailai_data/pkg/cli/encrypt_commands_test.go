@@ -576,6 +576,60 @@ func TestEncryptEmptyRedirectedStdinRejected(t *testing.T) {
 	}
 }
 
+// TestEncryptFromDashEmptyStdinRejected verifies that --from - with an empty
+// pipe is refused instead of encrypting empty plaintext. This is the control
+// for the shared stdin emptiness check: without it the --from - path bypasses
+// the check and writes an 84-byte container for zero bytes of input.
+func TestEncryptFromDashEmptyStdinRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	oldStdin := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	w.Close()
+	os.Stdin = r
+	t.Cleanup(func() {
+		os.Stdin = oldStdin
+		_ = r.Close()
+	})
+
+	enc := filepath.Join(tmp, "dash-empty.enc")
+	err = Run(ctx, mgr, []string{"encrypt", enc, "--from", "-"})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if _, statErr := os.Stat(enc); !os.IsNotExist(statErr) {
+		t.Fatalf("empty --from - stdin created output: %v", statErr)
+	}
+}
+
+// TestEncryptTextEmptyEncryptsEmptyContent verifies that --text "" remains the
+// explicit way to encrypt empty plaintext, so the stdin refusal does not remove
+// the ability to produce an empty container.
+func TestEncryptTextEmptyEncryptsEmptyContent(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	enc := filepath.Join(tmp, "text-empty.enc")
+	if err := Run(ctx, mgr, []string{"encrypt", enc, "--text", ""}); err != nil {
+		t.Fatalf("encrypt --text \"\": %v", err)
+	}
+	out := filepath.Join(tmp, "text-empty.out")
+	if err := Run(ctx, mgr, []string{"decrypt", enc, "--out", out}); err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read decrypted file: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("got %d bytes, want 0", len(got))
+	}
+}
+
 // TestEncryptHelpListsFlagsDefaultsAndExamples verifies that the help text
 // names every flag, its default, and at least one example.
 func TestEncryptHelpListsFlagsDefaultsAndExamples(t *testing.T) {

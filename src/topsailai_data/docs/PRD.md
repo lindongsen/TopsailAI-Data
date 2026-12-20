@@ -121,8 +121,9 @@ document's current work belongs to.
   object store.
 - Decryption publishes nothing to standard output until the complete container,
   including its end, has been authenticated and structurally validated.
-- Empty redirected standard input is rejected when no explicit input source was
-  selected; `--text ""` remains the explicit way to encrypt empty content.
+- Empty redirected standard input is rejected, whether it is selected by
+  `--from -` or by omitting every input source; `--text ""` remains the explicit
+  way to encrypt empty content.
 - Existing plaintext objects and files remain fully compatible.
 
 ### Non-goals

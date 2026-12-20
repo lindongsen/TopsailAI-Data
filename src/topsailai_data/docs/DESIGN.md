@@ -1215,14 +1215,12 @@ plaintext chunk.
 Local-path-only `encrypt` and `decrypt` commands bypass configuration and store
 initialization. Object-backed operation uses the configured backend. Existing
 local and object encryption targets are refused unless `--force` is supplied.
-An omitted input source may fall back to redirected standard input only when at
-least one byte is available; use `--text ""` to request empty plaintext
-explicitly. Existing stores use a shared namespace gate for validation and
-object-lock opening, while fresh-store creation and namespace repair retain the
-exclusive gate. Concurrent readers and pipeline stages therefore do not fail
-merely because another reader is active.
-
-### 22.6 Compatibility
+A stdin source, whether selected by `--from -` or by omitting every source, is
+accepted only when at least one byte is available; use `--text ""` to request
+empty plaintext explicitly. Existing stores use a shared namespace gate for
+validation and object-lock opening, while fresh-store creation and namespace
+repair retain the exclusive gate. Concurrent readers and pipeline stages
+therefore do not fail merely because another reader is active.
 
 ### 22.6 Compatibility
 
