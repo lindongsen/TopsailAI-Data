@@ -312,8 +312,8 @@ The CLI is named `topsailai-data`. Commands include:
 | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | Search objects by name, tag, or classify path. Use `|` in `<query>` for OR logic (e.g. `foo|bar`). Spaces, tabs, and backslash escapes are not supported. The default output format is YAML; use `--format json` for machine-readable JSON. |
 | `tag add <id> <tag>` | Add a tag to an object. |
 | `tag remove <id> <tag>` | Remove a tag from an object. |
-| `get <id> <object-file>` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination; content goes to stdout, so a local copy requires a shell redirect. |
-| `get-archive <id>` | Output the actual data archive (tar) of an object. |
+| `get <id> <object-file> [--out <local-path\|->]` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination. Content goes to stdout unless `--out` names a local file; `--out -` explicitly selects stdout. A local output is written through a temporary file and published by rename, so a failure leaves an existing destination untouched. |
+| `get-archive <id> [--out <local-path\|->]` | Output the actual data archive (tar) of an object to stdout or, with `--out`, to a local file written the same atomic way. The archive is a tar stream, so writing it to an interactive terminal is refused. |
 | `put <id> <dest-file> [--from <src-file|->]` | Write a single actual data file to an object. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
 | `put-archive <id> <archive>` | Replace object actual data from a tar archive. |
 | `encrypt <output.enc> [--from <path\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>] [--force]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path; with `--object` it is a file path inside that object and must end with `.enc`. An existing target is refused unless `--force` is present. Local-path-only operation does not initialize or lock a store. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the controlling terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. |
@@ -329,13 +329,20 @@ Write commands always acquire the object lock by default.
 ### 8.1 The `get` Argument and Terminal Safety
 
 `get <id> <object-file>` writes one file from an object's actual data to
-standard output. The second argument is the file name **inside the object**, not
-a local destination, and the command never creates or names a local file. A
-caller that wants a local copy redirects the output:
+standard output, or to a local file when `--out` names one. The second argument
+is the file name **inside the object**, not a local destination. A caller that
+wants a local copy either redirects the output or names the destination:
 
 ```text
 topsailai-data get <id> <id>.md > ./local-file.md
+topsailai-data get <id> <id>.md --out ./local-file.md
 ```
+
+`--out -` explicitly selects standard output, matching `decrypt`. A local
+output is written through a temporary file beside the destination and published
+by rename, so a failure leaves an existing destination untouched. An empty
+`--out` value is refused instead of falling through to stdout, and an existing
+folder is refused before a temporary file is created beside it.
 
 A local path in the second argument is not treated as a destination. A relative
 path such as `./local.md` is resolved inside the object and fails with
@@ -347,13 +354,18 @@ visible before it is made.
 
 Raw bytes are preserved, so a redirect produces an exact copy of a binary file.
 Writing binary content to an interactive terminal is refused instead of printed:
-when stdout is a terminal, the first 8 KiB are inspected, and a NUL byte or a
-sequence that is not valid UTF-8 makes the command fail with
-`"<file>" looks like binary data; redirect stdout to a file instead of printing
-it to the terminal`. Without that guard the command reported success while
-leaving the terminal full of unreadable bytes. A sample cut inside a multi-byte
-rune is not mistaken for binary content, because one incomplete trailing rune is
-dropped before the sample is judged.
+when stdout is a terminal, every chunk of the stream is inspected, and a NUL
+byte or a sequence that is not valid UTF-8 makes the command fail with
+`"<file>" looks like binary data; use --out <path> to write it to a file, or
+redirect stdout`. Without that guard the command reported success while leaving
+the terminal full of unreadable bytes. A rune cut by a chunk boundary is carried
+to the next chunk instead of being judged invalid, so a text stream split at an
+arbitrary offset is not misreported as binary. `get-archive` applies the same
+guard, because its tar stream is binary by nature.
+
+`decrypt` shares the same guard and the same `--out` convention, so a decrypted
+binary payload is refused on a terminal and written to a file when `--out` is
+given.
 
 ### 8.2 Build Version Reporting
 

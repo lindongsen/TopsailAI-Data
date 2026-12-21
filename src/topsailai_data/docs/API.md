@@ -589,7 +589,7 @@ GET /api/v1/objects/{id}/data/{path}
 response body is the raw file content, so a client that wants a local copy
 writes the response to a file itself. The CLI's `get <id> <object-file>`
 command mirrors this: its second argument names the file inside the object and
-the content goes to stdout, so saving locally requires a shell redirect.
+the content goes to stdout, or to a local file when `--out` is given.
 
 A path that is not a file inside the object returns `404` with
 `object_not_found`. An absolute path is rejected as an invalid argument.

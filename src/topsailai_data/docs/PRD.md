@@ -81,8 +81,9 @@ requests extended it:
 | PRD-M02 | HTTP server and remote CLI access (`serve`, `push`, `pull`, `sync`) | Delivered (see `docs/DESIGN.md`, `docs/API.md`) | `pkg/server`, `pkg/backend` |
 | PRD-M03 | Server admission (fail-closed token) and per-caller multi-space isolation | Approved, in progress | `pkg/server`, `pkg/backend`, `pkg/cli` |
 | PRD-M04 | Encrypted payload files: `encrypt` and `decrypt` for one standalone `.enc` file, local or inside an object | Delivered (see `docs/DESIGN.md`) | `pkg/encfile`, `pkg/cli` |
+| PRD-M05 | Binary output safety: `get` and `get-archive` write to a local file with `--out` and refuse binary content on an interactive terminal | Delivered (see `docs/DESIGN.md`) | `pkg/cli` |
 
-A volume absent from this index does not exist. PRD-M04 is the volume this
+A volume absent from this index does not exist. PRD-M05 is the volume this
 document's current work belongs to.
 
 ## PRD-M04: Encrypted payload files
@@ -132,6 +133,44 @@ document's current work belongs to.
 - No SM4 cipher in this phase.
 - No transparent encryption of ordinary object files; encryption is an explicit
   command over one payload file.
+
+## PRD-M05: Binary output safety
+
+### User-visible requirement
+
+- A user can write one file from an object's actual data to a local file with
+  `get <id> <object-file> --out <path>`, and the whole payload archive with
+  `get-archive <id> --out <path>`. `--out -` explicitly selects standard output.
+- A local output is written through a temporary file beside the destination and
+  published by rename, so a failure leaves an existing destination untouched.
+- When standard output is an interactive terminal, binary content is refused
+  with a message that names `--out`; the command never prints raw bytes to a
+  terminal and never reports success after doing so.
+- Redirected or piped standard output still receives the exact raw bytes, so a
+  shell redirect remains a byte-for-byte copy.
+- An empty `--out` value is refused instead of falling through to standard
+  output, and an existing folder is refused before a temporary file is created
+  beside it.
+
+### Acceptance criteria
+
+- `get --out` and `get-archive --out` write the exact bytes of the stored file
+  and archive.
+- A read failure part-way through leaves an existing destination file untouched
+  and removes the temporary file.
+- With a terminal standard output, binary content is refused and the error names
+  `--out`; text content still prints.
+- The guard inspects the whole stream, so a text prefix cannot hide binary data
+  that appears later, and a multi-byte rune split across a chunk boundary is not
+  misreported as binary.
+- `get-archive` refuses its tar stream on a terminal.
+- Redirected standard output keeps the raw bytes unchanged.
+
+### Non-goals
+
+- No change to the HTTP API; the server still returns raw file content.
+- No new output format or encoding option for `get`.
+- No change to the `file` command group's text decoding rules.
 
 ## Priority
 

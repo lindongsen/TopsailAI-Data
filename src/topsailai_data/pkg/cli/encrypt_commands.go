@@ -352,10 +352,10 @@ func encryptIntoObject(ctx context.Context, b backend.Backend, id models.ObjectI
 // removeTempFile deletes a temporary file and logs the deletion.
 func removeTempFile(path string) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		slog.Warn("remove temporary encrypted file", "path", path, "error", err)
+		slog.Warn("remove temporary file", "path", path, "error", err)
 		return
 	}
-	slog.Debug("removed temporary encrypted file", "path", path)
+	slog.Debug("removed temporary file", "path", path)
 }
 
 // declareDecryptFlags declares the flags of the "decrypt" command.
@@ -466,35 +466,11 @@ func decryptToStdout(input io.Reader, passphrase []byte) error {
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("decrypt: rewind verified output: %w", err)
 	}
-	var output io.Writer = os.Stdout
-	if stdoutIsTerminal() {
-		output = &terminalBinaryGuard{w: os.Stdout}
-	}
-	if _, err := io.Copy(output, tmp); err != nil {
-		return fmt.Errorf("decrypt: write stdout: %w", err)
+	binaryErr := fmt.Errorf("%w: decrypted content looks like binary data; use --out to write it to a file", apperrors.ErrInvalidArgument)
+	if err := copyToStdout(tmp, "decrypt", binaryErr); err != nil {
+		return err
 	}
 	return nil
-}
-
-// terminalBinaryGuard refuses the first write when it looks like binary data.
-type terminalBinaryGuard struct {
-	w       io.Writer
-	checked bool
-}
-
-// Write checks the first sample for binary content, then forwards to w.
-func (g *terminalBinaryGuard) Write(p []byte) (int, error) {
-	if !g.checked {
-		g.checked = true
-		sample := p
-		if len(sample) > binaryPrefixBytes {
-			sample = sample[:binaryPrefixBytes]
-		}
-		if looksBinary(sample) {
-			return 0, fmt.Errorf("%w: decrypted content looks like binary data; use --out to write it to a file", apperrors.ErrInvalidArgument)
-		}
-	}
-	return g.w.Write(p)
 }
 
 // decryptToLocalPath decrypts into a temporary file beside the destination and

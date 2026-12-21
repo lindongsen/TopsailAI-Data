@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/pflag"
 	"github.com/topsailai/topsailai_data/pkg/backend"
@@ -927,53 +926,47 @@ func runDelete(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
-// binaryPrefixBytes is how much of a file is inspected before deciding whether
-// writing it to an interactive terminal is safe.
-const binaryPrefixBytes = 8192
-
 // stdoutIsTerminal reports whether stdout is an interactive terminal. When it
-// is not, the caller redirected or piped the output, so raw bytes are safe.
-func stdoutIsTerminal() bool {
+// is not, the caller redirected or piped the output, so raw bytes are safe. It
+// is a variable so tests can simulate a terminal without a real one.
+var stdoutIsTerminal = func() bool {
 	if os.Stdout == nil {
 		return false
 	}
 	return term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-// looksBinary reports whether a byte sample is unlikely to be readable text. A
-// NUL byte or a sequence that is not valid UTF-8 marks binary content. A sample
-// cut from a longer file may end inside a multi-byte rune, so one incomplete
-// trailing rune is dropped before the sample is judged. Only the trailing rune
-// is dropped: stripping further would turn a genuinely invalid sample into an
-// empty, valid one and misreport binary data as text.
-func looksBinary(sample []byte) bool {
-	if bytes.IndexByte(sample, 0) >= 0 {
-		return true
-	}
-	if utf8.Valid(sample) {
-		return false
-	}
-	for i := 1; i < utf8.UTFMax && i <= len(sample); i++ {
-		if !utf8.RuneStart(sample[len(sample)-i]) {
-			continue
-		}
-		return !utf8.Valid(sample[:len(sample)-i])
-	}
-	return true
+// declareGetFlags declares the flags of the "get" command.
+func declareGetFlags(fs *pflag.FlagSet) (out *string) {
+	return fs.String("out", "", "local file to write the content to (use - for stdout); default is stdout")
 }
 
 // runGet implements the "get" command.
 //
 // The second argument names a file inside the object, not a local destination.
-// Content is written to stdout, so a caller that wants a local copy redirects
-// the output. Binary content is refused when stdout is an interactive terminal,
-// because printing it corrupts the terminal while still reporting success.
+// Content is written to stdout unless --out names a local file. Binary content
+// is refused when stdout is an interactive terminal, because printing it
+// corrupts the terminal while still reporting success.
 func runGet(ctx context.Context, b backend.Backend, args []string) error {
-	if err := requireArgs(args, 2, 2); err != nil {
+	fs := newFlagSet("get")
+	out := declareGetFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := requireArgs(fs.Args(), 2, 2); err != nil {
 		return fmt.Errorf("get: %w", err)
 	}
-	id := models.ObjectID(args[0])
-	filename := args[1]
+	if err := rejectEmptyOutFlag(fs, *out); err != nil {
+		return fmt.Errorf("get: %w", err)
+	}
+	id := models.ObjectID(fs.Args()[0])
+	filename := fs.Args()[1]
+
+	if *out != "" && *out != "-" {
+		if err := rejectNonRegularTarget(*out); err != nil {
+			return fmt.Errorf("get: %w", err)
+		}
+	}
 
 	rc, err := b.ReadActualFile(ctx, id, filename)
 	if err != nil {
@@ -981,33 +974,46 @@ func runGet(ctx context.Context, b backend.Backend, args []string) error {
 	}
 	defer rc.Close()
 
-	if stdoutIsTerminal() {
-		sample := make([]byte, binaryPrefixBytes)
-		n, readErr := io.ReadFull(rc, sample)
-		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
-			return fmt.Errorf("get: read %q: %w", filename, readErr)
+	if *out != "" && *out != "-" {
+		if err := writeFileAtomic(*out, rc, 0o644); err != nil {
+			return fmt.Errorf("get: %w", err)
 		}
-		sample = sample[:n]
-		if looksBinary(sample) {
-			return fmt.Errorf("get: %q looks like binary data; redirect stdout to a file instead of printing it to the terminal", filename)
-		}
-		if _, err := os.Stdout.Write(sample); err != nil {
-			return fmt.Errorf("get: copy to stdout: %w", err)
-		}
+		fmt.Printf("wrote %s\n", *out)
+		return nil
 	}
 
-	if _, err := io.Copy(os.Stdout, rc); err != nil {
-		return fmt.Errorf("get: copy to stdout: %w", err)
-	}
-	return nil
+	binaryErr := fmt.Errorf("%w: %q looks like binary data; use --out <path> to write it to a file, or redirect stdout", apperrors.ErrInvalidArgument, filename)
+	return copyToStdout(rc, "get", binaryErr)
+}
+
+// declareGetArchiveFlags declares the flags of the "get-archive" command.
+func declareGetArchiveFlags(fs *pflag.FlagSet) (out *string) {
+	return fs.String("out", "", "local file to write the archive to (use - for stdout); default is stdout")
 }
 
 // runGetArchive implements the "get-archive" command.
+//
+// The archive is a tar stream, so it is binary by nature. Writing it to an
+// interactive terminal is refused; --out writes it to a local file atomically.
 func runGetArchive(ctx context.Context, b backend.Backend, args []string) error {
-	if err := requireArgs(args, 1, 1); err != nil {
+	fs := newFlagSet("get-archive")
+	out := declareGetArchiveFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := requireArgs(fs.Args(), 1, 1); err != nil {
 		return fmt.Errorf("get-archive: %w", err)
 	}
-	id := models.ObjectID(args[0])
+	if err := rejectEmptyOutFlag(fs, *out); err != nil {
+		return fmt.Errorf("get-archive: %w", err)
+	}
+	id := models.ObjectID(fs.Args()[0])
+
+	if *out != "" && *out != "-" {
+		if err := rejectNonRegularTarget(*out); err != nil {
+			return fmt.Errorf("get-archive: %w", err)
+		}
+	}
 
 	rc, err := b.ReadActualArchive(ctx, id)
 	if err != nil {
@@ -1015,10 +1021,16 @@ func runGetArchive(ctx context.Context, b backend.Backend, args []string) error 
 	}
 	defer rc.Close()
 
-	if _, err := io.Copy(os.Stdout, rc); err != nil {
-		return fmt.Errorf("get-archive: copy to stdout: %w", err)
+	if *out != "" && *out != "-" {
+		if err := writeFileAtomic(*out, rc, 0o644); err != nil {
+			return fmt.Errorf("get-archive: %w", err)
+		}
+		fmt.Printf("wrote %s\n", *out)
+		return nil
 	}
-	return nil
+
+	binaryErr := fmt.Errorf("%w: the archive is a tar stream; use --out <path> to write it to a file, or redirect stdout", apperrors.ErrInvalidArgument)
+	return copyToStdout(rc, "get-archive", binaryErr)
 }
 
 // declarePutFlags declares the flags of the "put" command.
