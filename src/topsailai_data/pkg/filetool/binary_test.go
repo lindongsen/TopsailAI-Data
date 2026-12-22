@@ -232,3 +232,32 @@ func TestBinaryDetectorReportsInvalidSequence(t *testing.T) {
 		t.Fatal("invalid UTF-8 sequence was not reported binary")
 	}
 }
+
+// TestBinaryDetectorRefusesNonUTF8Text pins the documented narrowing: a
+// Latin-1 or GBK payload carries no NUL byte but is not valid UTF-8, so the
+// edit commands refuse it instead of guessing a charset.
+func TestBinaryDetectorRefusesNonUTF8Text(t *testing.T) {
+	cases := map[string][]byte{
+		"latin1": {0x63, 0x61, 0x66, 0xe9, 0x20, 0x6e, 0x61, 0xef, 0x76, 0x65},
+		"gbk":    {0xd6, 0xd0, 0xce, 0xc4, 0xc4, 0xda, 0xc8, 0xdd},
+	}
+	for name, content := range cases {
+		var scanner binaryScanner
+		if !scanner.check(content) {
+			t.Fatalf("%s text was accepted; the predicate is NUL or invalid UTF-8", name)
+		}
+	}
+}
+
+// TestBinaryDetectorRefusesNULFreeBinary verifies a NUL-free invalid UTF-8
+// payload is refused, because charset detection cannot separate it from text.
+func TestBinaryDetectorRefusesNULFreeBinary(t *testing.T) {
+	blob := []byte{0xff, 0xfe, 0x01, 0x7f, 0x80, 0x9f, 0xa0, 0xfe}
+	if bytes.IndexByte(blob, 0) >= 0 {
+		t.Fatal("fixture must not carry a NUL byte")
+	}
+	var scanner binaryScanner
+	if !scanner.check(blob) {
+		t.Fatal("NUL-free binary blob was accepted")
+	}
+}

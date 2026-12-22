@@ -194,9 +194,10 @@ A volume absent from this index does not exist.
 - A binary file is recognized by its content, not its name or extension: a
   `.txt` holding binary bytes is refused and a `.png` holding plain text is
   still editable.
-- Latin-1 and GBK text stays editable. They are text payloads with no NUL byte
-  and no invalid UTF-8 sequence, so they are accepted, matching the decoding
-  rules the `file read` commands already use.
+- The predicate matches the one the stdout guard uses: a NUL byte or a sequence
+  that is not valid UTF-8 refuses the edit. UTF-8 text is editable; non-UTF-8
+  text such as Latin-1 or GBK is refused as well, because charset detection
+  scores a NUL-free binary blob as confidently as it scores real text.
 - Reading a binary file is unchanged: `file read` still decodes text and marks
   invalid bytes, `file size` and `file exists` still report facts about the
   file, and `file read` stays the wrong choice for binary content, as the skill
@@ -213,8 +214,8 @@ A volume absent from this index does not exist.
   destination is touched, so a refused append leaves the existing content
   unchanged.
 - The error message names the file or the content and mentions `put` and `get`.
-- Text content, including a multi-byte rune split across a read chunk boundary,
-  and Latin-1 or GBK text are still written and edited normally.
+- UTF-8 text content, including a multi-byte rune split across a read chunk
+  boundary, is still written and edited normally; non-UTF-8 text is refused.
 - The refusal works identically through the local store and the remote server,
   because the check lives in the shared file layer, not in one storage
   implementation.

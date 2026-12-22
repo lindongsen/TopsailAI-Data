@@ -2239,10 +2239,11 @@ applies to replacement content that comes from `--from <path>` or from a pipe on
 standard input, and it fires before any byte reaches the file.
 
 Content is what decides, not the file name: a `.txt` holding binary bytes is
-refused, while a `.png` holding plain text is still editable. Latin-1 and GBK
-text stays editable, because it carries neither a NUL byte nor an invalid UTF-8
-sequence. Use `put` to replace a binary payload and `get` to read one; reading
-with `file read`, `file size`, or `file exists` is unchanged.
+refused, while a `.png` holding plain text is still editable. The predicate is
+a NUL byte or a sequence that is not valid UTF-8, the same rule the binary
+stdout guard uses, so non-UTF-8 text such as Latin-1 or GBK is refused as well.
+Use `put` to replace a binary payload and `get` to read one; reading with
+`file read`, `file size`, or `file exists` is unchanged.
 
 ### Object scoping
 

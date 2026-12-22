@@ -942,10 +942,14 @@ destination:
   temporary file is removed when the command ends.
 
 Recognition is by content rather than by name, so a `.txt` holding binary bytes
-is refused and a `.png` holding plain text stays editable. Latin-1 and GBK text
-is accepted because it carries neither a NUL byte nor an invalid UTF-8 sequence,
-matching the decoding rules of `file read`. A rune cut by a chunk boundary is
-carried to the next chunk so a text stream is not misreported as binary.
+is refused and a `.png` holding plain text stays editable. The predicate is the
+same one the stdout guard uses: a NUL byte or a sequence that is not valid UTF-8
+refuses the command. Non-UTF-8 text such as Latin-1 or GBK is therefore refused
+as well; a charset heuristic would have to be introduced to accept it, and
+chardet confidence does not separate it from NUL-free binary data. A rune cut by
+a chunk boundary is carried to the next chunk so a text stream is not misreported
+as binary. This narrowing applies to the edit commands only: `file read` keeps
+its chardet-based decoding, so a Latin-1 file can be read but not edited.
 
 The check lives in `pkg/filetool`, the shared file layer, so the local store and
 the remote server enforce it identically and no HTTP API changes. The
