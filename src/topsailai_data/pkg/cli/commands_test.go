@@ -1469,7 +1469,7 @@ func TestHelpDocumentsEnvPrecedence(t *testing.T) {
 func TestCommandHelpDocumentsTargetFlag(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 
-	for _, name := range []string{"list", "create", "show", "get", "put", "gc", "file"} {
+	for _, name := range []string{"list", "create", "show", "get", "put", "gc", "file", "search-content"} {
 		out := captureStdout(t, func() {
 			if err := Run(ctx, mgr, []string{name, "-h"}); err != nil {
 				t.Fatalf("%s -h: %v", name, err)

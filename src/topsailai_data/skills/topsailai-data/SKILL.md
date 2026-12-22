@@ -508,6 +508,7 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `update` | `update <id> [--description <text>]` | Update an active object's metadata. Currently supports updating the description. Pass an empty value (`--description ""`) to clear the description. |
 | `list` | `list [--tag t1,t2] [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | List active objects, optionally filtered by tag, paginated, and sorted by the time prefix of the object path. Default format is YAML; use `json` for machine-readable output. Default sort is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
 | `search` | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | Search objects by name, tag, or classify path. Use `\|` in `<query>` for OR logic (e.g. `foo\|bar`). Spaces, tabs, and backslash escapes are not supported. Results are sorted by the time prefix of the object path; default is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
+| `search-content` | `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml\|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files ending in `.md` at any depth are opened. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output lists `{object, file, matches}` for files with at least one match, using the `read-context` line syntax (`{n}:line`, `{n}-line`). An invalid pattern or unknown object id is an error; no match prints `[]`. Unindexed: every run scans the named objects' Markdown files. |
 | `tag` | `tag add <id> <tag>` or `tag remove <id> <tag>` | Add or remove an object-specific tag. |
 | `move` | `move <id> <new-classify...>` | Move an active object to a different classify path. The ID and name stay the same. |
 | `delete` | `delete <id>` | Soft-delete an active object. Marks the object as `deleted` but preserves actual data so it can be recovered. Finalization removes actual data and transitions the object to `ceased`. |
@@ -677,6 +678,26 @@ error: search: search query cannot contain spaces or tabs
 - `search` performs a case-insensitive substring match against object names, tags, and classify paths.
 - Use `|` to separate multiple terms. An object matches if any term matches (OR logic). Example: `search 'foo|bar'` matches objects whose name, tags, or classify path contain `foo` or `bar`.
 - Spaces, tabs, and backslash escapes are not supported in search queries. To match multi-word tags, search for one word at a time.
+
+#### Search inside Markdown content
+
+`search` never reads payload content. To match text inside the Markdown files of
+one or more objects, use `search-content`:
+
+```
+bin/topsailai-data search-content quick --object one,two
+bin/topsailai-data search-content 'alpha|beta' --object one --context 1 --format json
+```
+
+- Only payload files whose name ends with `.md`, at any depth, are opened.
+- The pattern is a regular expression matched line by line, case-insensitive
+  unless `--case-sensitive` is given.
+- Every result entry names the object and the file, and keeps the
+  `file read-context` line syntax: `{n}:line` for a match, `{n}-line` for a
+  context line.
+- An invalid pattern or an unknown object id is an error, not an empty result;
+  a search that matches nothing prints `[]`.
+- Each run scans the named objects' Markdown files; there is no index.
 
 #### Sorting results
 
@@ -2418,7 +2439,10 @@ notes:
 There is no recursive walk and no search-by-name command in the `file` group.
 Recursive discovery with object-boundary detection belongs to `list` and
 `search` in the object store, which scan the whole store rather than one
-object.
+object. Content matching across one or more objects is the top-level
+`search-content`, which opens only the `.md` payload files of the named objects
+and reuses the `read-context` line matcher; the `file` group still searches one
+file of one object.
 
 ### Folders and the AGENTS.md marker
 

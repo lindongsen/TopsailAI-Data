@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"regexp"
-	"sort"
 	"strings"
 
 	"golang.org/x/text/encoding/unicode"
@@ -249,82 +247,16 @@ func ReadFileWithContext(path string, opts ReadFileWithContextOptions) (string, 
 	if path == "" {
 		return "", invalidParameter("file_path", path, "must be a non-empty string")
 	}
-
-	expression := opts.Pattern
-	if !opts.CaseSensitive {
-		expression = "(?i)" + expression
-	}
-	regex, err := regexp.Compile(expression)
-	if err != nil {
-		return "", invalidParameter("pattern", opts.Pattern, fmt.Sprintf("invalid regular expression: %v", err))
-	}
-
-	contextNum := opts.ContextNum
-	if contextNum < 0 {
-		contextNum = 0
-	}
-
-	reader, err := openLineReader(path, opts.FS)
+	regex, err := compileSearchPattern(opts.Pattern, opts.CaseSensitive)
 	if err != nil {
 		return "", err
 	}
-	defer reader.Close()
-
-	matches := make(map[int]string)
-	var window []int
-	windowLines := make(map[int]string)
-	postRemaining := 0
-	lineNum := 0
-
-	for {
-		line, ok, err := reader.next()
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			break
-		}
-		lineNum++
-
-		if regex.MatchString(line) {
-			for _, ln := range window {
-				matches[ln] = fmt.Sprintf("%d-%s", ln, windowLines[ln])
-			}
-			matches[lineNum] = fmt.Sprintf("%d:%s", lineNum, line)
-			postRemaining = contextNum
-			window = window[:0]
-			windowLines = make(map[int]string)
-			continue
-		}
-
-		if postRemaining > 0 {
-			matches[lineNum] = fmt.Sprintf("%d-%s", lineNum, line)
-			postRemaining--
-		}
-
-		if contextNum > 0 {
-			window = append(window, lineNum)
-			windowLines[lineNum] = line
-			if len(window) > contextNum {
-				delete(windowLines, window[0])
-				window = window[1:]
-			}
-		}
+	lines, err := scanLinesWithContext(path, regex, opts.ContextNum, opts.FS)
+	if err != nil {
+		return "", err
 	}
-
-	if len(matches) == 0 {
+	if len(lines) == 0 {
 		return "", nil
 	}
-
-	numbers := make([]int, 0, len(matches))
-	for number := range matches {
-		numbers = append(numbers, number)
-	}
-	sort.Ints(numbers)
-
-	output := make([]string, 0, len(numbers))
-	for _, number := range numbers {
-		output = append(output, matches[number])
-	}
-	return strings.Join(output, "\n"), nil
+	return strings.Join(lines, "\n"), nil
 }

@@ -83,6 +83,7 @@ requests extended it:
 | PRD-M04 | Encrypted payload files: `encrypt` and `decrypt` for one standalone `.enc` file, local or inside an object | Delivered (see `docs/DESIGN.md`) | `pkg/encfile`, `pkg/cli` |
 | PRD-M05 | Binary output safety: `get`, `get-archive` and `decrypt` write text to stdout and require `--out` for binary content | Delivered (see `docs/DESIGN.md`) | `pkg/cli` |
 | PRD-M06 | Binary content safety for the `file` command group: text edit commands refuse binary targets and binary replacement content | Approved | `pkg/filetool` |
+| PRD-M07 | Content search across several objects: `search-content` matches a pattern line by line in the Markdown files of named objects | Approved | `pkg/filetool`, `pkg/cli` |
 
 A volume absent from this index does not exist.
 
@@ -227,6 +228,53 @@ A volume absent from this index does not exist.
 - No change to `put`, `put-archive`, `get`, or `get-archive`; binary payloads
   keep travelling through those commands unchanged.
 - No change to the HTTP API; the refusal is a CLI-side command behaviour.
+
+## PRD-M07: Content search across several objects
+
+### User-visible requirement
+
+- A user can search the text inside the Markdown files of several named objects
+  with one command: `search-content <pattern> --object <id>[,<id>...]`.
+- `--object` names one or more objects; it may be repeated, and duplicates name
+  the object once. A missing or empty value is refused.
+- Only payload files whose name ends with `.md` are searched, at every depth of
+  the object payload, including the mandatory `<id>.md`; files with any other
+  extension are never opened.
+- Matching is the same as `file read-context`: `<pattern>` is a regular
+  expression matched line by line, case-insensitive by default, and
+  `--case-sensitive` turns case sensitivity on. `--context n` adds surrounding
+  lines the same way, defaulting to no context.
+- Every result names the object and the file, and carries the matching lines
+  with their 1-based line numbers; output is YAML by default and JSON with
+  `--format json`. No match prints an empty list and succeeds.
+- A command that cannot run says why and changes nothing: an invalid pattern is
+  refused before any object is read, and an unknown or inactive object id is
+  refused before any file is scanned, so a typo never reads as "no match".
+- The command behaves identically against the local store and the remote
+  server.
+
+### Acceptance criteria
+
+- One invocation returns hits from every named object, and from a file nested
+  in a subfolder as well as from the object's own Markdown.
+- A file that is not Markdown, a `.enc` payload, and a binary file are never
+  opened; only `.md` files are searched.
+- Case-insensitive by default, case-sensitive with `--case-sensitive`; a
+  pattern that is an invalid regular expression is refused with the pattern
+  named and the command exits non-zero.
+- `--context n` reproduces the read-context line format: `{n}:` for a matching
+  line, `{n}-` for a context line, ordered by line number.
+- A pattern with no match prints an empty list and exits 0; an unknown object
+  id fails with an error naming the object.
+- Malformed `--format` and a missing `--object` are refused with a clear error.
+
+### Non-goals
+
+- No index and no ranking; every run scans the payloads of the named objects.
+- No search of object metadata, description, or tags; that remains `search`.
+- No recursive search over every object in the store; the caller names the
+  objects.
+- No search of binary or encrypted payloads, and no change to the HTTP API.
 
 ## Priority
 

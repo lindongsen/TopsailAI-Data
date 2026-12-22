@@ -310,6 +310,7 @@ The CLI is named `topsailai-data`. Commands include:
 | `delete <id>` | Soft-delete an active object. Marks the object as `deleted` but preserves actual data so it can be recovered. |
 | `list [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | List active objects, optionally paginated. The default output format is YAML; use `--format json` for machine-readable JSON. |
 | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | Search objects by name, tag, or classify path. Use `|` in `<query>` for OR logic (e.g. `foo|bar`). Spaces, tabs, and backslash escapes are not supported. The default output format is YAML; use `--format json` for machine-readable JSON. |
+| `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files whose name ends with `.md` (at any depth) are opened; other extensions are never read. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output is a list of `{object, file, matches}` entries for the files with at least one match, where each match line keeps the `read-context` syntax (`{n}:line`, `{n}-line`). An invalid pattern or an unknown object id is an error, never an empty result. No match prints `[]`. Every run scans the named objects' Markdown files; there is no index. |
 | `tag add <id> <tag>` | Add a tag to an object. |
 | `tag remove <id> <tag>` | Remove a tag from an object. |
 | `get <id> <object-file> [--out <local-path\|->]` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination. Text content goes to stdout unless `--out` names a local file; `--out -` explicitly selects stdout. Binary content requires `--out` and is refused on the stdout path. A local output is written through a temporary file and published by rename, so a failure leaves an existing destination untouched. |
@@ -823,7 +824,10 @@ reports a byte count, and `read` returns content.
 There is no recursive walk and no search-by-name command in the `file` group.
 Recursive discovery with object-boundary detection belongs to `list` and
 `search` in the object store, which scan the whole store rather than one
-object.
+object. Content matching across one or more objects is the top-level
+`search-content`, which opens only the `.md` payload files of the named objects
+and reuses the `read-context` line matcher; the `file` group still searches one
+file of one object.
 
 ### 20.8 Testing
 
