@@ -1063,7 +1063,7 @@ func TestCleanupStaleWriteTempsRemovesOnlyExpiredReservedFiles(t *testing.T) {
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := cleanupStaleWriteTemps(dir, time.Now()); err != nil {
+	if err := cleanupStaleWriteTemps(dir, dir, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
@@ -1150,7 +1150,7 @@ func TestCleanupStaleWriteTempsRecursiveRemovesRootAndNestedFiles(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if err := cleanupStaleWriteTempsRecursive(root, time.Now()); err != nil {
+	if err := cleanupStaleWriteTempsRecursive(root, root, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{staleRoot, staleNested} {

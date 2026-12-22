@@ -22,12 +22,12 @@ func (l StoreLayout) ResolveObjectRef(ref string) (string, error) {
 		return "", err
 	}
 	current := l.ObjectRoot()
-	if err := checkPayloadDirectory(current); err != nil {
+	if err := checkPayloadDirectory(current, "object"); err != nil {
 		return "", err
 	}
-	for _, part := range parts {
+	for i, part := range parts {
 		current = filepath.Join(current, part)
-		if err := checkPayloadDirectory(current); err != nil {
+		if err := checkPayloadDirectory(current, strings.Join(parts[:i+1], "/")); err != nil {
 			return "", err
 		}
 	}
@@ -35,16 +35,17 @@ func (l StoreLayout) ResolveObjectRef(ref string) (string, error) {
 }
 
 // checkPayloadDirectory accepts missing directories but rejects unsafe existing nodes.
-func checkPayloadDirectory(path string) error {
+// name is the store-relative display name, so the message never exposes the host path.
+func checkPayloadDirectory(path, name string) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect payload path %q: %w", path, err)
+		return fmt.Errorf("inspect payload path %q: %w", name, relativePathError(err, name))
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("payload path %q is not a directory: %w", path, apperrors.ErrInvalidPath)
+		return fmt.Errorf("payload path %q is not a directory: %w", name, apperrors.ErrInvalidPath)
 	}
 	return nil
 }
@@ -88,7 +89,7 @@ func resolvePayloadFile(dir, filename string) (string, error) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("inspect payload entry %q: %w", relative, err)
+			return "", fmt.Errorf("inspect payload entry %q: %w", relative, relativePathError(err, relative))
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("payload alias %q: %w", relative, apperrors.ErrInvalidPath)

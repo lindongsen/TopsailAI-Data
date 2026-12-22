@@ -23,12 +23,12 @@ func (l StoreLayout) ResolveObjectMetaPath(id models.ObjectID) (string, error) {
 		return "", fmt.Errorf("relative metadata directory: %w", err)
 	}
 	current := l.MetaRoot()
-	if err := checkMetadataDirectory(current); err != nil {
+	if err := checkMetadataDirectory(current, displayPath(l.storeRoot, current)); err != nil {
 		return "", err
 	}
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
 		current = filepath.Join(current, part)
-		if err := checkMetadataDirectory(current); err != nil {
+		if err := checkMetadataDirectory(current, displayPath(l.storeRoot, current)); err != nil {
 			return "", err
 		}
 	}
@@ -36,16 +36,17 @@ func (l StoreLayout) ResolveObjectMetaPath(id models.ObjectID) (string, error) {
 }
 
 // checkMetadataDirectory accepts absent paths and rejects symlinks or other nodes.
-func checkMetadataDirectory(path string) error {
+// name is the store-relative display name, so the message never exposes the host path.
+func checkMetadataDirectory(path, name string) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect metadata directory %q: %w", path, err)
+		return fmt.Errorf("inspect metadata directory %q: %w", name, relativePathError(err, name))
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("metadata path %q is not a directory: %w", path, apperrors.ErrInvalidPath)
+		return fmt.Errorf("metadata path %q is not a directory: %w", name, apperrors.ErrInvalidPath)
 	}
 	return nil
 }

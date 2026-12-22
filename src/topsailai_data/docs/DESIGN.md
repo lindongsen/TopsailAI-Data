@@ -438,6 +438,7 @@ Errors are wrapped with context using `fmt.Errorf("...: %w", err)` so callers ca
 - Moving an object updates its `Path` but preserves its `ID` and `Name`.
 - The `show` command resolves an object through its metadata record and therefore works for any status. Actual data content and folder structure are displayed only when the object's status is `active`; for `deleted` and `ceased` objects only metadata is shown.
 - In the local adapter, two objects cannot share the same name at different paths.
+- Adapter errors name store-relative paths (for example `2026/1222/0346/notes/a.md`), never the absolute host store path, so a failure message cannot disclose the deployment layout.
 
 ## 10. Database Metadata Adapter Design
 

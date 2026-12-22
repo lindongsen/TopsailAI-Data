@@ -379,6 +379,9 @@ func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(remaining, 1, 1); err != nil {
 		return fmt.Errorf("file write: %w", err)
 	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
+		return fmt.Errorf("file write: %w", err)
+	}
 
 	// A whole-file replacement needs no existing content, so a streamed source
 	// can be copied directly instead of being buffered in memory. A seek or an
@@ -445,6 +448,9 @@ func runFileAppend(ctx context.Context, b backend.Backend, args []string) error 
 	}
 	remaining := fs.Args()
 	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file append: %w", err)
+	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
 		return fmt.Errorf("file append: %w", err)
 	}
 
@@ -625,6 +631,9 @@ func runFileOverwriteLines(ctx context.Context, b backend.Backend, args []string
 	if err := requireArgs(remaining, 2, 2); err != nil {
 		return fmt.Errorf("file overwrite-lines: %w", err)
 	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
+		return fmt.Errorf("file overwrite-lines: %w", err)
+	}
 
 	startNum, err := parseIntArg(remaining[1], "start_num")
 	if err != nil {
@@ -669,6 +678,9 @@ func runFileInsert(ctx context.Context, b backend.Backend, args []string) error 
 	}
 	remaining := fs.Args()
 	if err := requireArgs(remaining, 2, 2); err != nil {
+		return fmt.Errorf("file insert: %w", err)
+	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
 		return fmt.Errorf("file insert: %w", err)
 	}
 

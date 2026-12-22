@@ -43,6 +43,9 @@ func runCreate(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(remaining, 1, 1); err != nil {
 		return fmt.Errorf("create: %w", err)
 	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
+		return fmt.Errorf("create: %w", err)
+	}
 
 	name := remaining[0]
 	opts := manager.CreateObjectOptions{
@@ -680,6 +683,9 @@ func runRecover(ctx context.Context, b backend.Backend, args []string) error {
 	if err := requireArgs(fs.Args(), 1, 1); err != nil {
 		return fmt.Errorf("recover: %w", err)
 	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
+		return fmt.Errorf("recover: %w", err)
+	}
 	id := models.ObjectID(fs.Args()[0])
 
 	var r io.Reader
@@ -1037,6 +1043,9 @@ func runPut(ctx context.Context, b backend.Backend, args []string) error {
 		return err
 	}
 	if err := requireArgs(fs.Args(), 2, 2); err != nil {
+		return fmt.Errorf("put: %w", err)
+	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
 		return fmt.Errorf("put: %w", err)
 	}
 	id := models.ObjectID(fs.Args()[0])

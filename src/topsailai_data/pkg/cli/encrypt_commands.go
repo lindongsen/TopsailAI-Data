@@ -124,6 +124,9 @@ func runEncrypt(ctx context.Context, b backend.Backend, args []string) error {
 	if err := rejectEmptyObjectFlag(fs, *objectID); err != nil {
 		return fmt.Errorf("encrypt: %w", err)
 	}
+	if err := rejectEmptyFromFlag(fs, *from); err != nil {
+		return fmt.Errorf("encrypt: %w", err)
+	}
 
 	if *from != "" && fs.Changed("text") {
 		return fmt.Errorf("encrypt: %w: use either --from or --text, not both", apperrors.ErrInvalidArgument)
@@ -194,6 +197,16 @@ func rejectEmptyObjectFlag(fs *pflag.FlagSet, objectID string) error {
 func rejectEmptyOutFlag(fs *pflag.FlagSet, out string) error {
 	if fs.Changed("out") && out == "" {
 		return fmt.Errorf("%w: --out requires a path (use - for stdout)", apperrors.ErrInvalidArgument)
+	}
+	return nil
+}
+
+// rejectEmptyFromFlag refuses --from with an empty value, so an empty shell
+// variable never falls through to the stdin default and silently reads a
+// different source than the caller meant. Use --from - to request stdin.
+func rejectEmptyFromFlag(fs *pflag.FlagSet, from string) error {
+	if fs.Changed("from") && from == "" {
+		return fmt.Errorf("%w: --from requires a path (use - for stdin)", apperrors.ErrInvalidArgument)
 	}
 	return nil
 }
@@ -377,6 +390,9 @@ func runDecrypt(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("decrypt: %w", err)
 	}
 	source := remaining[0]
+	if source == "" {
+		return fmt.Errorf("decrypt: %w: empty input path", apperrors.ErrInvalidArgument)
+	}
 	if err := rejectEmptyKeyFileFlag(fs, *keyFile); err != nil {
 		return fmt.Errorf("decrypt: %w", err)
 	}

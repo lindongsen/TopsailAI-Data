@@ -34,16 +34,16 @@ func (l StoreLayout) Init() error {
 		return fmt.Errorf("uninitialized layout: %w", apperrors.ErrInvalidPath)
 	}
 	if err := os.MkdirAll(l.storeRoot, 0o755); err != nil {
-		return fmt.Errorf("create store root: %w", err)
+		return fmt.Errorf("create store root: %w", relativePathError(err, "."))
 	}
-	if err := requireLayoutDirectory(l.storeRoot); err != nil {
+	if err := requireLayoutDirectory(l.storeRoot, "."); err != nil {
 		return err
 	}
 	markerPath := filepath.Join(l.storeRoot, layoutMarkerName)
 	if _, err := os.Lstat(markerPath); err == nil {
 		return l.validateExistingLayout()
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("inspect layout marker: %w", err)
+		return fmt.Errorf("inspect layout marker: %w", relativePathError(err, layoutMarkerName))
 	}
 	return l.createLayout()
 }
@@ -90,16 +90,17 @@ func (l StoreLayout) checkExistingLayout() (bool, error) {
 	}
 	missing := false
 	for _, path := range []string{l.ObjectRoot(), l.MetaRoot()} {
+		display := displayPath(l.storeRoot, path)
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			missing = true
 			continue
 		}
 		if err != nil {
-			return false, fmt.Errorf("inspect layout directory %q: %w", path, err)
+			return false, fmt.Errorf("inspect layout directory %q: %w", display, relativePathError(err, display))
 		}
 		if !info.IsDir() {
-			return false, fmt.Errorf("layout root %q is not a directory: %w", path, apperrors.ErrInvalidPath)
+			return false, fmt.Errorf("layout root %q is not a directory: %w", display, apperrors.ErrInvalidPath)
 		}
 	}
 	return missing, nil
@@ -121,10 +122,11 @@ func (l StoreLayout) repairLayoutRoots() error {
 // ensureLayoutRoots creates and validates the object and metadata tree roots.
 func (l StoreLayout) ensureLayoutRoots() error {
 	for _, path := range []string{l.ObjectRoot(), l.MetaRoot()} {
+		display := displayPath(l.storeRoot, path)
 		if err := os.Mkdir(path, 0o755); err != nil && !os.IsExist(err) {
-			return fmt.Errorf("create layout tree %q: %w", path, err)
+			return fmt.Errorf("create layout tree %q: %w", display, relativePathError(err, display))
 		}
-		if err := requireLayoutDirectory(path); err != nil {
+		if err := requireLayoutDirectory(path, display); err != nil {
 			return err
 		}
 	}
@@ -132,13 +134,14 @@ func (l StoreLayout) ensureLayoutRoots() error {
 }
 
 // requireLayoutDirectory rejects symlinks and other non-directory tree roots.
-func requireLayoutDirectory(path string) error {
+// name is the store-relative display name, so the message never exposes the host path.
+func requireLayoutDirectory(path, name string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return fmt.Errorf("inspect layout directory %q: %w", path, err)
+		return fmt.Errorf("inspect layout directory %q: %w", name, relativePathError(err, name))
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("layout root %q is not a directory: %w", path, apperrors.ErrInvalidPath)
+		return fmt.Errorf("layout root %q is not a directory: %w", name, apperrors.ErrInvalidPath)
 	}
 	return nil
 }
@@ -154,7 +157,7 @@ func (l StoreLayout) prepareLayoutMarker() error {
 		return validateLayoutMarker(path)
 	}
 	if !os.IsNotExist(err) {
-		return fmt.Errorf("inspect layout marker: %w", err)
+		return fmt.Errorf("inspect layout marker: %w", relativePathError(err, layoutMarkerName))
 	}
 	if err := l.requireFreshLayoutRoot(); err != nil {
 		return err
@@ -171,7 +174,7 @@ func (l StoreLayout) prepareLayoutMarker() error {
 func publishLayoutMarker(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".layout-marker-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temporary layout marker: %w", err)
+		return fmt.Errorf("create temporary layout marker: %w", relativePathError(err, layoutMarkerName))
 	}
 	defer func() {
 		_ = f.Close()
@@ -191,7 +194,7 @@ func publishLayoutMarker(path string, data []byte) error {
 		return fmt.Errorf("close layout marker: %w", err)
 	}
 	if err := os.Rename(f.Name(), path); err != nil {
-		return fmt.Errorf("publish layout marker: %w", err)
+		return fmt.Errorf("publish layout marker: %w", relativePathError(err, layoutMarkerName))
 	}
 	return nil
 }
@@ -200,12 +203,12 @@ func publishLayoutMarker(path string, data []byte) error {
 func (l StoreLayout) requireFreshLayoutRoot() error {
 	f, err := os.Open(l.storeRoot)
 	if err != nil {
-		return fmt.Errorf("open fresh store root: %w", err)
+		return fmt.Errorf("open fresh store root: %w", relativePathError(err, "."))
 	}
 	defer f.Close()
 	entries, err := f.Readdirnames(2)
 	if err != nil && err != io.EOF {
-		return fmt.Errorf("read fresh store root: %w", err)
+		return fmt.Errorf("read fresh store root: %w", relativePathError(err, "."))
 	}
 	for _, name := range entries {
 		if name != ".topsailai-data-namespace.lock" {
@@ -219,12 +222,12 @@ func (l StoreLayout) requireFreshLayoutRoot() error {
 func validateLayoutMarker(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open layout marker: %w", err)
+		return fmt.Errorf("open layout marker: %w", relativePathError(err, layoutMarkerName))
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil {
-		return fmt.Errorf("read layout marker: %w", err)
+		return fmt.Errorf("read layout marker: %w", relativePathError(err, layoutMarkerName))
 	}
 	var marker layoutMarker
 	if len(data) > 4096 || json.Unmarshal(data, &marker) != nil {

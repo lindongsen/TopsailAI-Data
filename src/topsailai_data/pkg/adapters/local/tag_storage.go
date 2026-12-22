@@ -36,10 +36,17 @@ func validateStoredTag(tag string) error {
 	return nil
 }
 
+// tagsDisplay names the tags file of a metadata directory without exposing
+// the host layout.
+func tagsDisplay(metaDir string) string {
+	return filepath.Base(metaDir) + "/tags"
+}
+
 // readObjectTags reads only this object's metadata tags, without inheritance.
 func readObjectTags(metaDir string) ([]string, error) {
 	path := filepath.Join(metaDir, "tags")
-	if err := checkObjectTagsFile(path); err != nil {
+	display := tagsDisplay(metaDir)
+	if err := checkObjectTagsFile(path, display); err != nil {
 		return nil, err
 	}
 	f, err := os.Open(path)
@@ -47,7 +54,7 @@ func readObjectTags(metaDir string) ([]string, error) {
 		return []string{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open object tags %q: %w", path, err)
+		return nil, fmt.Errorf("open object tags %q: %w", display, relativePathError(err, display))
 	}
 	defer f.Close()
 	scanner := bufio.NewScanner(f)
@@ -59,12 +66,12 @@ func readObjectTags(metaDir string) ([]string, error) {
 			continue
 		}
 		if err := validateStoredTag(tag); err != nil {
-			return nil, fmt.Errorf("object tags %q line %d: %w", path, line, err)
+			return nil, fmt.Errorf("object tags %q line %d: %w", display, line, err)
 		}
 		tags = append(tags, tag)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read object tags %q: %w", path, err)
+		return nil, fmt.Errorf("read object tags %q: %w", display, err)
 	}
 	return MergeTags(nil, tags), nil
 }
@@ -72,12 +79,13 @@ func readObjectTags(metaDir string) ([]string, error) {
 // writeObjectTags replaces validated tags atomically; callers hold the object lock.
 // The metadata directory must already exist. Empty sets retain an empty tags file.
 func writeObjectTags(metaDir string, tags []string) error {
+	display := tagsDisplay(metaDir)
 	for _, tag := range tags {
 		if err := validateStoredTag(tag); err != nil {
-			return fmt.Errorf("write object tags in %q: %w", metaDir, err)
+			return fmt.Errorf("write object tags in %q: %w", display, err)
 		}
 	}
-	if err := checkObjectTagsFile(filepath.Join(metaDir, "tags")); err != nil {
+	if err := checkObjectTagsFile(filepath.Join(metaDir, "tags"), display); err != nil {
 		return err
 	}
 	content := strings.Join(MergeTags(nil, tags), "\n")
@@ -86,7 +94,7 @@ func writeObjectTags(metaDir string, tags []string) error {
 	}
 	f, err := os.CreateTemp(metaDir, ".tags-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temporary tags in %q: %w", metaDir, err)
+		return fmt.Errorf("create temporary tags in %q: %w", display, relativePathError(err, display))
 	}
 	defer func() {
 		_ = f.Close()
@@ -106,22 +114,24 @@ func writeObjectTags(metaDir string, tags []string) error {
 		return fmt.Errorf("close temporary tags: %w", err)
 	}
 	if err := os.Rename(f.Name(), filepath.Join(metaDir, "tags")); err != nil {
-		return fmt.Errorf("replace object tags: %w", err)
+		return fmt.Errorf("replace object tags: %w", relativePathError(err, display))
 	}
 	return nil
 }
 
 // checkObjectTagsFile rejects unsafe leaves without changing missing-file semantics.
-func checkObjectTagsFile(path string) error {
+// display is the store-relative name of the tags file, so a message never exposes
+// the host layout.
+func checkObjectTagsFile(path, display string) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect object tags %q: %w", path, err)
+		return fmt.Errorf("inspect object tags %q: %w", display, relativePathError(err, display))
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("object tags %q must be regular: %w", path, apperrors.ErrCorruptedMetadata)
+		return fmt.Errorf("object tags %q must be regular: %w", display, apperrors.ErrCorruptedMetadata)
 	}
 	return nil
 }

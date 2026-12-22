@@ -21,7 +21,7 @@ func TestLayoutInitFreshAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{layout.ObjectRoot(), layout.MetaRoot()} {
-		if err := requireLayoutDirectory(path); err != nil {
+		if err := requireLayoutDirectory(path, filepath.Base(path)); err != nil {
 			t.Fatal(err)
 		}
 	}

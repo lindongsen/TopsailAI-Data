@@ -62,7 +62,8 @@ func (l StoreLayout) AcquireMetadataLockUnderNamespace(id models.ObjectID, exclu
 		return nil, err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("create metadata lock directory: %w", err)
+		display := displayPath(l.storeRoot, dir)
+		return nil, fmt.Errorf("create metadata lock directory %q: %w", display, relativePathError(err, display))
 	}
 	path := filepath.Join(dir, "lock")
 	if info, err := os.Lstat(path); err == nil {
@@ -70,11 +71,13 @@ func (l StoreLayout) AcquireMetadataLockUnderNamespace(id models.ObjectID, exclu
 			return nil, fmt.Errorf("metadata lock must be a regular file: %w", apperrors.ErrInvalidPath)
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("inspect metadata lock: %w", err)
+		display := displayPath(l.storeRoot, path)
+		return nil, fmt.Errorf("inspect metadata lock %q: %w", display, relativePathError(err, display))
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("open metadata lock: %w", err)
+		display := displayPath(l.storeRoot, path)
+		return nil, fmt.Errorf("open metadata lock %q: %w", display, relativePathError(err, display))
 	}
 	if err := flockAcquire(f, exclusive); err != nil {
 		return nil, errors.Join(fmt.Errorf("acquire metadata lock: %w", err), f.Close())

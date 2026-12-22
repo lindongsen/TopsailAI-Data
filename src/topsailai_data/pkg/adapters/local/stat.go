@@ -27,7 +27,7 @@ func RemoveStatFile(objectDir string) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("remove object stat %q: %w", path, err)
+		return fmt.Errorf("remove object stat %q: %w", filepath.Base(path), relativePathError(err, filepath.Base(path)))
 	}
 	slog.Info("removed object stat file", "path", path)
 	return nil
@@ -42,7 +42,7 @@ func ReadStat(objectDir string) (*models.ObjectStat, error) {
 		if os.IsNotExist(err) {
 			return &models.ObjectStat{}, nil
 		}
-		return nil, fmt.Errorf("read object stat %q: %w", path, err)
+		return nil, fmt.Errorf("read object stat %q: %w", filepath.Base(path), relativePathError(err, filepath.Base(path)))
 	}
 
 	var stat models.ObjectStat
@@ -66,7 +66,7 @@ func WriteStat(objectDir string, stat *models.ObjectStat) error {
 
 	temporary, err := os.CreateTemp(objectDir, ".stat-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temporary object stat in %q: %w", objectDir, err)
+		return fmt.Errorf("create temporary object stat in %q: %w", filepath.Base(objectDir), relativePathError(err, filepath.Base(objectDir)))
 	}
 	temporaryPath := temporary.Name()
 	cleanup := func() {
@@ -98,7 +98,7 @@ func WriteStat(objectDir string, stat *models.ObjectStat) error {
 	}
 	if err := os.Rename(temporaryPath, StatFilePath(objectDir)); err != nil {
 		cleanup()
-		return fmt.Errorf("replace object stat: %w", err)
+		return fmt.Errorf("replace object stat: %w", relativePathError(err, filepath.Base(StatFilePath(objectDir))))
 	}
 	return nil
 }

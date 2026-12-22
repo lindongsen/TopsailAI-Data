@@ -54,23 +54,27 @@ func (s *Scanner) Scan(ctx context.Context) ([]ScannedObject, error) {
 
 		name := filepath.Base(path)
 		mdFile := filepath.Join(path, name+".md")
+		relPath, err := filepath.Rel(s.root, path)
+		display := displayPath(s.root, path)
+		if err != nil {
+			display = name
+		}
 		if _, statErr := os.Stat(mdFile); statErr != nil {
 			if os.IsNotExist(statErr) {
 				return nil
 			}
-			return fmt.Errorf("stat object marker %q: %w", mdFile, statErr)
+			return fmt.Errorf("stat object marker %q: %w", pathJoinSlash(display, name+".md"), sanitizePathError(s.root, statErr))
 		}
 
-		relPath, err := filepath.Rel(s.root, path)
 		if err != nil {
-			return fmt.Errorf("relate object path %q to root: %w", path, err)
+			return fmt.Errorf("relate object path %q to root: %w", display, err)
 		}
 
 		createdAt, err := createdAtFromObjectPath(relPath)
 		if err != nil {
 			info, infoErr := d.Info()
 			if infoErr != nil {
-				return fmt.Errorf("get info for %q: %w", path, infoErr)
+				return fmt.Errorf("get info for %q: %w", display, sanitizePathError(s.root, infoErr))
 			}
 			createdAt = info.ModTime()
 		}

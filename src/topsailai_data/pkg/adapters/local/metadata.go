@@ -80,10 +80,12 @@ func (a *MetadataAdapter) Create(ctx context.Context, obj *models.Object) error 
 	if _, err := os.Lstat(path); err == nil {
 		return fmt.Errorf("%w: %s", errors.ErrObjectExists, obj.ID)
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("inspect initial metadata: %w", err)
+		display := displayPath(a.root, path)
+		return fmt.Errorf("inspect initial metadata %q: %w", display, relativePathError(err, display))
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create metadata directory: %w", err)
+		display := displayPath(a.root, dir)
+		return fmt.Errorf("create metadata directory %q: %w", display, relativePathError(err, display))
 	}
 	if err := writeObjectTags(dir, obj.Tags); err != nil {
 		return err
@@ -223,7 +225,8 @@ func (a *MetadataAdapter) Purge(ctx context.Context, id models.ObjectID) error {
 		return fmt.Errorf("%w: object %s is %s, expected ceased", errors.ErrObjectNotActive, id, obj.Status)
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("purge metadata directory %q: %w", dir, err)
+		display := displayPath(a.root, dir)
+		return fmt.Errorf("purge metadata directory %q: %w", display, relativePathError(err, display))
 	}
 	slog.Info("purged object metadata directory", "id", id, "path", dir)
 	return nil

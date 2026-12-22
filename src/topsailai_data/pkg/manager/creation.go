@@ -54,11 +54,12 @@ func (m *Manager) publishCreatedObject(ctx context.Context, name, description st
 	}
 	defer releaseNamespaceLock(lock)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("create payload boundary directory: %w", err)
+		return nil, fmt.Errorf("create payload boundary directory %q: %w", ref, local.RelativePathError(err, ref))
 	}
 	marker, err := os.OpenFile(filepath.Join(dir, name+".md"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("reserve payload boundary: %w", err)
+		markerName := ref + "/" + name + ".md"
+		return nil, fmt.Errorf("reserve payload boundary %q: %w", markerName, local.RelativePathError(err, markerName))
 	}
 	if err := marker.Close(); err != nil {
 		return nil, fmt.Errorf("close payload boundary: %w", err)

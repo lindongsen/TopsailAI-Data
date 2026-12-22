@@ -126,6 +126,8 @@ A volume absent from this index does not exist.
   `--from -` or by omitting every input source; `--text ""` remains the explicit
   way to encrypt empty content.
 - Existing plaintext objects and files remain fully compatible.
+- An error message names the store-relative path, never the absolute host store
+  path, so a failure cannot disclose where the store lives.
 
 ### Non-goals
 

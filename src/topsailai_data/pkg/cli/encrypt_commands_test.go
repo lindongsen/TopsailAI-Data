@@ -1108,3 +1108,37 @@ func TestEncryptForceSpecialTargetRejected(t *testing.T) {
 		t.Fatalf("special target was replaced by a regular file")
 	}
 }
+
+// TestEncryptEmptyFromRejected verifies --from with an empty value is refused
+// instead of falling through to the stdin default and consuming another source.
+func TestEncryptEmptyFromRejected(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	out := filepath.Join(tmp, "a.enc")
+	err := Run(ctx, mgr, []string{"encrypt", out, "--from", ""})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "--from requires a path") {
+		t.Errorf("error = %v, want --from requires a path", err)
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Fatalf("encrypt wrote %s despite empty --from", out)
+	}
+}
+
+// TestDecryptEmptyInputRejected verifies an empty positional source is refused
+// with the invalid-argument message instead of a raw OS open error.
+func TestDecryptEmptyInputRejected(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+	withPassphrase(t, "passphrase")
+
+	err := Run(ctx, mgr, []string{"decrypt", ""})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "empty input path") {
+		t.Errorf("error = %v, want empty input path", err)
+	}
+}

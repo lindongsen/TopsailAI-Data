@@ -2323,3 +2323,32 @@ func TestGetWritesContentToStdoutOnly(t *testing.T) {
 		t.Fatalf("get created %d local entries, want none", len(entries))
 	}
 }
+
+// TestPutEmptyFromRejected verifies --from with an empty value is refused
+// instead of falling through to the stdin default.
+func TestPutEmptyFromRejected(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+	createTestObject(t, ctx, mgr, "empty-from-put")
+
+	err := Run(ctx, mgr, []string{"put", "empty-from-put", "a.txt", "--from", ""})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "--from requires a path") {
+		t.Errorf("error = %v, want --from requires a path", err)
+	}
+}
+
+// TestCreateEmptyFromRejected verifies --from with an empty value is refused
+// instead of reading redirected stdin as the object markdown.
+func TestCreateEmptyFromRejected(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+
+	err := Run(ctx, mgr, []string{"create", "emptyfrom", "--description", "d", "--from", ""})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "--from requires a path") {
+		t.Errorf("error = %v, want --from requires a path", err)
+	}
+}

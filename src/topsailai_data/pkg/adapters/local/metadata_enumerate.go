@@ -31,7 +31,8 @@ func (l StoreLayout) walkMetadataShards(ctx context.Context, dir string, shards 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := checkMetadataDirectory(dir); err != nil {
+	dirDisplay := displayPath(l.storeRoot, dir)
+	if err := checkMetadataDirectory(dir, dirDisplay); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(dir)
@@ -39,7 +40,7 @@ func (l StoreLayout) walkMetadataShards(ctx context.Context, dir string, shards 
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("enumerate metadata %q: %w", dir, err)
+		return fmt.Errorf("enumerate metadata %q: %w", dirDisplay, relativePathError(err, dirDisplay))
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -47,7 +48,7 @@ func (l StoreLayout) walkMetadataShards(ctx context.Context, dir string, shards 
 		}
 		name := entry.Name()
 		if err := validateMetadataShardEntry(entry, shards); err != nil {
-			return fmt.Errorf("metadata directory %q: %w", dir, err)
+			return fmt.Errorf("metadata directory %q: %w", dirDisplay, err)
 		}
 		path := filepath.Join(dir, name)
 		if len(shards) == 3 {
@@ -86,7 +87,8 @@ func (l StoreLayout) appendMetadataLeaf(ctx context.Context, dir string, objects
 		return err
 	}
 	path := filepath.Join(dir, "metadata.json")
-	if err := checkMetadataRecordFile(path); err != nil {
+	leafDisplay := metadataLeafDisplay(path)
+	if err := checkMetadataRecordFile(path, leafDisplay); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(path)
@@ -94,15 +96,15 @@ func (l StoreLayout) appendMetadataLeaf(ctx context.Context, dir string, objects
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read metadata leaf %q: %w", path, err)
+		return fmt.Errorf("read metadata leaf %q: %w", leafDisplay, relativePathError(err, leafDisplay))
 	}
 	obj, err := decodeMetadataRecord(data)
 	if err != nil {
-		return fmt.Errorf("decode metadata leaf %q: %w", path, err)
+		return fmt.Errorf("decode metadata leaf %q: %w", leafDisplay, err)
 	}
 	expected, err := l.ObjectMetaPath(obj.ID)
 	if err != nil || expected != dir {
-		return fmt.Errorf("metadata identity misplaced at %q: %w", dir, errors.Join(apperrors.ErrCorruptedMetadata, err))
+		return fmt.Errorf("metadata identity misplaced at %q: %w", displayPath(l.storeRoot, dir), errors.Join(apperrors.ErrCorruptedMetadata, err))
 	}
 	obj.Tags, err = readObjectTags(dir)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 // Lock represents an advisory lock held on an object folder.
 type Lock struct {
 	path string
+	name string
 	file *os.File
 }
 
@@ -23,14 +24,15 @@ type Lock struct {
 func AcquireLock(objectPath string, exclusive bool) (*Lock, error) {
 	name := filepath.Base(objectPath)
 	lockPath := filepath.Join(objectPath, name+".lock")
+	lockName := name + ".lock"
 
 	if err := os.MkdirAll(objectPath, 0o755); err != nil {
-		return nil, fmt.Errorf("create object directory for lock: %w", err)
+		return nil, fmt.Errorf("create object directory for lock %q: %w", name, relativePathError(err, name))
 	}
 
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("open lock file %q: %w", lockPath, err)
+		return nil, fmt.Errorf("open lock file %q: %w", lockName, relativePathError(err, lockName))
 	}
 
 	if err := flockAcquire(f, exclusive); err != nil {
@@ -38,11 +40,12 @@ func AcquireLock(objectPath string, exclusive bool) (*Lock, error) {
 		if err == errors.ErrObjectLocked {
 			return nil, err
 		}
-		return nil, fmt.Errorf("acquire lock on %q: %w", lockPath, err)
+		return nil, fmt.Errorf("acquire lock on %q: %w", lockName, err)
 	}
 
 	return &Lock{
 		path: lockPath,
+		name: lockName,
 		file: f,
 	}, nil
 }
@@ -64,13 +67,22 @@ func (l *Lock) Release() error {
 	}
 	if err := flockRelease(l.file); err != nil {
 		_ = l.file.Close()
-		return fmt.Errorf("release lock %q: %w", l.path, err)
+		return fmt.Errorf("release lock %q: %w", l.displayName(), err)
 	}
 	if err := l.file.Close(); err != nil {
-		return fmt.Errorf("close lock file %q: %w", l.path, err)
+		return fmt.Errorf("close lock file %q: %w", l.displayName(), err)
 	}
 	l.file = nil
 	return nil
+}
+
+// displayName returns the lock file name relative to its object folder, so an
+// error message never exposes the host layout.
+func (l *Lock) displayName() string {
+	if l.name != "" {
+		return l.name
+	}
+	return filepath.Base(l.path)
 }
 
 // Path returns the absolute path of the lock file.
