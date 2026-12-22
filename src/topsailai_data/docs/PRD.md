@@ -82,9 +82,9 @@ requests extended it:
 | PRD-M03 | Server admission (fail-closed token) and per-caller multi-space isolation | Approved, in progress | `pkg/server`, `pkg/backend`, `pkg/cli` |
 | PRD-M04 | Encrypted payload files: `encrypt` and `decrypt` for one standalone `.enc` file, local or inside an object | Delivered (see `docs/DESIGN.md`) | `pkg/encfile`, `pkg/cli` |
 | PRD-M05 | Binary output safety: `get`, `get-archive` and `decrypt` write text to stdout and require `--out` for binary content | Delivered (see `docs/DESIGN.md`) | `pkg/cli` |
+| PRD-M06 | Binary content safety for the `file` command group: text edit commands refuse binary targets and binary replacement content | Approved | `pkg/filetool` |
 
-A volume absent from this index does not exist. PRD-M05 is the volume this
-document's current work belongs to.
+A volume absent from this index does not exist.
 
 ## PRD-M04: Encrypted payload files
 
@@ -176,6 +176,54 @@ document's current work belongs to.
 - No change to the HTTP API; the server still returns raw file content.
 - No new output format or encoding option for `get`.
 - No change to the `file` command group's text decoding rules.
+
+## PRD-M06: Binary content safety for the file command group
+
+### User-visible requirement
+
+- A user can keep binary content inside an object after creating it: the `file`
+  commands are text commands, so an edit that would rewrite binary content as
+  text is refused with a clear error instead of corrupting the file.
+- The refusal names the offending file or the replacement content and points at
+  the commands that handle binary payloads, which are `put` to replace and `get`
+  to read.
+- A refused command changes nothing: the existing bytes stay exactly as they
+  were, and a refused write or append does not create the destination.
+- A binary file is recognized by its content, not its name or extension: a
+  `.txt` holding binary bytes is refused and a `.png` holding plain text is
+  still editable.
+- Latin-1 and GBK text stays editable. They are text payloads with no NUL byte
+  and no invalid UTF-8 sequence, so they are accepted, matching the decoding
+  rules the `file read` commands already use.
+- Reading a binary file is unchanged: `file read` still decodes text and marks
+  invalid bytes, `file size` and `file exists` still report facts about the
+  file, and `file read` stays the wrong choice for binary content, as the skill
+  document already states.
+
+### Acceptance criteria
+
+- `file write`, `file append`, `file overwrite-lines`, and `file insert` refuse a
+  binary target and leave the file byte-for-byte unchanged.
+- The same commands refuse binary replacement content, from `--content`, from
+  `--from <path>`, and from a pipe on standard input, before any byte reaches
+  the destination.
+- A streamed source that cannot seek (`--from -`, a pipe) is refused before the
+  destination is touched, so a refused append leaves the existing content
+  unchanged.
+- The error message names the file or the content and mentions `put` and `get`.
+- Text content, including a multi-byte rune split across a read chunk boundary,
+  and Latin-1 or GBK text are still written and edited normally.
+- The refusal works identically through the local store and the remote server,
+  because the check lives in the shared file layer, not in one storage
+  implementation.
+
+### Non-goals
+
+- No change to the text decoding rules of `file read`, `file read-lines`,
+  `file read-around`, or `file read-context`.
+- No change to `put`, `put-archive`, `get`, or `get-archive`; binary payloads
+  keep travelling through those commands unchanged.
+- No change to the HTTP API; the refusal is a CLI-side command behaviour.
 
 ## Priority
 

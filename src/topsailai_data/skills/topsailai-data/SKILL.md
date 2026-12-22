@@ -2215,6 +2215,35 @@ bin/topsailai-data put project--acme--billing notes/design.md --from ./design.md
 read` decodes text and truncates non-whitelisted extensions, so it is the wrong
 choice for images or archives.
 
+#### Binary files are refused by the file edit commands
+
+The four content-writing subcommands (`write`, `append`, `overwrite-lines`,
+`insert`) edit text only. They refuse a binary target and binary replacement
+content instead of rewriting a binary file as text:
+
+```
+bin/topsailai-data file write myobj photo.png --object myobj --content "hello"
+```
+
+```text
+error: file write: binary content: "photo.png" looks like binary data; the file commands edit text only, use put to replace it or get to read it
+```
+
+```text
+error: file write: binary content: content looks like binary data; the file commands edit text only
+```
+
+A refused command changes nothing: the existing bytes stay as they were, and a
+refused write or append does not create the destination. The same refusal
+applies to replacement content that comes from `--from <path>` or from a pipe on
+standard input, and it fires before any byte reaches the file.
+
+Content is what decides, not the file name: a `.txt` holding binary bytes is
+refused, while a `.png` holding plain text is still editable. Latin-1 and GBK
+text stays editable, because it carries neither a NUL byte nor an invalid UTF-8
+sequence. Use `put` to replace a binary payload and `get` to read one; reading
+with `file read`, `file size`, or `file exists` is unchanged.
+
 ### Object scoping
 
 `--object <id>` names the data object whose actual data the command operates
@@ -2273,6 +2302,8 @@ script can rely on the exit code.
 | `delete` on the boundary Markdown | `error: file delete: delete file: invalid argument: "<object>.md" marks the object boundary and cannot be deleted` |
 | `delete` on a folder | `error: file delete: delete file: invalid argument: "notes" is a folder, only files can be deleted` |
 | `delete` on the object root | `error: file delete: objectfs: cannot delete the object root` |
+| Edit a binary target | `error: file write: binary content: "photo.png" looks like binary data; the file commands edit text only, use put to replace it or get to read it` |
+| Binary replacement content | `error: file write: binary content: content looks like binary data; the file commands edit text only` |
 
 A missing folder is not a command-level error for `list-dirs`: the folder is
 reported with a single `Error: ...` entry and the command still exits `0`. An

@@ -17,6 +17,11 @@ var ErrInvalidParameter = errors.New("invalid parameter")
 // ErrInvalidRange reports a line range that cannot be applied to a file.
 var ErrInvalidRange = errors.New("invalid line range")
 
+// ErrBinaryContent reports an edit refused because the existing file or the
+// replacement content is binary data. The file command group edits text only,
+// so binary content is replaced through the get and put stream commands.
+var ErrBinaryContent = errors.New("binary content")
+
 // ErrFileNotFound reports a file that does not exist when an operation
 // requires an existing file.
 var ErrFileNotFound = errors.New("file not found")

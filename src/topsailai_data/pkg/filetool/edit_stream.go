@@ -163,16 +163,22 @@ func normalizeOverwriteContent(content string, selected []editLine, following []
 }
 
 // planOverwriteLines scans one file and returns a bounded range edit and diff.
+//
+// The scan doubles as the binary check: a file that is not text is refused
+// before any change is planned, so a text command cannot corrupt a binary file.
 func planOverwriteLines(current io.Reader, path string, opts OverwriteLinesOptions) (FileEdit, string, error) {
 	if opts.EndNum > 0 && opts.StartNum > opts.EndNum {
 		return FileEdit{}, "", fmt.Errorf("%w: start_num (%d) > end_num (%d)", ErrInvalidRange, opts.StartNum, opts.EndNum)
+	}
+	if err := ensureTextContent(opts.Content); err != nil {
+		return FileEdit{}, "", err
 	}
 	var previous, selected, following []editLine
 	endNum := opts.EndNum
 	if endNum == 0 {
 		endNum = opts.StartNum
 	}
-	lineCount, _, err := scanEditLines(current, func(line editLine) error {
+	lineCount, _, err := scanEditLines(wrapTextScanReader(current), func(line editLine) error {
 		switch {
 		case line.num < opts.StartNum:
 			previous = pushContext(previous, line)
@@ -184,7 +190,7 @@ func planOverwriteLines(current io.Reader, path string, opts OverwriteLinesOptio
 		return nil
 	})
 	if err != nil {
-		return FileEdit{}, "", err
+		return FileEdit{}, "", editScanError(path, err)
 	}
 	if len(selected) == 0 {
 		return FileEdit{}, "", fmt.Errorf("%w: start_num (%d) exceeds file length (%d lines)", ErrInvalidRange, opts.StartNum, lineCount)
@@ -201,7 +207,13 @@ func planOverwriteLines(current io.Reader, path string, opts OverwriteLinesOptio
 }
 
 // planInsertContent scans one file and returns a bounded insertion and diff.
+//
+// The scan doubles as the binary check: a file that is not text is refused
+// before any change is planned, so a text command cannot corrupt a binary file.
 func planInsertContent(current io.Reader, path string, opts InsertContentOptions) (FileEdit, string, bool, error) {
+	if err := ensureTextContent(opts.Content); err != nil {
+		return FileEdit{}, "", false, err
+	}
 	content := opts.Content
 	if content != "" && !hasLineEnding(content) {
 		content += "\n"
@@ -213,7 +225,7 @@ func planInsertContent(current io.Reader, path string, opts InsertContentOptions
 	var previous, following []editLine
 	triggered := false
 	var position int64
-	lineCount, fileSize, err := scanEditLines(current, func(line editLine) error {
+	lineCount, fileSize, err := scanEditLines(wrapTextScanReader(current), func(line editLine) error {
 		if !triggered && line.num-1 == desired {
 			triggered = true
 			position = line.start
@@ -230,7 +242,7 @@ func planInsertContent(current io.Reader, path string, opts InsertContentOptions
 		return nil
 	})
 	if err != nil {
-		return FileEdit{}, "", false, err
+		return FileEdit{}, "", false, editScanError(path, err)
 	}
 	if lineCount > 0 && opts.LineNum > lineCount {
 		return FileEdit{}, "", false, fmt.Errorf("%w: line_num (%d) exceeds file length (%d lines)", ErrInvalidRange, opts.LineNum, lineCount)

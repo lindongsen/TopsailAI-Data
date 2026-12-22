@@ -920,6 +920,41 @@ object folder. A folder that still holds another file is retained. The reserved
 validation, so a caller cannot remove a temporary file that a concurrent write
 may be publishing.
 
+### 20.11 Binary Content Refusal
+
+The `file` command group is a text tool. An edit that would rewrite binary
+content as text is refused with `ErrBinaryContent` instead of silently corrupting
+the file. `put` replaces a whole payload and `get` reads one, so they are the
+commands that carry binary data.
+
+Two conditions are refused, and both are checked before any byte reaches the
+destination:
+
+- **A binary target.** `write`, `append`, `overwrite-lines`, and `insert` inspect
+  the addressed file, and a NUL byte or a sequence that is not valid UTF-8 refuses
+  the command. A refused command leaves the existing bytes unchanged, and its
+  destination is not created.
+- **Binary replacement content.** The new content is inspected before it is
+  written: an explicit `--content` value is checked directly, while `--from` and
+  standard input are scanned while they are buffered. A source that cannot seek
+  is buffered into a temporary file so the scan can precede the write; the
+  temporary file is removed when the command ends.
+
+Recognition is by content rather than by name, so a `.txt` holding binary bytes
+is refused and a `.png` holding plain text stays editable. Latin-1 and GBK text
+is accepted because it carries neither a NUL byte nor an invalid UTF-8 sequence,
+matching the decoding rules of `file read`. A rune cut by a chunk boundary is
+carried to the next chunk so a text stream is not misreported as binary.
+
+The check lives in `pkg/filetool`, the shared file layer, so the local store and
+the remote server enforce it identically and no HTTP API changes. The
+`objectfs` implementation records one read of the addressed file as a result of
+the inspection.
+
+Reading a binary file is unchanged: `file read` still decodes text and marks
+invalid bytes, and `file size` and `file exists` still report facts about the
+file.
+
 ## 21. HTTP Server and Multi-Space Isolation
 
 The CLI can run as an HTTP server (`serve`) that exposes the object store over

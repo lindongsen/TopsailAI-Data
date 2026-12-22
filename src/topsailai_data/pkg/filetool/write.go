@@ -89,6 +89,12 @@ func resolvePosition64(seek, length int64, insert bool) int64 {
 // writeAt streams a positional write after creating missing parent folders.
 func writeAt(path, content string, seek int64, insert bool, fs FS) error {
 	target := resolveFS(fs)
+	if err := ensureTextContent(content); err != nil {
+		return err
+	}
+	if err := ensureTextTarget(target, path); err != nil {
+		return err
+	}
 	if err := ensureWriteParent(target, path); err != nil {
 		return err
 	}
@@ -98,6 +104,12 @@ func writeAt(path, content string, seek int64, insert bool, fs FS) error {
 // writeText writes content to a file, creating parent folders as needed.
 func writeText(path, content string, fs FS) error {
 	target := resolveFS(fs)
+	if err := ensureTextContent(content); err != nil {
+		return err
+	}
+	if err := ensureTextTarget(target, path); err != nil {
+		return err
+	}
 	if err := ensureWriteParent(target, path); err != nil {
 		return err
 	}
@@ -122,6 +134,12 @@ func AppendFileWithFS(path, content string, fs FS) error {
 // appendText appends content to a file, creating parent folders as needed.
 func appendText(path, content string, fs FS) error {
 	target := resolveFS(fs)
+	if err := ensureTextContent(content); err != nil {
+		return err
+	}
+	if err := ensureTextTarget(target, path); err != nil {
+		return err
+	}
 	if err := ensureWriteParent(target, path); err != nil {
 		return err
 	}
@@ -132,31 +150,50 @@ func appendText(path, content string, fs FS) error {
 // needed.
 //
 // It exists so a large source is copied instead of being buffered in memory.
-// The whole write happens under one lock-protected custody scope.
+// The whole write happens under one lock-protected custody scope. The streamed
+// content is checked for binary data before the destination is touched.
 func WriteFileFrom(path string, r io.Reader, fs FS) error {
 	if path == "" {
 		return invalidParameter("file_path", path, "must be a non-empty string")
 	}
 	target := resolveFS(fs)
+	if err := ensureTextTarget(target, path); err != nil {
+		return err
+	}
+	text, cleanup, err := prepareTextStream(r)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	if err := ensureWriteParent(target, path); err != nil {
 		return err
 	}
-	return target.WriteFileFrom(path, r, 0o644)
+	return target.WriteFileFrom(path, text, 0o644)
 }
 
 // AppendFrom appends a stream to a file, creating parent folders as needed.
 //
 // It exists so a large source is copied instead of being buffered in memory.
-// The whole append happens under one lock-protected custody scope.
+// The whole append happens under one lock-protected custody scope. The streamed
+// content is checked for binary data before the destination is touched, so a
+// refused append leaves the existing content unchanged.
 func AppendFrom(path string, r io.Reader, fs FS) error {
 	if path == "" {
 		return invalidParameter("file_path", path, "must be a non-empty string")
 	}
 	target := resolveFS(fs)
+	if err := ensureTextTarget(target, path); err != nil {
+		return err
+	}
+	text, cleanup, err := prepareTextStream(r)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	if err := ensureWriteParent(target, path); err != nil {
 		return err
 	}
-	return target.AppendFrom(path, r, 0o644)
+	return target.AppendFrom(path, text, 0o644)
 }
 
 // writeParentCreator lets object-backed storage create implicit parent
