@@ -379,13 +379,13 @@ run_safe_11() {
         within_budget "the ${mib} MiB write stays inside the RSS budget" \
             "$(rss_mib "${out}/put-${mib}")" "${ML_BUDGET_RSS_MIB}"
 
-        measure "${root}" "${out}/get-${mib}" -- get a "blob-${mib}.bin"
+        measure "${root}" "${out}/get-${mib}" -- get a "blob-${mib}.bin" --out "${out}/get-${mib}.bin"
         ml_expect "a ${mib} MiB attachment roundtrips byte for byte" "${digest}" \
-            "$(file_sha "${out}/get-${mib}.stdout")"
+            "$(file_sha "${out}/get-${mib}.bin")"
         within_budget "the ${mib} MiB read stays inside the RSS budget" \
             "$(rss_mib "${out}/get-${mib}")" "${ML_BUDGET_RSS_MIB}"
 
-        measure "${root}" "${out}/archive-${mib}" -- get-archive a
+        measure "${root}" "${out}/archive-${mib}" -- get-archive a --out "${out}/archive-${mib}.tar"
         ml_expect "the archive of a ${mib} MiB attachment is produced" "0" \
             "$(awk -F= '/^exit=/{print $2}' "${out}/archive-${mib}.time")"
         ml_note "archive read of a ${mib} MiB attachment used $(rss_mib "${out}/archive-${mib}") MiB RSS"

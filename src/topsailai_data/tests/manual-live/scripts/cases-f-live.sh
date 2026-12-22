@@ -182,9 +182,9 @@ run_safe_13() {
 
     # A bounded archive read proves the archive path works without unbounded IO.
     ml_run_ok "${ML_LIVE_ROOT}" "${out}/archive" --env "${track_env}" -- \
-        get-archive "${sample_id}"
+        get-archive "${sample_id}" --out "${out}/archive.tar"
     local archive_bytes
-    archive_bytes=$(stat -c '%s' "${out}/archive.stdout")
+    archive_bytes=$(stat -c '%s' "${out}/archive.tar")
     ml_note "archive bytes: ${archive_bytes}"
     ml_expect "the archive read stays inside the declared budget" "yes" \
         "$([[ "${archive_bytes}" -le $((ML_LIVE_BUDGET_ARCHIVE_MIB * 1024 * 1024)) ]] && echo yes || echo no)"
@@ -347,11 +347,11 @@ run_safe_15() {
 
     # Binary proof compares the digest of the stored payload with the digest of
     # the original fixture, so a text re-encoding would be detected.
-    ml_run_ok "${root}" "${out}/get-bin" -- get skillnote raw.bin
+    ml_run_ok "${root}" "${out}/get-bin" -- get skillnote raw.bin --out "${out}/get-bin.bin"
     local raw_sha
     raw_sha=$(sha256sum "${out}/raw.bin" | awk '{print $1}')
     ml_expect_sha "the skill returns the binary payload unchanged" \
-        "${out}/get-bin.stdout" "${raw_sha}"
+        "${out}/get-bin.bin" "${raw_sha}"
 
     ml_run_ok "${root}" "${out}/update" -- \
         update skillnote --description "edited description"

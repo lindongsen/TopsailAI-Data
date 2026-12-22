@@ -513,12 +513,12 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `delete` | `delete <id>` | Soft-delete an active object. Marks the object as `deleted` but preserves actual data so it can be recovered. Finalization removes actual data and transitions the object to `ceased`. |
 | `recover` | `recover <id> [--from <archive\|->]` | Restore a `deleted` object back to `active`. The object's actual data must still exist, or be re-supplied with `--from`. Returns an error for `creating`, `active`, or `ceased` objects. |
 | `gc` | `gc [--dry-run] [--status creating\|deleted\|ceased]` | Clean up `creating` objects, finalize `deleted` objects to `ceased`, or remove `ceased` objects. Default `gc` honors `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`. When `--status ceased` is explicitly provided, all ceased objects are removed immediately. |
-| `get` | `get <id> <object-file> [--out <local-path\|->]` | Read a single actual-data file to stdout or, with `--out`, to a local file. The second argument is the file name **inside the object**, not a local destination. `--out -` selects stdout. A local output is written through a temporary file and renamed into place, so a failure leaves an existing file untouched. The raw byte stream is preserved, so this works for binary files such as images, videos, and compiled executables. |
-| `get-archive` | `get-archive <id> [--out <local-path\|->]` | Output the object's actual data as a tar archive to stdout or, with `--out`, to a local file. The archive is a tar stream, so writing it to an interactive terminal is refused. |
+| `get` | `get <id> <object-file> [--out <local-path\|->]` | Read a single actual-data file. The second argument is the file name **inside the object**, not a local destination. Text content goes to stdout, or with `--out` to a local file; binary content requires `--out` and is refused on stdout. `--out -` selects stdout. A local output is written through a temporary file and renamed into place, so a failure leaves an existing file untouched. The raw byte stream is preserved, so this works for binary files such as images, videos, and compiled executables. |
+| `get-archive` | `get-archive <id> [--out <local-path\|->]` | Output the object's actual data as a tar archive to a local file. The archive is a tar stream and therefore binary, so `--out` is required and stdout is refused. |
 | `put` | `put <id> <dest-file> [--from <file\|->]` | Write a single file into the object's actual data. `<dest-file>` is the name inside the object; `--from` accepts a local file or `-` for stdin; when omitted, content is read from stdin. |
 | `put-archive` | `put-archive <id> <archive\|->` | Replace object actual data from a tar archive. Use `-` to read the archive from stdin. |
 | `encrypt` | `encrypt <output.enc> [--from <file\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>] [--force]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path and no store is initialized; with `--object` it is a file path inside that object and must end with `.enc`. Existing targets are refused unless `--force` is supplied. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the controlling terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. Use `--from -` for sensitive text so it does not appear in process arguments; empty redirected stdin is refused, while `--text ""` explicitly encrypts empty content. |
-| `decrypt` | `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified plaintext goes to stdout; stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation initializes no store. A wrong passphrase and modified ciphertext return the same error. |
+| `decrypt` | `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified text plaintext goes to stdout; binary plaintext requires `--out`. Stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation initializes no store. A wrong passphrase and modified ciphertext return the same error. |
 | `file` | `file <subcommand> [arguments] --object <id>` | Read, inspect, and edit files inside one data object. Every subcommand requires `--object <id>`. See the file command group section. |
 | `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server. Server-side operation; see the `topsailai-data-server` skill for its flags, authentication, spaces, and deployment. |
 | `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the remote copy is newer. A repeated push on an unchanged object reports `up to date on remote server` and exits zero. |
@@ -974,13 +974,15 @@ error: create: object already exists: demo
 
 #### Read and write actual data
 
-Read one file to stdout, or name a local destination with `--out`. The second
-argument is the file name **inside the object**, not a local destination:
+Read one file. Text content goes to stdout by default, or to a local destination
+named with `--out`; binary content requires `--out`. The second argument is the
+file name **inside the object**, not a local destination:
 
 ```
 bin/topsailai-data get demo demo.md
 bin/topsailai-data get demo demo.md > ./demo-copy.md
 bin/topsailai-data get demo demo.md --out ./demo-copy.md
+bin/topsailai-data get demo photo.png --out ./photo.png
 ```
 
 A local path in the second argument is not a destination. A relative path such
@@ -998,13 +1000,11 @@ folder, and missing parent folders are created:
 bin/topsailai-data put demo notes/a.md --from ./demo.md
 ```
 
-Export the whole payload as a tar archive. The archive is a tar stream, so
-writing it to an interactive terminal is refused; use `--out` or redirect
-stdout:
+Export the whole payload as a tar archive. The archive is a tar stream and
+therefore binary, so `--out` is required and stdout is refused:
 
 ```
 bin/topsailai-data get-archive demo --out ./backup.tar
-bin/topsailai-data get-archive demo > ./backup.tar
 ```
 
 ```
@@ -1061,17 +1061,17 @@ error: move: object is not active: object demo is deleted
 
 `get` writes the file's raw bytes without any text conversion, line-ending changes, or truncation. This makes it suitable for binary payloads such as images, videos, compiled executables, compressed archives, or PDFs.
 
-Writing binary content to an interactive terminal is refused instead of printed. When stdout is a terminal, every chunk of the stream is inspected, and a NUL byte or a sequence that is not valid UTF-8 makes the command fail:
+Binary content requires `--out`. Whether stdout is a terminal, a pipe, or a redirect, every chunk of the stream is inspected, and a NUL byte or a sequence that is not valid UTF-8 makes the command fail:
 
 ```
 bin/topsailai-data get myobj photo.png
 ```
 
 ```
-error: get: "photo.png" looks like binary data; use --out <path> to write it to a file, or redirect stdout
+error: get: "photo.png" is binary content and cannot be written to stdout; pass --out <path> to save it to a file
 ```
 
-The guard exists because printing raw bytes corrupts the terminal while the command still reports success. A rune cut by a chunk boundary is carried to the next chunk, so a text stream split at an arbitrary offset is not misreported as binary. `get-archive` applies the same guard, because its tar stream is binary by nature.
+The guard exists because printing raw bytes corrupts the terminal while the command still reports success, and a redirected or piped stream reports success while handing the caller bytes it cannot inspect. A redirect is refused for the same reason; text content without `--out` streams to stdout unchanged, so the historical default keeps working. A rune cut by a chunk boundary is carried to the next chunk, so a text stream split at an arbitrary offset is not misreported as binary. `get-archive` applies the same rule, and its tar stream is binary by nature, so it always requires `--out`.
 
 To save binary data to a file, name the destination with `--out`:
 
@@ -1080,13 +1080,7 @@ bin/topsailai-data put myobj photo.png --from ./photo.png
 bin/topsailai-data get myobj photo.png --out ./photo-copy.png
 ```
 
-`--out` writes through a temporary file beside the destination and renames it into place, so a failure leaves an existing file untouched. An empty `--out` value is refused instead of falling through to stdout, and an existing folder is refused before a temporary file is created beside it. `--out -` explicitly selects stdout.
-
-Redirecting stdout still works and the bytes pass through untouched:
-
-```
-bin/topsailai-data get myobj photo.png > photo-copy.png
-```
+`--out` writes through a temporary file beside the destination and renames it into place, so a failure leaves an existing file untouched. An empty `--out` value is refused instead of falling through to stdout, and an existing folder is refused before a temporary file is created beside it. `--out -` explicitly selects stdout, which is refused for binary content.
 
 The saved file is an exact byte-for-byte copy of the stored file. You can then open or process it with normal tools:
 
@@ -1095,7 +1089,7 @@ open photo-copy.png
 xxd photo-copy.png | head
 ```
 
-Avoid piping `get` output through tools that interpret or re-encode the stream (for example `cat` in some terminals, or text-processing utilities). Use `--out` or redirect stdout straight to the destination file to keep the data intact.
+Avoid piping `get` output through tools that interpret or re-encode the stream (for example `cat` in some terminals, or text-processing utilities). Binary content must go through `--out` to keep the data intact.
 
 ### Output format
 

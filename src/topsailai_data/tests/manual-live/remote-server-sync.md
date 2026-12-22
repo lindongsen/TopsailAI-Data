@@ -73,7 +73,7 @@ operate on the remote server passes `-t server` (or `--target server`):
 "$BIN" -t server show hello
 "$BIN" -t server list
 "$BIN" -t server gc --status creating
-"$BIN" -t server get-archive hello
+"$BIN" -t server get-archive hello --out ./hello.tar
 "$BIN" -t server put hello extra.txt --from ./extra.txt
 ```
 
@@ -105,7 +105,7 @@ target flag. `serve` is local-only as well.
 | RS-13 | P1 I | Server running; no creating objects | `-t server gc --status creating` | Prints `no creating objects to gc`; exit 0 |
 | RS-14 | P1 I | Server running; object `hello` on remote with an extra payload file, created by `-t server put hello extra.txt --from ./extra.txt` | `-t server show hello` | Folder structure lists all payload files, not just `<id>.md` |
 | RS-15 | P1 I | Server running; object pushed | `-t server list` | Shows the pulled object with correct metadata, tags, and timestamps |
-| RS-16 | P2 I | Server running; object on remote | `-t server get-archive hello` | Outputs valid tar archive containing `<id>.md` |
+| RS-16 | P2 I | Server running; object on remote | `-t server get-archive hello --out ./hello.tar` | Writes a valid tar archive containing `<id>.md` to the given path |
 | RS-17 | P2 I | Server running; object on remote | `-t server put hello extra.txt --from ./extra.txt` | Writes file to remote object; subsequent `-t server show` lists it |
 | RS-18 | P1 I | Server store and client store both have object with different content | `sync hello` | Selects direction by timestamp; newer version wins; exit 0 |
 | RS-19 | P2 I | Server running | `serve --help` | Prints usage including `--addr`, `--token`, `--max-body` flags |

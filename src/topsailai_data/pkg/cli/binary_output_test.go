@@ -1,5 +1,5 @@
-// Tests for binary output safety: the --out option, the terminal guard, and
-// the chunked binary scanner.
+// Tests for binary output safety: the --out option, the stdout binary guard,
+// and the chunked binary scanner.
 package cli
 
 import (
@@ -13,22 +13,6 @@ import (
 
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 )
-
-// withTerminalStdout makes stdoutIsTerminal report true for one test.
-func withTerminalStdout(t *testing.T) {
-	t.Helper()
-	old := stdoutIsTerminal
-	stdoutIsTerminal = func() bool { return true }
-	t.Cleanup(func() { stdoutIsTerminal = old })
-}
-
-// withRedirectedStdout makes stdoutIsTerminal report false for one test.
-func withRedirectedStdout(t *testing.T) {
-	t.Helper()
-	old := stdoutIsTerminal
-	stdoutIsTerminal = func() bool { return false }
-	t.Cleanup(func() { stdoutIsTerminal = old })
-}
 
 // TestGetOutWritesBinaryBytesExactly proves --out saves binary content byte for
 // byte without touching stdout.
@@ -130,11 +114,10 @@ func TestGetOutRejectsDirectory(t *testing.T) {
 	}
 }
 
-// TestGetOutDashWritesStdout proves --out - keeps the stdout behaviour.
+// TestGetOutDashWritesStdout proves --out - writes text content to stdout.
 func TestGetOutDashWritesStdout(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
-	withRedirectedStdout(t)
 
 	out := captureStdout(t, func() {
 		if err := Run(ctx, mgr, []string{"get", "bin", "bin.md", "--out", "-"}); err != nil {
@@ -146,22 +129,45 @@ func TestGetOutDashWritesStdout(t *testing.T) {
 	}
 }
 
-// TestGetTerminalGuardRefusesBinary is the control test for the guard: with a
-// terminal stdout, binary content is refused and the error names --out.
-func TestGetTerminalGuardRefusesBinary(t *testing.T) {
+// TestGetOutDashRefusesBinary proves --out - is still the stdout path, so
+// binary content is refused there like on any other stdout path.
+func TestGetOutDashRefusesBinary(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
 	if err := mgr.WriteActualFile(ctx, "bin", "photo.png", bytes.NewReader([]byte{0x89, 'P', 'N', 'G', 0x00})); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
-	withTerminalStdout(t)
+
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = Run(ctx, mgr, []string{"get", "bin", "photo.png", "--out", "-"})
+	})
+	if runErr == nil {
+		t.Fatal("expected --out - to refuse binary content")
+	}
+	if !strings.Contains(runErr.Error(), "--out") {
+		t.Fatalf("error = %v, want it to name --out", runErr)
+	}
+	if out != "" {
+		t.Fatalf("stdout = %q, want nothing printed", out)
+	}
+}
+
+// TestGetStdoutGuardRefusesBinary is the control test for the guard: binary
+// content without --out is refused and the error names --out.
+func TestGetStdoutGuardRefusesBinary(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
+	if err := mgr.WriteActualFile(ctx, "bin", "photo.png", bytes.NewReader([]byte{0x89, 'P', 'N', 'G', 0x00})); err != nil {
+		t.Fatalf("write payload: %v", err)
+	}
 
 	var runErr error
 	out := captureStdout(t, func() {
 		runErr = Run(ctx, mgr, []string{"get", "bin", "photo.png"})
 	})
 	if runErr == nil {
-		t.Fatal("expected the terminal guard to refuse binary content")
+		t.Fatal("expected the stdout guard to refuse binary content")
 	}
 	if !errors.Is(runErr, apperrors.ErrInvalidArgument) {
 		t.Fatalf("want ErrInvalidArgument, got %v", runErr)
@@ -174,28 +180,55 @@ func TestGetTerminalGuardRefusesBinary(t *testing.T) {
 	}
 }
 
-// TestGetTerminalGuardAllowsText proves the guard does not refuse text.
-func TestGetTerminalGuardAllowsText(t *testing.T) {
+// TestGetStdoutGuardRefusesBinaryWithoutTTY proves the refusal does not depend
+// on stdout being a terminal: the captured stdout in this test is a pipe, and
+// binary content is still refused.
+func TestGetStdoutGuardRefusesBinaryWithoutTTY(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
-	withTerminalStdout(t)
+
+	payload := []byte{0x00, 0x01, 0x02, 0xff, 0xfe, 0x0a, 0x0d}
+	if err := mgr.WriteActualFile(ctx, "bin", "payload.bin", bytes.NewReader(payload)); err != nil {
+		t.Fatalf("write payload: %v", err)
+	}
+
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = Run(ctx, mgr, []string{"get", "bin", "payload.bin"})
+	})
+	if runErr == nil {
+		t.Fatal("expected the guard to refuse binary content on a redirected stdout")
+	}
+	if !errors.Is(runErr, apperrors.ErrInvalidArgument) {
+		t.Fatalf("want ErrInvalidArgument, got %v", runErr)
+	}
+	if out != "" {
+		t.Fatalf("stdout = %q, want nothing printed", out)
+	}
+}
+
+// TestGetStdoutGuardAllowsText proves the guard does not refuse text content
+// printed to stdout without --out.
+func TestGetStdoutGuardAllowsText(t *testing.T) {
+	mgr, _, ctx := setupManager(t)
+	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
 
 	var runErr error
 	out := captureStdout(t, func() {
 		runErr = Run(ctx, mgr, []string{"get", "bin", "bin.md"})
 	})
 	if runErr != nil {
-		t.Fatalf("text on a terminal must pass: %v", runErr)
+		t.Fatalf("text on stdout must pass: %v", runErr)
 	}
 	if out != "# bin\n" {
 		t.Fatalf("stdout = %q, want %q", out, "# bin\n")
 	}
 }
 
-// TestGetTerminalGuardRefusesBinaryAfterTextPrefix proves the guard inspects
+// TestGetStdoutGuardRefusesBinaryAfterTextPrefix proves the guard inspects
 // every chunk, so a text prefix longer than the old 8 KiB sample cannot hide
 // binary data that follows.
-func TestGetTerminalGuardRefusesBinaryAfterTextPrefix(t *testing.T) {
+func TestGetStdoutGuardRefusesBinaryAfterTextPrefix(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
 
@@ -203,7 +236,6 @@ func TestGetTerminalGuardRefusesBinaryAfterTextPrefix(t *testing.T) {
 	if err := mgr.WriteActualFile(ctx, "bin", "mixed.bin", bytes.NewReader(payload)); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
-	withTerminalStdout(t)
 
 	var runErr error
 	captureStdout(t, func() {
@@ -217,52 +249,18 @@ func TestGetTerminalGuardRefusesBinaryAfterTextPrefix(t *testing.T) {
 	}
 }
 
-// TestGetRedirectedStdoutKeepsBinaryBytes proves a redirected stdout still
-// receives the raw bytes unchanged.
-func TestGetRedirectedStdoutKeepsBinaryBytes(t *testing.T) {
+// TestGetArchiveStdoutRefuses proves get-archive refuses a tar stream on
+// stdout and names --out, because the archive is binary.
+func TestGetArchiveStdoutRefuses(t *testing.T) {
 	mgr, _, ctx := setupManager(t)
 	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
-
-	payload := []byte{0x00, 0x01, 0x02, 0xff, 0xfe, 0x0a, 0x0d}
-	if err := mgr.WriteActualFile(ctx, "bin", "payload.bin", bytes.NewReader(payload)); err != nil {
-		t.Fatalf("write payload: %v", err)
-	}
-	withRedirectedStdout(t)
-
-	var got []byte
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	os.Stdout = w
-	runErr := Run(ctx, mgr, []string{"get", "bin", "payload.bin"})
-	w.Close()
-	os.Stdout = old
-	if runErr != nil {
-		t.Fatalf("get: %v", runErr)
-	}
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-	got = buf.Bytes()
-	if !bytes.Equal(got, payload) {
-		t.Fatalf("stdout = %x, want %x", got, payload)
-	}
-}
-
-// TestGetArchiveTerminalGuardRefuses proves get-archive refuses a tar stream on
-// an interactive terminal instead of flooding it.
-func TestGetArchiveTerminalGuardRefuses(t *testing.T) {
-	mgr, _, ctx := setupManager(t)
-	createObjectWithFiles(t, ctx, mgr, "bin", map[string]string{"bin.md": "# bin\n"})
-	withTerminalStdout(t)
 
 	var runErr error
 	out := captureStdout(t, func() {
 		runErr = Run(ctx, mgr, []string{"get-archive", "bin"})
 	})
 	if runErr == nil {
-		t.Fatal("expected get-archive to refuse a tar stream on a terminal")
+		t.Fatal("expected get-archive to refuse a tar stream on stdout")
 	}
 	if !strings.Contains(runErr.Error(), "--out") {
 		t.Fatalf("error = %v, want it to name --out", runErr)

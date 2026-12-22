@@ -372,6 +372,9 @@ func putScenarioFileIntoObject(ctx context.Context, relative, name, dest string)
 }
 
 // objectFileEqualsScenarioBinary compares stored bytes with a scenario file.
+//
+// Binary content is refused on stdout, so the bytes are exported with --out to
+// a scenario-local path and compared from disk.
 func objectFileEqualsScenarioBinary(ctx context.Context, name, path, relative string) error {
 	state, err := scenarioFrom(ctx)
 	if err != nil {
@@ -381,12 +384,17 @@ func objectFileEqualsScenarioBinary(ctx context.Context, name, path, relative st
 	if err != nil {
 		return fmt.Errorf("read scenario binary file: %w", err)
 	}
-	runCLI(ctx, state, []string{"get", name, path}, strings.NewReader(""))
+	exported := filepath.Join(state.root, "exported-"+filepath.Base(relative))
+	runCLI(ctx, state, []string{"get", name, path, "--out", exported}, strings.NewReader(""))
 	if state.result.code != 0 {
 		return fmt.Errorf("get %s from %q failed: %s", path, name, state.result.stderr)
 	}
-	if !bytes.Equal(state.result.stdout, want) {
-		return fmt.Errorf("object %q file %q bytes differ: got %d bytes want %d bytes", name, path, len(state.result.stdout), len(want))
+	got, err := os.ReadFile(exported)
+	if err != nil {
+		return fmt.Errorf("read exported file: %w", err)
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("object %q file %q bytes differ: got %d bytes want %d bytes", name, path, len(got), len(want))
 	}
 	return nil
 }

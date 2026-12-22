@@ -312,12 +312,12 @@ The CLI is named `topsailai-data`. Commands include:
 | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | Search objects by name, tag, or classify path. Use `|` in `<query>` for OR logic (e.g. `foo|bar`). Spaces, tabs, and backslash escapes are not supported. The default output format is YAML; use `--format json` for machine-readable JSON. |
 | `tag add <id> <tag>` | Add a tag to an object. |
 | `tag remove <id> <tag>` | Remove a tag from an object. |
-| `get <id> <object-file> [--out <local-path\|->]` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination. Content goes to stdout unless `--out` names a local file; `--out -` explicitly selects stdout. A local output is written through a temporary file and published by rename, so a failure leaves an existing destination untouched. |
-| `get-archive <id> [--out <local-path\|->]` | Output the actual data archive (tar) of an object to stdout or, with `--out`, to a local file written the same atomic way. The archive is a tar stream, so writing it to an interactive terminal is refused. |
+| `get <id> <object-file> [--out <local-path\|->]` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination. Text content goes to stdout unless `--out` names a local file; `--out -` explicitly selects stdout. Binary content requires `--out` and is refused on the stdout path. A local output is written through a temporary file and published by rename, so a failure leaves an existing destination untouched. |
+| `get-archive <id> [--out <local-path\|->]` | Output the actual data archive (tar) of an object to a local file written the same atomic way. The archive is a tar stream and therefore binary, so `--out` is required and stdout is refused. |
 | `put <id> <dest-file> [--from <src-file|->]` | Write a single actual data file to an object. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
 | `put-archive <id> <archive>` | Replace object actual data from a tar archive. |
 | `encrypt <output.enc> [--from <path\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>] [--force]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path; with `--object` it is a file path inside that object and must end with `.enc`. An existing target is refused unless `--force` is present. Local-path-only operation does not initialize or lock a store. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the controlling terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. |
-| `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified plaintext goes to stdout. Stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation does not initialize or lock a store. A wrong passphrase and modified ciphertext return the same error. |
+| `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified text plaintext goes to stdout; binary plaintext requires `--out` and is refused on the stdout path. Stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation does not initialize or lock a store. A wrong passphrase and modified ciphertext return the same error. |
 | `recover <id>` | Restore a `deleted` object to `active`. The object's actual data must still exist. Returns an error for `creating`, `active`, or `ceased` objects. |
 | `gc [--dry-run] [--status creating|deleted|ceased]` | Scan and clean up objects in the specified status. Default scans `creating` and `ceased`, honoring `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`. When `--status ceased` is explicitly provided, all ceased objects are removed immediately. |
 
@@ -326,16 +326,18 @@ Search queries are case-insensitive substring matches against object names, tags
 All commands support interactive mode when invoked without inline arguments.
 Write commands always acquire the object lock by default.
 
-### 8.1 The `get` Argument and Terminal Safety
+### 8.1 The `get` Argument and Binary Output Safety
 
 `get <id> <object-file>` writes one file from an object's actual data to
 standard output, or to a local file when `--out` names one. The second argument
-is the file name **inside the object**, not a local destination. A caller that
-wants a local copy either redirects the output or names the destination:
+is the file name **inside the object**, not a local destination. Omitting `--out`
+keeps the historical default and writes text content to stdout, so a redirect
+still produces a local copy; binary content must name the destination:
 
 ```text
 topsailai-data get <id> <id>.md > ./local-file.md
 topsailai-data get <id> <id>.md --out ./local-file.md
+topsailai-data get <id> photo.png --out ./photo.png
 ```
 
 `--out -` explicitly selects standard output, matching `decrypt`. A local
@@ -352,20 +354,22 @@ object, the command succeeds and prints that file, which is not the file the
 caller meant. The `get` help text states all three outcomes so the mistake is
 visible before it is made.
 
-Raw bytes are preserved, so a redirect produces an exact copy of a binary file.
-Writing binary content to an interactive terminal is refused instead of printed:
-when stdout is a terminal, every chunk of the stream is inspected, and a NUL
-byte or a sequence that is not valid UTF-8 makes the command fail with
-`"<file>" looks like binary data; use --out <path> to write it to a file, or
-redirect stdout`. Without that guard the command reported success while leaving
-the terminal full of unreadable bytes. A rune cut by a chunk boundary is carried
-to the next chunk instead of being judged invalid, so a text stream split at an
-arbitrary offset is not misreported as binary. `get-archive` applies the same
-guard, because its tar stream is binary by nature.
+Binary content requires `--out`. Whether stdout is a terminal, a pipe, or a
+redirect, every chunk of the stream is inspected, and a NUL byte or a sequence
+that is not valid UTF-8 makes the command fail with `"<file>" is binary content
+and cannot be written to stdout; pass --out <path> to save it to a file`. A
+redirect is refused too, because a piped stream reports success while handing
+the caller unreadable bytes, and the same bytes flood a terminal when it is a
+terminal. Text content is unaffected: without `--out` it streams to stdout
+unchanged, so a redirect remains an exact copy of a text file. A rune cut by a
+chunk boundary is carried to the next chunk instead of being judged invalid, so
+a text stream split at an arbitrary offset is not misreported as binary.
+`get-archive` applies the same rule, and its tar stream is binary by nature, so
+it always requires `--out`.
 
 `decrypt` shares the same guard and the same `--out` convention, so a decrypted
-binary payload is refused on a terminal and written to a file when `--out` is
-given.
+binary payload is refused on the stdout path and written to a file when `--out`
+is given.
 
 ### 8.2 Build Version Reporting
 

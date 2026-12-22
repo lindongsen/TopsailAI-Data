@@ -837,11 +837,13 @@ run_life_16() {
     while IFS= read -r id; do
         while IFS= read -r file; do
             checked=$((checked + 1))
-            if ! TOPSAILAI_DATA_ROOT="${root}" "${ML_BIN}" get "${id}" "${file}" > /dev/null 2>&1; then
+            if ! TOPSAILAI_DATA_ROOT="${root}" "${ML_BIN}" get "${id}" "${file}" \
+                --out "${out}-payload.bin" > /dev/null 2>&1; then
                 failed=$((failed + 1))
             fi
-        done < <(TOPSAILAI_DATA_ROOT="${root}" "${ML_BIN}" get-archive "${id}" 2>/dev/null \
-            | tar -tvf - 2>/dev/null | awk '$1 !~ /^d/ {print $NF}' \
+        done < <(TOPSAILAI_DATA_ROOT="${root}" "${ML_BIN}" get-archive "${id}" \
+            --out "${out}-archive-${id}.tar" > /dev/null 2>&1 \
+            && tar -tvf "${out}-archive-${id}.tar" 2>/dev/null | awk '$1 !~ /^d/ {print $NF}' \
             | sed 's|^\./||' | grep -v "^${id}\.md$" || true)
     done < <(jq -r '.[]|select(.status=="active")|.id' "${out}-list-all.stdout")
     ml_expect "no accessible payload file fails to read" "0" "${failed}"

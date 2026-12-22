@@ -81,7 +81,7 @@ requests extended it:
 | PRD-M02 | HTTP server and remote CLI access (`serve`, `push`, `pull`, `sync`) | Delivered (see `docs/DESIGN.md`, `docs/API.md`) | `pkg/server`, `pkg/backend` |
 | PRD-M03 | Server admission (fail-closed token) and per-caller multi-space isolation | Approved, in progress | `pkg/server`, `pkg/backend`, `pkg/cli` |
 | PRD-M04 | Encrypted payload files: `encrypt` and `decrypt` for one standalone `.enc` file, local or inside an object | Delivered (see `docs/DESIGN.md`) | `pkg/encfile`, `pkg/cli` |
-| PRD-M05 | Binary output safety: `get` and `get-archive` write to a local file with `--out` and refuse binary content on an interactive terminal | Delivered (see `docs/DESIGN.md`) | `pkg/cli` |
+| PRD-M05 | Binary output safety: `get`, `get-archive` and `decrypt` write text to stdout and require `--out` for binary content | Delivered (see `docs/DESIGN.md`) | `pkg/cli` |
 
 A volume absent from this index does not exist. PRD-M05 is the volume this
 document's current work belongs to.
@@ -138,16 +138,18 @@ document's current work belongs to.
 
 ### User-visible requirement
 
-- A user can write one file from an object's actual data to a local file with
-  `get <id> <object-file> --out <path>`, and the whole payload archive with
-  `get-archive <id> --out <path>`. `--out -` explicitly selects standard output.
+- Omitting `--out` keeps the historical default: text content is written to
+  standard output, so an existing redirect such as `get <id> <id>.md > copy.md`
+  continues to work.
+- Binary content requires `--out`. A user writes one file from an object's
+  actual data to a local file with `get <id> <object-file> --out <path>`, and
+  the whole payload archive with `get-archive <id> --out <path>`. `--out -`
+  explicitly selects standard output, which is refused for binary content.
+- Binary content is refused on the stdout path whether stdout is a terminal, a
+  pipe, or a redirect, with a message that names `--out`; the command never
+  writes raw bytes to stdout and never reports success after doing so.
 - A local output is written through a temporary file beside the destination and
   published by rename, so a failure leaves an existing destination untouched.
-- When standard output is an interactive terminal, binary content is refused
-  with a message that names `--out`; the command never prints raw bytes to a
-  terminal and never reports success after doing so.
-- Redirected or piped standard output still receives the exact raw bytes, so a
-  shell redirect remains a byte-for-byte copy.
 - An empty `--out` value is refused instead of falling through to standard
   output, and an existing folder is refused before a temporary file is created
   beside it.
@@ -158,13 +160,16 @@ document's current work belongs to.
   and archive.
 - A read failure part-way through leaves an existing destination file untouched
   and removes the temporary file.
-- With a terminal standard output, binary content is refused and the error names
-  `--out`; text content still prints.
+- Binary content without `--out` is refused on a terminal, on a pipe, and on a
+  redirect, and the error names `--out`; text content without `--out` still
+  prints to stdout.
 - The guard inspects the whole stream, so a text prefix cannot hide binary data
   that appears later, and a multi-byte rune split across a chunk boundary is not
   misreported as binary.
-- `get-archive` refuses its tar stream on a terminal.
-- Redirected standard output keeps the raw bytes unchanged.
+- `get-archive` refuses its tar stream on stdout, because the archive is binary
+  by nature.
+- `decrypt` follows the same rule: text plaintext goes to stdout without `--out`,
+  binary plaintext requires `--out`.
 
 ### Non-goals
 

@@ -926,27 +926,18 @@ func runDelete(ctx context.Context, b backend.Backend, args []string) error {
 	return nil
 }
 
-// stdoutIsTerminal reports whether stdout is an interactive terminal. When it
-// is not, the caller redirected or piped the output, so raw bytes are safe. It
-// is a variable so tests can simulate a terminal without a real one.
-var stdoutIsTerminal = func() bool {
-	if os.Stdout == nil {
-		return false
-	}
-	return term.IsTerminal(int(os.Stdout.Fd()))
-}
-
 // declareGetFlags declares the flags of the "get" command.
 func declareGetFlags(fs *pflag.FlagSet) (out *string) {
-	return fs.String("out", "", "local file to write the content to (use - for stdout); default is stdout")
+	return fs.String("out", "", "local file to write the content to (use - for stdout); default is stdout for text content")
 }
 
 // runGet implements the "get" command.
 //
 // The second argument names a file inside the object, not a local destination.
 // Content is written to stdout unless --out names a local file. Binary content
-// is refused when stdout is an interactive terminal, because printing it
-// corrupts the terminal while still reporting success.
+// requires --out: it is refused on the stdout path, whether stdout is a
+// terminal, a pipe, or a redirect, because printing or piping raw bytes
+// reports success while handing the caller unreadable data.
 func runGet(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("get")
 	out := declareGetFlags(fs)
@@ -982,19 +973,19 @@ func runGet(ctx context.Context, b backend.Backend, args []string) error {
 		return nil
 	}
 
-	binaryErr := fmt.Errorf("%w: %q looks like binary data; use --out <path> to write it to a file, or redirect stdout", apperrors.ErrInvalidArgument, filename)
+	binaryErr := fmt.Errorf("%w: %q is binary content and cannot be written to stdout; pass --out <path> to save it to a file", apperrors.ErrInvalidArgument, filename)
 	return copyToStdout(rc, "get", binaryErr)
 }
 
 // declareGetArchiveFlags declares the flags of the "get-archive" command.
 func declareGetArchiveFlags(fs *pflag.FlagSet) (out *string) {
-	return fs.String("out", "", "local file to write the archive to (use - for stdout); default is stdout")
+	return fs.String("out", "", "local file to write the archive to (use - for stdout); required because the archive is binary")
 }
 
 // runGetArchive implements the "get-archive" command.
 //
-// The archive is a tar stream, so it is binary by nature. Writing it to an
-// interactive terminal is refused; --out writes it to a local file atomically.
+// The archive is a tar stream, so it is binary by nature. It cannot go to
+// stdout; --out writes it to a local file atomically.
 func runGetArchive(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("get-archive")
 	out := declareGetArchiveFlags(fs)
@@ -1029,7 +1020,7 @@ func runGetArchive(ctx context.Context, b backend.Backend, args []string) error 
 		return nil
 	}
 
-	binaryErr := fmt.Errorf("%w: the archive is a tar stream; use --out <path> to write it to a file, or redirect stdout", apperrors.ErrInvalidArgument)
+	binaryErr := fmt.Errorf("%w: the archive is a binary tar stream and cannot be written to stdout; pass --out <path> to save it to a file", apperrors.ErrInvalidArgument)
 	return copyToStdout(rc, "get-archive", binaryErr)
 }
 

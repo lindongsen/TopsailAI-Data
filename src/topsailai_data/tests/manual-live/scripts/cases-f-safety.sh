@@ -366,8 +366,8 @@ run_safe_05() {
 
     ml_expect "the external sentinel is unchanged" "SENTINEL" "$(cat "${out}/outside.txt")"
 
-    ml_run_ok "${root}" "${out}/archive" get-archive a
-    tar -tvf "${out}/archive.stdout" > "${out}/archive.list" 2>/dev/null || true
+    ml_run_ok "${root}" "${out}/archive" get-archive a --out "${out}/archive.tar"
+    tar -tvf "${out}/archive.tar" > "${out}/archive.list" 2>/dev/null || true
     ml_expect_contains "the archive still contains the alias entry" "${out}/archive.list" "link.txt"
     ml_expect_contains "the archive stores the alias as a symlink entry" "${out}/archive.list" \
         "lrwxrwxrwx"
@@ -561,10 +561,10 @@ run_safe_08() {
 
     head -c 4096 /dev/urandom > "${out}/blob.bin"
     ml_run_ok "${root}" "${out}/put" put bin blob.bin --from "${out}/blob.bin"
-    ml_run_ok "${root}" "${out}/get" get bin blob.bin
+    ml_run_ok "${root}" "${out}/get" get bin blob.bin --out "${out}/get.bin"
 
     ml_expect "the binary roundtrip preserves the digest" "$(file_sha "${out}/blob.bin")" \
-        "$(file_sha "${out}/get.stdout")"
+        "$(file_sha "${out}/get.bin")"
     ml_expect "a successful binary read writes nothing to stderr" "0" \
         "$(file_bytes "${out}/get.stderr")"
 

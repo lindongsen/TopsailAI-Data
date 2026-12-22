@@ -1,7 +1,8 @@
 Feature: Binary payload fidelity and archive recovery
 
   get writes raw bytes without text conversion, so binary payloads survive a
-  round trip. recover --from restores a deleted object from an external archive
+  round trip. Binary content requires --out, because stdout refuses raw bytes.
+  recover --from restores a deleted object from an external archive
   and rejects archives that overlap the object directory.
 
   Scenario: A binary payload round-trips byte for byte
@@ -12,6 +13,41 @@ Feature: Binary payload fidelity and archive recovery
     When I put scenario file "payload.bin" into object "binary-note" as "payload.bin"
     Then the command succeeds
     And object "binary-note" file "payload.bin" equals scenario binary file "payload.bin"
+
+  Scenario: Binary content without --out is refused on stdout
+    Given an isolated topsailai-data store
+    When I create object "binary-guard" from fixture "markdown/valid.md" with description "Binary guard"
+    Then the command succeeds
+    And a scenario binary file "guard.bin" with hex bytes "000102fffe0a0d"
+    When I put scenario file "guard.bin" into object "binary-guard" as "guard.bin"
+    Then the command succeeds
+    When I run topsailai-data with arguments:
+      | get |
+      | binary-guard |
+      | guard.bin |
+    Then the command fails with "binary"
+    And the command fails with "--out"
+    And stdout does not contain "guard.bin"
+
+  Scenario: Text content still prints to stdout without --out
+    Given an isolated topsailai-data store
+    When I create object "text-stdout" from fixture "markdown/valid.md" with description "Text stdout"
+    Then the command succeeds
+    When I run topsailai-data with arguments:
+      | get |
+      | text-stdout |
+      | text-stdout.md |
+    Then the command succeeds
+    And stdout contains "# Smoke test content"
+
+  Scenario: get-archive without --out is refused because the archive is binary
+    Given an isolated topsailai-data store
+    When I create object "archive-guard" from fixture "markdown/valid.md" with description "Archive guard"
+    Then the command succeeds
+    When I run topsailai-data with arguments:
+      | get-archive |
+      | archive-guard |
+    Then the command fails with "--out"
 
   Scenario: Recover restores a deleted object from an external archive
     Given an isolated topsailai-data store

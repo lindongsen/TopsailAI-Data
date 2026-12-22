@@ -82,16 +82,29 @@ run_file_01() {
     for name in bin.dat nul.dat uni.dat empty.dat; do
         ml_run_ok "${root}" "${out}-put-${name}" put file01 "${name}" \
             --from "${ML_FIXTURES}/c/${name}"
-        ml_run_ok "${root}" "${out}-get-${name}" get file01 "${name}"
-        ml_expect_sha "get returns ${name} byte-exactly" "${out}-get-${name}.stdout" \
+        ml_run_ok "${root}" "${out}-get-${name}" get file01 "${name}" \
+            --out "${out}-get-${name}.out"
+        ml_expect_sha "get returns ${name} byte-exactly" "${out}-get-${name}.out" \
             "$(sha_of "${ML_FIXTURES}/c/${name}")"
         ml_expect "get returns ${name} at full length" "$(size_of "${ML_FIXTURES}/c/${name}")" \
-            "$(size_of "${out}-get-${name}.stdout")"
+            "$(size_of "${out}-get-${name}.out")"
     done
 
+    # Binary content is refused on stdout without --out, and text content still
+    # reaches stdout when --out is omitted.
+    ml_run_fail "${root}" "${out}-get-bin-stdout" get file01 bin.dat
+    ml_expect_contains "get refuses binary content on stdout" \
+        "${out}-get-bin-stdout.stderr" "--out"
+    ml_expect "the refusal leaves stdout empty" "0" \
+        "$(size_of "${out}-get-bin-stdout.stdout")"
+    ml_run_ok "${root}" "${out}-get-uni-stdout" get file01 uni.dat
+    ml_expect_sha "text content still prints to stdout" \
+        "${out}-get-uni-stdout.stdout" "$(sha_of "${ML_FIXTURES}/c/uni.dat")"
+
     # A fresh process must read the same bytes, proving nothing is cached in memory.
-    ml_run_ok "${root}" "${out}-get-again" get file01 bin.dat
-    ml_expect_sha "binary survives a new process" "${out}-get-again.stdout" \
+    ml_run_ok "${root}" "${out}-get-again" get file01 bin.dat \
+        --out "${out}-get-again.out"
+    ml_expect_sha "binary survives a new process" "${out}-get-again.out" \
         "$(sha_of "${ML_FIXTURES}/c/bin.dat")"
 
     # The marker file itself is ordinary data and stays readable.
@@ -239,12 +252,13 @@ run_file_04() {
             "${out}-default-${run}.stdout" "${default_sha}"
     done
 
-    # get stays raw regardless of the limit.
+    # get stays raw regardless of the limit. big.bin is binary, so it must be
+    # written to a local file with --out.
     ml_run_ok "${root}" "${out}-raw" --env TOPSAILAI_DATA_FILE_MAX_BYTES=100 \
-        get file04 big.bin
-    ml_expect_sha "get ignores the read limit" "${out}-raw.stdout" \
+        get file04 big.bin --out "${out}-raw.out"
+    ml_expect_sha "get ignores the read limit" "${out}-raw.out" \
         "$(sha_of "${ML_FIXTURES}/c/big.bin")"
-    ml_expect "get returns the full payload" "51200" "$(size_of "${out}-raw.stdout")"
+    ml_expect "get returns the full payload" "51200" "$(size_of "${out}-raw.out")"
 
     # A whitelisted markdown file is never truncated.
     ml_run_ok "${root}" "${out}-md" file read file04.md --object file04
@@ -921,24 +935,24 @@ run_file_16() {
 
     # The archive is a tar stream of the payload only.
 
-    ml_run_ok "${root}" "${out}-archive" get-archive file16
+    ml_run_ok "${root}" "${out}-archive" get-archive file16 --out "${out}-archive.tar"
     ml_expect "the archive is a readable tar" "0" \
-        "$(tar -tf "${out}-archive.stdout" >/dev/null 2>&1; echo $?)"
+        "$(tar -tf "${out}-archive.tar" >/dev/null 2>&1; echo $?)"
     # Internal-only names (lock, stat.lock, tags) are never exported. The names
     # metadata.json and stat.json are user data here, so they are asserted
     # separately below rather than being counted as leaks.
     local leaked
-    leaked=$(tar -tf "${out}-archive.stdout" | grep -c -E '(^|/)(stat\.lock|lock|tags)$' || true)
+    leaked=$(tar -tf "${out}-archive.tar" | grep -c -E '(^|/)(stat\.lock|lock|tags)$' || true)
     ml_expect "the archive exports no internal-only metadata file" "0" "${leaked}"
     ml_expect "the archive exports no reserved temporary file" "0" \
-        "$(tar -tf "${out}-archive.stdout" | grep -c 'topsailai-data-write' || true)"
+        "$(tar -tf "${out}-archive.tar" | grep -c 'topsailai-data-write' || true)"
 
     # The archive manifest matches the payload directory byte-for-byte.
     local payload
     payload=$(ml_payload_dir "${root}" file16)
     rm -rf "${ML_ARTIFACTS}/FILE-16-restore"
     mkdir -p "${ML_ARTIFACTS}/FILE-16-restore"
-    tar -xf "${out}-archive.stdout" -C "${ML_ARTIFACTS}/FILE-16-restore"
+    tar -xf "${out}-archive.tar" -C "${ML_ARTIFACTS}/FILE-16-restore"
     ml_manifest "${payload}" > "${ML_ARTIFACTS}/FILE-16-payload.manifest"
     ml_manifest "${ML_ARTIFACTS}/FILE-16-restore" > "${ML_ARTIFACTS}/FILE-16-restore.manifest"
     ml_expect "the restored manifest equals the payload manifest" "0" \
@@ -952,9 +966,9 @@ run_file_16() {
 
     # User files named like metadata stay ordinary data in the archive.
     ml_expect "the user metadata.json is exported as data" "true" \
-        "$(tar -tf "${out}-archive.stdout" | grep -qx 'metadata.json' && echo true || echo false)"
+        "$(tar -tf "${out}-archive.tar" | grep -qx 'metadata.json' && echo true || echo false)"
     ml_expect "the user stat.json is exported as data" "true" \
-        "$(tar -tf "${out}-archive.stdout" | grep -qx 'stat.json' && echo true || echo false)"
+        "$(tar -tf "${out}-archive.tar" | grep -qx 'stat.json' && echo true || echo false)"
     end_case
 }
 
@@ -1272,9 +1286,9 @@ run_file_22() {
     ml_expect "list-dirs hides reserved temporary files" "false" \
         "$(jq -r '."." | map(select(startswith(".topsailai-data-write-"))) | length > 0' \
             "${out}-list-dirs.stdout")"
-    ml_run_ok "${root}" "${out}-archive" get-archive file22
+    ml_run_ok "${root}" "${out}-archive" get-archive file22 --out "${out}-archive.tar"
     ml_expect "the archive hides reserved temporary files" "0" \
-        "$(tar -tf "${out}-archive.stdout" | grep -c 'topsailai-data-write' || true)"
+        "$(tar -tf "${out}-archive.tar" | grep -c 'topsailai-data-write' || true)"
 
     # A write cleans only expired reserved files in the target directory.
     ml_run_ok "${root}" "${out}-write" file write ordinary.txt --object file22 \
@@ -1363,10 +1377,10 @@ run_file_23() {
         "$(obj_get "${root}" file23 dup.txt)"
 
     # The archive round-trips the surviving payload byte-exactly.
-    ml_run_ok "${root}" "${out}-archive" get-archive file23
+    ml_run_ok "${root}" "${out}-archive" get-archive file23 --out "${out}-archive.tar"
     rm -rf "${ML_ARTIFACTS}/FILE-23-restore"
     mkdir -p "${ML_ARTIFACTS}/FILE-23-restore"
-    tar -xf "${out}-archive.stdout" -C "${ML_ARTIFACTS}/FILE-23-restore"
+    tar -xf "${out}-archive.tar" -C "${ML_ARTIFACTS}/FILE-23-restore"
     ml_manifest "${ML_ARTIFACTS}/FILE-23-restore" > "${ML_ARTIFACTS}/FILE-23-restore.manifest"
     ml_manifest "$(ml_payload_dir "${root}" file23)" > "${ML_ARTIFACTS}/FILE-23-payload.manifest"
     ml_expect "the archive round-trips the surviving payload" "0" \

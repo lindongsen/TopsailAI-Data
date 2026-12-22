@@ -466,7 +466,7 @@ func decryptToStdout(input io.Reader, passphrase []byte) error {
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("decrypt: rewind verified output: %w", err)
 	}
-	binaryErr := fmt.Errorf("%w: decrypted content looks like binary data; use --out to write it to a file", apperrors.ErrInvalidArgument)
+	binaryErr := fmt.Errorf("%w: the decrypted content is binary and cannot be written to stdout; pass --out <path> to save it to a file", apperrors.ErrInvalidArgument)
 	if err := copyToStdout(tmp, "decrypt", binaryErr); err != nil {
 		return err
 	}

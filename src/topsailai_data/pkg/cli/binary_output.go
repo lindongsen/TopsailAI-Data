@@ -1,10 +1,10 @@
 // Binary output safety for commands that stream object content to stdout.
 //
-// A terminal cannot display arbitrary bytes: printing binary content floods the
-// screen and can leave the terminal in a broken state while the command still
-// reports success. These helpers refuse binary content when stdout is an
-// interactive terminal, and write to a named local file atomically when the
-// caller asks for one.
+// A stdout stream cannot display arbitrary bytes: printing binary content
+// floods a terminal and corrupts it, and a redirected shell pipe silently
+// receives bytes the caller cannot inspect, while the command still reports
+// success. These helpers refuse binary content on the stdout path unless the
+// caller names a local file with --out, and write to that file atomically.
 package cli
 
 import (
@@ -17,18 +17,18 @@ import (
 	"unicode/utf8"
 )
 
-// terminalBinaryError marks a refusal caused by binary content on an
-// interactive terminal, so the copy helper can return the command-specific
-// message instead of wrapping it as a write failure.
-type terminalBinaryError struct {
+// binaryOutputError marks a refusal caused by binary content on the stdout
+// path, so the copy helper can return the command-specific message instead of
+// wrapping it as a write failure.
+type binaryOutputError struct {
 	err error
 }
 
 // Error returns the command-specific refusal message.
-func (e *terminalBinaryError) Error() string { return e.err.Error() }
+func (e *binaryOutputError) Error() string { return e.err.Error() }
 
 // Unwrap returns the wrapped command-specific error.
-func (e *terminalBinaryError) Unwrap() error { return e.err }
+func (e *binaryOutputError) Unwrap() error { return e.err }
 
 // looksBinary reports whether a byte sample is unlikely to be readable text. A
 // NUL byte or a sequence that is not valid UTF-8 marks binary content. A sample
@@ -120,33 +120,31 @@ func (s *binaryScanner) check(p []byte) bool {
 	return false
 }
 
-// terminalBinaryGuard refuses binary content written to an interactive
-// terminal. Every chunk is inspected, so a text prefix cannot hide binary data
-// that appears later in the stream.
-type terminalBinaryGuard struct {
+// binaryGuard refuses binary content written to stdout. Every chunk is
+// inspected, so a text prefix cannot hide binary data that appears later in the
+// stream.
+type binaryGuard struct {
 	w       io.Writer
 	scanner binaryScanner
 	err     error
 }
 
 // Write inspects the chunk and forwards it to w when it is text.
-func (g *terminalBinaryGuard) Write(p []byte) (int, error) {
+func (g *binaryGuard) Write(p []byte) (int, error) {
 	if g.scanner.check(p) {
-		return 0, &terminalBinaryError{err: g.err}
+		return 0, &binaryOutputError{err: g.err}
 	}
 	return g.w.Write(p)
 }
 
-// copyToStdout copies r to stdout. When stdout is an interactive terminal,
-// binary content is refused with binaryErr instead of printed. A redirected or
-// piped stdout receives the raw bytes unchanged.
+// copyToStdout copies r to stdout. Binary content is refused with binaryErr
+// instead of printed, whether stdout is a terminal, a pipe, or a redirect: a
+// caller that wants binary content names a local file with --out. Text content
+// streams to stdout unchanged.
 func copyToStdout(r io.Reader, command string, binaryErr error) error {
-	var w io.Writer = os.Stdout
-	if stdoutIsTerminal() {
-		w = &terminalBinaryGuard{w: os.Stdout, err: binaryErr}
-	}
+	w := io.Writer(&binaryGuard{w: os.Stdout, err: binaryErr})
 	if _, err := io.Copy(w, r); err != nil {
-		var refusal *terminalBinaryError
+		var refusal *binaryOutputError
 		if errors.As(err, &refusal) {
 			return refusal.err
 		}

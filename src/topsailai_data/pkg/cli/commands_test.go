@@ -1143,7 +1143,7 @@ func TestSearchUnsupportedCharacters(t *testing.T) {
 }
 
 func TestGetArchiveSuccess(t *testing.T) {
-	mgr, _, ctx := setupManager(t)
+	mgr, tmp, ctx := setupManager(t)
 
 	content := []byte("archive marker")
 	obj, err := mgr.CreateObject(ctx, "archobj", manager.CreateObjectOptions{
@@ -1160,13 +1160,18 @@ func TestGetArchiveSuccess(t *testing.T) {
 		t.Fatalf("write extra: %v", err)
 	}
 
-	out := captureStdout(t, func() {
-		if err := Run(ctx, mgr, []string{"get-archive", string(obj.ID)}); err != nil {
+	archive := filepath.Join(tmp, "archobj.tar")
+	captureStdout(t, func() {
+		if err := Run(ctx, mgr, []string{"get-archive", string(obj.ID), "--out", archive}); err != nil {
 			t.Fatalf("get-archive: %v", err)
 		}
 	})
+	archiveBytes, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatalf("read archive: %v", err)
+	}
 
-	tr := tar.NewReader(bytes.NewReader([]byte(out)))
+	tr := tar.NewReader(bytes.NewReader(archiveBytes))
 	found := map[string][]byte{}
 	for {
 		hdr, err := tr.Next()

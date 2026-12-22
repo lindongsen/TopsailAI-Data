@@ -109,7 +109,7 @@ run_stat_01() {
     ml_expect "show counts one read" "1" "$(stat_field "${root}" s1 read_count)"
     ml_run_ok "${root}" "${out}/get" get s1 s1.md
     ml_expect "get counts one read" "2" "$(stat_field "${root}" s1 read_count)"
-    ml_run_ok "${root}" "${out}/archive" get-archive s1
+    ml_run_ok "${root}" "${out}/archive" get-archive s1 --out "${out}/archive.tar"
     ml_expect "get-archive counts one read" "3" "$(stat_field "${root}" s1 read_count)"
     ml_expect "the write counter is untouched by reads" "1" \
         "$(stat_field "${root}" s1 write_count)"
@@ -145,8 +145,8 @@ run_stat_02() {
     ml_run_ok "${root}" "${out}/put" put s2 payload.txt --from "${out}/payload.txt"
     ml_expect "put counts one write" "2" "$(stat_field "${root}" s2 write_count)"
 
-    ml_run_ok "${root}" "${out}/archive" get-archive s2
-    ml_run_ok "${root}" "${out}/put-archive" put-archive s2 "${out}/archive.stdout"
+    ml_run_ok "${root}" "${out}/archive" get-archive s2 --out "${out}/archive.tar"
+    ml_run_ok "${root}" "${out}/put-archive" put-archive s2 "${out}/archive.tar"
     ml_expect "put-archive counts one write" "3" "$(stat_field "${root}" s2 write_count)"
 
     ml_run_ok "${root}" "${out}/update" update s2 --description "changed"
@@ -975,7 +975,7 @@ run_stat_15() {
     ml_run_ok "${root}" "${out}/put" put s15 big.bin --from "${out}/big.bin"
 
     TOPSAILAI_DATA_ROOT="${root}" "${ML_BIN}" get-archive s15 \
-        > "${out}/archive.tar" 2> "${out}/archive.stderr" &
+        --out "${out}/archive.tar" > "${out}/archive.stdout" 2> "${out}/archive.stderr" &
     local pid=$!
     sleep 0.05
     kill -TERM "${pid}" 2>/dev/null || true
@@ -992,9 +992,9 @@ run_stat_15() {
     ml_expect "the store still lists the object" "s15" \
         "$(jq -r '.[0].id' "${out}/list.stdout")"
 
-    ml_run_ok "${root}" "${out}/get" get s15 big.bin
+    ml_run_ok "${root}" "${out}/get" get s15 big.bin --out "${out}/get.out"
     ml_expect_sha "the payload is unchanged after the interruption" \
-        "${out}/get.stdout" "${big_sha}"
+        "${out}/get.out" "${big_sha}"
     end_case
 }
 
