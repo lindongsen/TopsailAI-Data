@@ -21,6 +21,7 @@ Generated test artifacts must remain under `.tmp/bdd`.
 | `show-update.feature` | Show metadata plus markdown and user files, update and clear a description, reject updates on deleted or ceased objects. |
 | `list-search.feature` | Empty structural output, pagination, both time sort directions, name/tag/classify matching, OR queries, invalid query syntax, deleted visibility, invalid output options. |
 | `search-content.feature` | Text search over the Markdown files of several objects: nested `.md` files across two objects, non-Markdown files never opened, case sensitivity, context lines, invalid pattern rejected before any read, unknown object id, missing object list, the empty `[]` result, bounded output, and unchanged read statistics. |
+| `cat-content.feature` | Printing every Markdown file of one object with a per-file marker, naming one file to narrow the output, the byte budget omitting the remaining files, and the unknown object id error. |
 | `tag-move.feature` | Add, remove, and idempotent tag operations; move preserving identity, timestamps, markdown, and extra data; rejection on non-active and unknown objects. |
 | `lifecycle-gc.feature` | Soft delete visibility, show for deleted and ceased objects, recover, ceased data rejection, dry-run GC, targeted GC, retention window, invalid GC status. |
 | `file-tool.feature` | The complete `file` command group: read windows, line ranges, context matching, multi-file reads, writes, inserts, appends, existence checks, folder creation, listings, sizes, line replacement, stdin precedence, and user payloads named like metadata markers. |
@@ -35,7 +36,7 @@ Generated test artifacts must remain under `.tmp/bdd`.
 
 ## Scenario and step counts
 
-The suite currently runs 167 scenarios and 1111 steps, all passing. Counts are
+The suite currently runs 171 scenarios and 1134 steps, all passing. Counts are
 recorded from an executed run, not estimated.
 
 ## Adding a scenario

@@ -595,6 +595,11 @@ is refused on stdout and requires `--out`.
 A path that is not a file inside the object returns `404` with
 `object_not_found`. An absolute path is rejected as an invalid argument.
 
+With `?quiet=1` the read is answered without recording a read statistic on the
+object. The CLI uses this for its read-only inspection command `cat-content`, so
+inspecting content does not inflate usage counters. The default (no `quiet`)
+keeps the historical counting behaviour used by `show` and `get`.
+
 Response: Raw file content
 
 The CLI's internal `search-content` scan adds `track_read=false`; this suppresses
@@ -704,9 +709,11 @@ GET /api/v1/objects/{id}/files
 ```
 
 Lists the payload file names of an object. This backs the remote
-implementation of the `show` command's folder structure rendering. The CLI's
-internal `search-content` scan adds `track_read=false`; ordinary callers omit it
-and retain normal read-stat behavior.
+implementation of the `show` command's folder structure rendering, and the
+`cat-content` command's markdown file discovery. The CLI's internal
+`search-content` scan adds `track_read=false` (ordinary callers omit it and
+retain normal read-stat behavior), and `cat-content` sends `?quiet=1`; in both
+cases the listing is answered without recording a read statistic.
 
 Response. `data` is a plain array of relative paths:
 

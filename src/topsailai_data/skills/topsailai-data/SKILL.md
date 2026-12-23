@@ -509,6 +509,7 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `list` | `list [--tag t1,t2] [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | List active objects, optionally filtered by tag, paginated, and sorted by the time prefix of the object path. Default format is YAML; use `json` for machine-readable output. Default sort is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
 | `search` | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | Search objects by name, tag, or classify path. Use `\|` in `<query>` for OR logic (e.g. `foo\|bar`). Spaces, tabs, and backslash escapes are not supported. Results are sorted by the time prefix of the object path; default is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
 | `search-content` | `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml\|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files ending in `.md` at any depth are opened. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output lists `{object, file, matches}` for files with at least one match, using the `read-context` line syntax (`{n}:line`, `{n}-line`). Output is bounded by `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` (default 16384); truncation keeps valid YAML/JSON and reports shown and total output and match counts. Searches do not increase `read_count`. An invalid pattern or unknown object id is an error; no match prints `[]`. Unindexed: every run scans the named objects' Markdown files. |
+| `cat-content` | `cat-content <id> [file...] [--max-bytes n] [--format text\|yaml\|json]` | Print the text of the Markdown payload files of one object in a single call. Without file arguments every file ending in `.md` at any depth is printed, sorted by path, each preceded by `--- file: <path> ---`. Named files narrow the output to those files. The whole output is bounded by `--max-bytes` (default the configured file read limit, `-1` lifts it); a file that does not fit is cut on a complete character and the rest are reported as omitted. Binary files are skipped and reported, never printed. Read-only: it does not advance the object's read counter. |
 | `tag` | `tag add <id> <tag>` or `tag remove <id> <tag>` | Add or remove an object-specific tag. |
 | `move` | `move <id> <new-classify...>` | Move an active object to a different classify path. The ID and name stay the same. |
 | `delete` | `delete <id>` | Soft-delete an active object. Marks the object as `deleted` but preserves actual data so it can be recovered. Finalization removes actual data and transitions the object to `ceased`. |
@@ -705,6 +706,31 @@ bin/topsailai-data search-content 'alpha|beta' --object one --context 1 --format
 - The scan is discovery and does not increment any object's `read_count`, even
   for zero matches or a multi-object search. Other read commands keep their
   existing counting behavior.
+
+#### Print the Markdown content of one object
+
+`cat-content` is the read counterpart of `search-content`: one invocation prints
+the Markdown files of one object.
+
+```
+bin/topsailai-data cat-content demo
+bin/topsailai-data cat-content demo notes/a.md notes/b.md
+bin/topsailai-data cat-content demo --max-bytes 4000 --format json
+```
+
+- Without file arguments every payload file whose name ends with `.md`, at any
+  depth, is printed, sorted by path; naming files narrows the output to them.
+- Each file starts with a marker line `--- file: <path> ---` so several files
+  stay distinguishable.
+- The output is bounded: the budget applies to the whole invocation, a file that
+  does not fit is cut on a complete character and ends with the truncation
+  suffix, and the remaining files are reported as omitted. Pass
+  `--max-bytes -1` to print everything.
+- A file whose bytes are binary prints `(skipped: binary content)` instead of
+  its bytes.
+- This is a read-only inspection: it does not change the object and does not
+  advance its read counter. Use `get` to save one file byte for byte and
+  `file read` to read one file of one object.
 
 #### Sorting results
 
@@ -2450,7 +2476,8 @@ Recursive discovery with object-boundary detection belongs to `list` and
 object. Content matching across one or more objects is the top-level
 `search-content`, which opens only the `.md` payload files of the named objects
 and reuses the `read-context` line matcher; the `file` group still searches one
-file of one object.
+file of one object. Content reading across one object is the top-level
+`cat-content`, which prints its `.md` payload files with a bounded output.
 
 ### Folders and the AGENTS.md marker
 

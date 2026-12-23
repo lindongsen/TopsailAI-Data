@@ -567,16 +567,25 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 
 	switch r.Method {
 	case http.MethodGet:
-		info, err := s.spaceBackend(r).StatActualFile(r.Context(), id, filename)
-		if err != nil {
-			s.errorResponseFor(w, err)
-			return
+		quiet := r.URL.Query().Get("quiet") == "1"
+		if !quiet {
+			info, err := s.spaceBackend(r).StatActualFile(r.Context(), id, filename)
+			if err != nil {
+				s.errorResponseFor(w, err)
+				return
+			}
+			if info.IsDir {
+				s.errorResponseCode(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("read %s: is a directory", filename))
+				return
+			}
 		}
-		if info.IsDir {
-			s.errorResponseCode(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("read %s: is a directory", filename))
-			return
+		var rc io.ReadCloser
+		var err error
+		if quiet {
+			rc, err = backend.ReadActualFileQuiet(r.Context(), s.spaceBackend(r), id, filename)
+		} else {
+			rc, err = s.spaceBackend(r).ReadActualFile(r.Context(), id, filename)
 		}
-		rc, err := s.spaceBackend(r).ReadActualFile(r.Context(), id, filename)
 		if err != nil {
 			s.errorResponseFor(w, err)
 			return
@@ -675,7 +684,13 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request, id mode
 		return
 	}
 
-	files, err := s.spaceBackend(r).ListActualFiles(r.Context(), id)
+	var files []string
+	var err error
+	if r.URL.Query().Get("quiet") == "1" {
+		files, err = backend.ListActualFilesQuiet(r.Context(), s.spaceBackend(r), id)
+	} else {
+		files, err = s.spaceBackend(r).ListActualFiles(r.Context(), id)
+	}
 	if err != nil {
 		s.errorResponseFor(w, err)
 		return

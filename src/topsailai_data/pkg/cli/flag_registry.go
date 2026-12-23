@@ -29,6 +29,7 @@ var commandFlagDeclarers = map[string][]flagDeclarer{
 	"list":           {func(fs *pflag.FlagSet) { declareListFlags(fs) }},
 	"search":         {func(fs *pflag.FlagSet) { declareSearchFlags(fs) }},
 	"search-content": {func(fs *pflag.FlagSet) { declareSearchContentFlags(fs) }},
+	"cat-content":    {func(fs *pflag.FlagSet) { declareCatContentFlags(fs) }},
 	"update":         {func(fs *pflag.FlagSet) { declareUpdateFlags(fs) }},
 	"recover":        {func(fs *pflag.FlagSet) { declareRecoverFlags(fs) }},
 	"gc":             {func(fs *pflag.FlagSet) { declareGCFlags(fs) }},
