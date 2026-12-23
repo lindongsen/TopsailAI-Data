@@ -84,6 +84,7 @@ requests extended it:
 | PRD-M05 | Binary output safety: `get`, `get-archive` and `decrypt` write text to stdout and require `--out` for binary content | Delivered (see `docs/DESIGN.md`) | `pkg/cli` |
 | PRD-M06 | Binary content safety for the `file` command group: text edit commands refuse binary targets and binary replacement content | Approved | `pkg/filetool` |
 | PRD-M07 | Content search across several objects: `search-content` matches a pattern line by line in the Markdown files of named objects | Approved | `pkg/filetool`, `pkg/cli` |
+| PRD-M08 | Multi-file content read: `cat-content` prints the Markdown files of one object with a bounded output | Approved | `pkg/filetool`, `pkg/cli` |
 
 A volume absent from this index does not exist.
 
@@ -307,3 +308,37 @@ A volume absent from this index does not exist.
 - Open question (deferred): whether server-wide maintenance endpoints
   (`gc`, `stats`) should be per-space or restricted; current decision scopes
   them to the caller's space.
+
+## PRD-M08: Print the Markdown content of one object
+
+### User-visible requirement
+
+- A user can read the text of several Markdown files of one object with a single
+  command: `cat-content <id> [file...]`, the read counterpart of
+  `search-content`.
+- Without file arguments every payload file whose name ends with `.md` is
+  printed, at any depth, including the object's own `<id>.md`. File arguments
+  narrow the output to the named files.
+- Every file is preceded by a boundary marker naming its path, so several files
+  stay distinguishable, and the files are printed in sorted path order.
+- The output is bounded: a byte budget applies to the whole output, a file that
+  does not fit is cut on a complete character with the truncation suffix, and
+  the remaining files are reported as omitted. `--max-bytes -1` lifts the limit.
+- A file whose bytes are binary is skipped and reported, never printed as text.
+- The command is a read-only inspection: it changes nothing and does not advance
+  the object's read counter.
+- Output is text by default, with `--format yaml|json` for a machine-readable
+  list of `{file, content, truncated, omitted, binary}` entries.
+- The command behaves identically against the local store and the remote server.
+
+### Acceptance criteria
+
+- One invocation prints every Markdown file of the object with a marker before
+  each, and never prints a file whose name does not end with `.md`.
+- Naming a file prints only that file; naming an unknown file is an error.
+- A small `--max-bytes` bounds the whole output, marks the cut file truncated
+  and the remaining files omitted.
+- A binary payload is reported as skipped and no binary byte reaches stdout.
+- The object's `read_count` and `write_count` are unchanged by the command.
+- A missing object id, an unknown object, and a malformed `--format` are refused
+  with a clear error and a non-zero exit.

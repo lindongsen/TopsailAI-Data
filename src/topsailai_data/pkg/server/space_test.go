@@ -129,3 +129,57 @@ func TestServer_SpaceIsolationOverHTTP(t *testing.T) {
 		t.Errorf("bob sees %+v, want empty (spaces must be isolated over HTTP)", bob)
 	}
 }
+
+// TestServer_QuietReadSkipsReadStatistic verifies the quiet=1 form of the two
+// payload read endpoints leaves the object's read counter untouched, which is
+// what the CLI's read-only cat-content inspection relies on.
+func TestServer_QuietReadSkipsReadStatistic(t *testing.T) {
+	srv, ts := spaceTestServer(t)
+	defer ts.Close()
+
+	aliceBackend, err := srv.resolver.Resolve("alice")
+	if err != nil {
+		t.Fatalf("resolve alice: %v", err)
+	}
+	if _, err := aliceBackend.CreateObject(context.Background(), "demo", manager.CreateObjectOptions{
+		Data: spaceObjectData("demo", "secret"),
+	}); err != nil {
+		t.Fatalf("create demo: %v", err)
+	}
+	before, err := aliceBackend.GetObjectStat(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("stat before: %v", err)
+	}
+
+	get := func(url string) {
+		t.Helper()
+		resp, err := http.DefaultClient.Do(spaceReq(http.MethodGet, url, "alice"))
+		if err != nil {
+			t.Fatalf("get %s: %v", url, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("get %s: status %d", url, resp.StatusCode)
+		}
+	}
+	get(ts.URL + "/api/v1/objects/demo/files?quiet=1")
+	get(ts.URL + "/api/v1/objects/demo/data/demo.md?quiet=1")
+
+	after, err := aliceBackend.GetObjectStat(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("stat after: %v", err)
+	}
+	if after.ReadCount != before.ReadCount {
+		t.Fatalf("quiet reads changed read_count: %d -> %d", before.ReadCount, after.ReadCount)
+	}
+
+	// The non-quiet form must keep the historical counting behaviour.
+	get(ts.URL + "/api/v1/objects/demo/data/demo.md")
+	counted, err := aliceBackend.GetObjectStat(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("stat counted: %v", err)
+	}
+	if counted.ReadCount <= before.ReadCount {
+		t.Fatalf("default read did not record a read: %d -> %d", before.ReadCount, counted.ReadCount)
+	}
+}

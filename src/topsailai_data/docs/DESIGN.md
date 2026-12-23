@@ -311,6 +311,7 @@ The CLI is named `topsailai-data`. Commands include:
 | `list [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | List active objects, optionally paginated. The default output format is YAML; use `--format json` for machine-readable JSON. |
 | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml|json]` | Search objects by name, tag, or classify path. Use `|` in `<query>` for OR logic (e.g. `foo|bar`). Spaces, tabs, and backslash escapes are not supported. The default output format is YAML; use `--format json` for machine-readable JSON. |
 | `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files whose name ends with `.md` (at any depth) are opened; other extensions are never read. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output is a list of `{object, file, matches}` entries for the files with at least one match, where each match line keeps the `read-context` syntax (`{n}:line`, `{n}-line`). An invalid pattern or an unknown object id is an error, never an empty result. No match prints `[]`. Every run scans the named objects' Markdown files; there is no index. |
+| `cat-content <id> [file...] [--max-bytes n] [--format text\|yaml\|json]` | Print the text of the Markdown payload files of one object in a single call. Without file arguments every file whose name ends with `.md` is printed, at any depth. Each file starts with `--- file: <path> ---`. The whole output is bounded by `--max-bytes` (default the configured file read limit, `-1` lifts it); the cut falls on a complete character and remaining files are reported as omitted. Binary files are skipped and reported. Read-only: it does not advance the object's read counter. |
 | `tag add <id> <tag>` | Add a tag to an object. |
 | `tag remove <id> <tag>` | Remove a tag from an object. |
 | `get <id> <object-file> [--out <local-path\|->]` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination. Text content goes to stdout unless `--out` names a local file; `--out -` explicitly selects stdout. Binary content requires `--out` and is refused on the stdout path. A local output is written through a temporary file and published by rename, so a failure leaves an existing destination untouched. |
@@ -1288,3 +1289,43 @@ Existing plaintext objects and files are unchanged and remain fully readable.
 The format version lives in the container header, so a future format change can
 be detected without touching object metadata. An older build that does not know
 the container treats a `.enc` file as ordinary binary payload data.
+
+## 23. Multi-file content read
+
+`cat-content <id> [file...]` is the read counterpart of `search-content`: one
+invocation prints the Markdown payload files of one object. The implementation
+lives in `pkg/cli/cat_content.go`, with the bounded window reader
+`filetool.ReadTextWindow` and a non-counting payload read seam.
+
+**File selection.** Without file arguments the payload file list is taken from
+the actual-data adapter and filtered to names ending with `.md`, at any depth,
+including the object's mandatory `<id>.md`. Named files are cleaned, de-duplicated
+and used as given, so a caller can print one file without listing the payload.
+Paths are sorted so two runs over the same object print the same order.
+
+**Output shape.** Text output (the default) prints one marker line
+`--- file: <path> ---` per file followed by its content. A binary file prints
+`(skipped: binary content)` instead of its bytes, and a file beyond the budget
+prints `(omitted: output limit reached)`. `--format yaml|json` returns a list of
+`{file, content, truncated, omitted, binary}` entries.
+
+**Bounded output.** The budget applies to the whole invocation. It is resolved
+once: an explicit `--max-bytes` wins, otherwise the configured file read limit
+applies, otherwise the built-in default. The budget is spent in file order; a
+file that does not fit is cut on a complete UTF-8 rune and ends with the
+truncation suffix, and the remaining files are marked omitted. `-1` disables the
+limit. A binary test runs on the raw window before decoding, so a binary payload
+is never printed as text.
+
+**No read statistic.** The command is an inspection, so it uses the quiet read
+seam: `backend.ListActualFilesQuiet` and `backend.ReadActualFileQuiet`, which the
+local and HTTP backends implement (`Manager.ListActualFilesQuiet`,
+`Manager.ReadActualFileQuiet`). The backend falls back to the counting call when
+it does not implement the optional `QuietBackend` interface. The HTTP backend
+sends `?quiet=1`, and the server answers those two endpoints without recording a
+read, so a remote inspection leaves the remote read counter untouched as well.
+The ordinary `show` and `get` paths keep their counting behaviour.
+
+**Errors.** A missing object id, an unknown object, a named file that does not
+exist, and a malformed `--format` are refused with a clear error and a non-zero
+exit.

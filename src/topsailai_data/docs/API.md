@@ -595,6 +595,11 @@ is refused on stdout and requires `--out`.
 A path that is not a file inside the object returns `404` with
 `object_not_found`. An absolute path is rejected as an invalid argument.
 
+With `?quiet=1` the read is answered without recording a read statistic on the
+object. The CLI uses this for its read-only inspection command `cat-content`, so
+inspecting content does not inflate usage counters. The default (no `quiet`)
+keeps the historical counting behaviour used by `show` and `get`.
+
 Response: Raw file content
 
 #### Stat File (HEAD)
@@ -700,7 +705,9 @@ GET /api/v1/objects/{id}/files
 ```
 
 Lists the payload file names of an object. This backs the remote
-implementation of the `show` command's folder structure rendering.
+implementation of the `show` command's folder structure rendering, and the
+`cat-content` command's markdown file discovery. With `?quiet=1` the listing is
+answered without recording a read statistic.
 
 Response. `data` is a plain array of relative paths:
 
