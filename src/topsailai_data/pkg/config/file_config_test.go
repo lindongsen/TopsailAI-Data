@@ -12,6 +12,7 @@ func clearFileEnv(t *testing.T) {
 	for _, key := range []string{
 		EnvPrefix + "ROOT",
 		EnvPrefix + "FILE_MAX_BYTES",
+		EnvPrefix + "SEARCH_CONTENT_MAX_BYTES",
 		EnvPrefix + "FILE_WHITE_LIST_NO_TRUNCATE_EXT",
 	} {
 		t.Setenv(key, "")
@@ -114,5 +115,31 @@ func TestValidateRejectsNegativeFileMaxBytes(t *testing.T) {
 
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected an error for a negative limit")
+	}
+}
+
+func TestLoadSearchContentMaxBytes(t *testing.T) {
+	clearFileEnv(t)
+	if cfg, err := Load(); err != nil {
+		t.Fatalf("Load default: %v", err)
+	} else if cfg.SearchContentMaxBytes != DefaultSearchContentMaxBytes {
+		t.Fatalf("default = %d, want %d", cfg.SearchContentMaxBytes, DefaultSearchContentMaxBytes)
+	}
+
+	t.Setenv(EnvPrefix+"SEARCH_CONTENT_MAX_BYTES", "4096")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load configured value: %v", err)
+	}
+	if cfg.SearchContentMaxBytes != 4096 {
+		t.Fatalf("configured value = %d, want 4096", cfg.SearchContentMaxBytes)
+	}
+}
+
+func TestLoadSearchContentMaxBytesRejectsSmallValue(t *testing.T) {
+	clearFileEnv(t)
+	t.Setenv(EnvPrefix+"SEARCH_CONTENT_MAX_BYTES", "1023")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected a value below the minimum to fail")
 	}
 }

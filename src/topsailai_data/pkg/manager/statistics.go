@@ -13,9 +13,24 @@ import (
 
 const statReadDebounce = time.Minute
 
+type readTrackingDisabledKey struct{}
+
+// WithoutReadTracking returns a context that suppresses read-stat updates.
+// It is used by discovery operations such as search-content whose scans must
+// not make objects appear to have been explicitly read by a user.
+func WithoutReadTracking(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readTrackingDisabledKey{}, true)
+}
+
+// ReadTrackingDisabled reports whether read-stat updates are suppressed.
+func ReadTrackingDisabled(ctx context.Context) bool {
+	disabled, _ := ctx.Value(readTrackingDisabledKey{}).(bool)
+	return disabled
+}
+
 // recordRead counts an opened stream under existing or short-lived shared custody.
 func (m *Manager) recordRead(ctx context.Context, obj *models.Object, held *local.Lock) {
-	if !m.TrackStat || obj == nil || obj.Status != models.ObjectStatusActive {
+	if ReadTrackingDisabled(ctx) || !m.TrackStat || obj == nil || obj.Status != models.ObjectStatusActive {
 		return
 	}
 	if held == nil {
@@ -82,6 +97,7 @@ func (m *Manager) acquireStatisticCustody(ctx context.Context, id models.ObjectI
 		}
 	}
 }
+
 // TopStatsOptions controls the behavior of TopObjectStats.
 type TopStatsOptions struct {
 	// By specifies the ranking criterion: "read", "write", or "last_read".

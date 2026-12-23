@@ -597,6 +597,10 @@ A path that is not a file inside the object returns `404` with
 
 Response: Raw file content
 
+The CLI's internal `search-content` scan adds `track_read=false`; this suppresses
+usage-stat updates for that discovery scan only. Ordinary clients omit it, and
+ordinary reads continue to increment `read_count`.
+
 #### Stat File (HEAD)
 
 ```
@@ -700,7 +704,9 @@ GET /api/v1/objects/{id}/files
 ```
 
 Lists the payload file names of an object. This backs the remote
-implementation of the `show` command's folder structure rendering.
+implementation of the `show` command's folder structure rendering. The CLI's
+internal `search-content` scan adds `track_read=false`; ordinary callers omit it
+and retain normal read-stat behavior.
 
 Response. `data` is a plain array of relative paths:
 

@@ -74,7 +74,8 @@ silently selects false.
 A value that cannot be parsed stops the command before any store access. The
 process prints `error: load configuration: ...` and exits non-zero. This applies
 to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
-`FILE_MAX_BYTES`, and a `STAT_FLUSH` value other than `sync` or `async`.
+`FILE_MAX_BYTES`, a `SEARCH_CONTENT_MAX_BYTES` value below 1024, and a
+`STAT_FLUSH` value other than `sync` or `async`.
 
 ## Reference
 
@@ -90,6 +91,7 @@ to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
 | `TOPSAILAI_DATA_STAT_FLUSH` | `sync` | Accepted values are `sync` and `async`. The value is validated, but the current implementation always writes statistics synchronously, so `async` behaves like `sync`. |
 | `TOPSAILAI_DATA_LOG_LEVEL` | `INFO` | Accepted and upper-cased, but the current implementation does not apply it to the logger, so the level has no effect on output. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | `30000` | Byte limit applied when reading a file whose extension is not whitelisted. Must be a positive integer. |
+| `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` | `16384` | Maximum serialized size of `search-content` output. A larger result is truncated with complete shown and total line counts. Must be at least 1024 bytes. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | built-in list | Comma-separated extension override for the no-truncate whitelist. `*` disables truncation for every extension and `!*` forces truncation for every extension. |
 | `TOPSAILAI_DATA_ADAPTER_<KEY>` | none | Adapter-specific setting. The suffix is lower-cased and placed in the adapter configuration map. Unknown keys are accepted without validation. |
 | `TOPSAILAI_DATA_SERVER_URL` | unset | Base URL of a remote store, for example `http://127.0.0.1:8080`. It only configures the address; `-t/--target server` is what selects the remote store. |

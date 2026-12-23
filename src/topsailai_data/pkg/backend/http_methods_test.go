@@ -12,6 +12,7 @@ import (
 
 	"github.com/topsailai/topsailai_data/pkg/config"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
+	"github.com/topsailai/topsailai_data/pkg/manager"
 )
 
 // TestHTTPBackend_ListActualFiles verifies the request path and the decoded
@@ -454,6 +455,35 @@ func TestHTTPBackend_ActualDataPathEscapesSegments(t *testing.T) {
 		server.Close()
 		if captured != tc.wantPath {
 			t.Errorf("StatActualFile(%q) path = %q, want %q", tc.filename, captured, tc.wantPath)
+		}
+	}
+}
+
+func TestHTTPBackendCarriesReadTrackingSuppression(t *testing.T) {
+	queries := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.RawQuery
+		if strings.HasSuffix(r.URL.Path, "/files") {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"code": 0, "message": "success", "data": []string{"demo.md"}})
+			return
+		}
+		_, _ = io.WriteString(w, "content")
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	ctx := manager.WithoutReadTracking(context.Background())
+	if _, err := b.ListActualFiles(ctx, "demo"); err != nil {
+		t.Fatalf("ListActualFiles: %v", err)
+	}
+	rc, err := b.ReadActualFile(ctx, "demo", "demo.md")
+	if err != nil {
+		t.Fatalf("ReadActualFile: %v", err)
+	}
+	_ = rc.Close()
+	for i := 0; i < 2; i++ {
+		if got := <-queries; got != "track_read=false" {
+			t.Fatalf("query = %q, want track_read=false", got)
 		}
 	}
 }

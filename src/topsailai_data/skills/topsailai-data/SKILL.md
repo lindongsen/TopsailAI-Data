@@ -508,7 +508,7 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `update` | `update <id> [--description <text>]` | Update an active object's metadata. Currently supports updating the description. Pass an empty value (`--description ""`) to clear the description. |
 | `list` | `list [--tag t1,t2] [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | List active objects, optionally filtered by tag, paginated, and sorted by the time prefix of the object path. Default format is YAML; use `json` for machine-readable output. Default sort is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
 | `search` | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | Search objects by name, tag, or classify path. Use `\|` in `<query>` for OR logic (e.g. `foo\|bar`). Spaces, tabs, and backslash escapes are not supported. Results are sorted by the time prefix of the object path; default is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
-| `search-content` | `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml\|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files ending in `.md` at any depth are opened. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output lists `{object, file, matches}` for files with at least one match, using the `read-context` line syntax (`{n}:line`, `{n}-line`). An invalid pattern or unknown object id is an error; no match prints `[]`. Unindexed: every run scans the named objects' Markdown files. |
+| `search-content` | `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml\|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files ending in `.md` at any depth are opened. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output lists `{object, file, matches}` for files with at least one match, using the `read-context` line syntax (`{n}:line`, `{n}-line`). Output is bounded by `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` (default 16384); truncation keeps valid YAML/JSON and reports shown and total output and match counts. Searches do not increase `read_count`. An invalid pattern or unknown object id is an error; no match prints `[]`. Unindexed: every run scans the named objects' Markdown files. |
 | `tag` | `tag add <id> <tag>` or `tag remove <id> <tag>` | Add or remove an object-specific tag. |
 | `move` | `move <id> <new-classify...>` | Move an active object to a different classify path. The ID and name stay the same. |
 | `delete` | `delete <id>` | Soft-delete an active object. Marks the object as `deleted` but preserves actual data so it can be recovered. Finalization removes actual data and transitions the object to `ceased`. |
@@ -698,6 +698,13 @@ bin/topsailai-data search-content 'alpha|beta' --object one --context 1 --format
 - An invalid pattern or an unknown object id is an error, not an empty result;
   a search that matches nothing prints `[]`.
 - Each run scans the named objects' Markdown files; there is no index.
+- The serialized output is capped by `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES`
+  (default `16384`). A truncated list ends with a summary carrying the shown and
+  total output-line and matching-line counts, so the response remains useful and
+  parseable without a `--limit` flag.
+- The scan is discovery and does not increment any object's `read_count`, even
+  for zero matches or a multi-object search. Other read commands keep their
+  existing counting behavior.
 
 #### Sorting results
 
@@ -1427,6 +1434,7 @@ source declares it, the built-in default is used as the third location.
 | `TOPSAILAI_DATA_STAT_FLUSH` | no | `sync` | Accepted values are `sync` and `async`. Validated, but statistics are always written synchronously. |
 | `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Accepted and upper-cased, but not yet applied to the logger, so it has no effect on output. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit for reading a file whose extension is not whitelisted. |
+| `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` | no | `16384` | Maximum serialized `search-content` output size; must be at least 1024 bytes. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override. `*` disables truncation; `!*` forces it. |
 | `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). It only configures the server; `-t/--target server` is what selects it. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |

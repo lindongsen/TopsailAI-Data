@@ -421,6 +421,9 @@ func (b *HTTPBackend) ReadActualFile(ctx context.Context, id models.ObjectID, fi
 	if err != nil {
 		return nil, err
 	}
+	if manager.ReadTrackingDisabled(ctx) {
+		path += "?track_read=false"
+	}
 	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
@@ -589,6 +592,9 @@ func (b *HTTPBackend) StatActualFile(ctx context.Context, id models.ObjectID, fi
 
 func (b *HTTPBackend) ListActualFiles(ctx context.Context, id models.ObjectID) ([]string, error) {
 	path := fmt.Sprintf("/api/v1/objects/%s/files", id)
+	if manager.ReadTrackingDisabled(ctx) {
+		path += "?track_read=false"
+	}
 	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err

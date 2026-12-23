@@ -100,3 +100,19 @@ Feature: Content search across several objects
       | search-content |
       | alpha          |
     Then the command fails with "--object <id> is required"
+
+  Scenario: Content search does not count as an object read
+    Given an isolated topsailai-data store
+    And an object "stable" with files:
+      | path      | content           |
+      | stable.md | needle present\n |
+      | other.md  | no match here\n |
+    And I record the stat of object "stable"
+    When I run topsailai-data with arguments:
+      | search-content |
+      | needle         |
+      | --object       |
+      | stable         |
+    Then the command succeeds
+    And stdout contains "1:needle present"
+    And the stat of object "stable" is unchanged

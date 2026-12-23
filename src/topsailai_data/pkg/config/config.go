@@ -22,9 +22,12 @@ const (
 
 	// DefaultStatFlush is the default object-stat flush mode.
 	DefaultStatFlush = "sync"
-
 	// DefaultFileMaxBytes is the default message size limit for file reads.
 	DefaultFileMaxBytes = 30000
+
+	// DefaultSearchContentMaxBytes is the default byte budget of the match
+	// lines emitted by search-content.
+	DefaultSearchContentMaxBytes = 16384
 )
 
 // Config holds the runtime configuration for topsailai_data.
@@ -60,6 +63,9 @@ type Config struct {
 	// extension is not whitelisted.
 	FileMaxBytes int
 
+	// SearchContentMaxBytes is the maximum serialized output size for search-content.
+	SearchContentMaxBytes int
+
 	// FileNoTruncateExtensions overrides the built-in no-truncate extension
 	// whitelist. "*" disables truncation and "!*" forces it.
 	FileNoTruncateExtensions []string
@@ -73,15 +79,16 @@ func Load() (*Config, error) {
 	_ = loadDotEnv()
 
 	cfg := &Config{
-		Root:                os.Getenv(EnvPrefix + "ROOT"),
-		MetadataAdapter:     os.Getenv(EnvPrefix + "METADATA_ADAPTER"),
-		ActualDataAdapter:   os.Getenv(EnvPrefix + "ACTUAL_DATA_ADAPTER"),
-		CeasedRetentionDays: DefaultCeasedRetentionDays,
-		LogLevel:            DefaultLogLevel,
-		TrackStat:           true,
-		StatFlush:           DefaultStatFlush,
-		FileMaxBytes:        DefaultFileMaxBytes,
-		AdapterConfig:       make(map[string]string),
+		Root:                  os.Getenv(EnvPrefix + "ROOT"),
+		MetadataAdapter:       os.Getenv(EnvPrefix + "METADATA_ADAPTER"),
+		ActualDataAdapter:     os.Getenv(EnvPrefix + "ACTUAL_DATA_ADAPTER"),
+		CeasedRetentionDays:   DefaultCeasedRetentionDays,
+		LogLevel:              DefaultLogLevel,
+		TrackStat:             true,
+		StatFlush:             DefaultStatFlush,
+		FileMaxBytes:          DefaultFileMaxBytes,
+		SearchContentMaxBytes: DefaultSearchContentMaxBytes,
+		AdapterConfig:         make(map[string]string),
 	}
 
 	if cfg.Root == "" {
@@ -130,6 +137,13 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("invalid %sFILE_MAX_BYTES: must be a positive integer", EnvPrefix)
 		}
 		cfg.FileMaxBytes = limit
+	}
+	if v := os.Getenv(EnvPrefix + "SEARCH_CONTENT_MAX_BYTES"); v != "" {
+		limit, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || limit < 1024 {
+			return nil, fmt.Errorf("invalid %sSEARCH_CONTENT_MAX_BYTES: must be an integer of at least 1024", EnvPrefix)
+		}
+		cfg.SearchContentMaxBytes = limit
 	}
 	if v := os.Getenv(EnvPrefix + "FILE_WHITE_LIST_NO_TRUNCATE_EXT"); v != "" {
 		cfg.FileNoTruncateExtensions = splitExtensions(v)
@@ -184,6 +198,12 @@ func (c *Config) Validate() error {
 	}
 	if c.FileMaxBytes < 0 {
 		return fmt.Errorf("%sFILE_MAX_BYTES must be positive", EnvPrefix)
+	}
+	if c.SearchContentMaxBytes == 0 {
+		c.SearchContentMaxBytes = DefaultSearchContentMaxBytes
+	}
+	if c.SearchContentMaxBytes < 1024 {
+		return fmt.Errorf("%sSEARCH_CONTENT_MAX_BYTES must be at least 1024", EnvPrefix)
 	}
 	return nil
 }

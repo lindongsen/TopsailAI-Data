@@ -247,6 +247,13 @@ A volume absent from this index does not exist.
 - Every result names the object and the file, and carries the matching lines
   with their 1-based line numbers; output is YAML by default and JSON with
   `--format json`. No match prints an empty list and succeeds.
+- Default output is bounded to prevent a broad pattern from flooding a caller.
+  The byte budget is configurable without adding a `--limit` flag. A truncated
+  response stays valid YAML or JSON and ends with a summary containing shown
+  and total output-line and matching-line counts.
+- A content search is discovery rather than an explicit object read, so it does
+  not change any searched object's `read_count`, including zero-match and
+  multi-object searches against local or server stores.
 - A command that cannot run says why and changes nothing: an invalid pattern is
   refused before any object is read, and an unknown or inactive object id is
   refused before any file is scanned, so a typo never reads as "no match".
@@ -267,6 +274,9 @@ A volume absent from this index does not exist.
 - A pattern with no match prints an empty list and exits 0; an unknown object
   id fails with an error naming the object.
 - Malformed `--format` and a missing `--object` are refused with a clear error.
+- A result larger than the configured budget is bounded, remains parseable, and
+  reports complete counts; `read_count` is unchanged before and after matching
+  and zero-match searches over one or several objects.
 
 ### Non-goals
 

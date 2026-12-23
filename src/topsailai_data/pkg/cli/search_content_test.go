@@ -3,10 +3,14 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/topsailai/topsailai_data/pkg/backend"
+	"github.com/topsailai/topsailai_data/pkg/config"
 	"github.com/topsailai/topsailai_data/pkg/manager"
+	"github.com/topsailai/topsailai_data/pkg/models"
 )
 
 // runSearchContentCLI runs one "search-content" invocation and returns stdout.
@@ -167,5 +171,94 @@ func TestSearchContentDeduplicatesObjectIds(t *testing.T) {
 		if got[index] != want[index] {
 			t.Fatalf("expected %v, got %v", want, got)
 		}
+	}
+}
+
+func TestSearchContentBoundsLargeOutputAndReportsCompleteCounts(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	mgr.Config().SearchContentMaxBytes = 1024
+	var content strings.Builder
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&content, "needle line %03d with enough text to exceed the output budget\n", i)
+	}
+	createObjectWithFiles(t, ctx, mgr, "large", map[string]string{"large.md": content.String()})
+
+	out := runSearchContentCLI(t, ctx, mgr, "needle", "--object", "large", "--format", "json")
+	if len(out) > mgr.Config().SearchContentMaxBytes {
+		t.Fatalf("output length = %d, want <= %d", len(out), mgr.Config().SearchContentMaxBytes)
+	}
+	var parsed []contentSearchFile
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("bounded output must remain valid JSON: %v\n%s", err, out)
+	}
+	last := parsed[len(parsed)-1]
+	if !last.Truncated || last.TotalLines != 200 || last.TotalMatchingLines != 200 {
+		t.Fatalf("truncation summary lost complete counts: %+v", last)
+	}
+	if last.ShownLines <= 0 || last.ShownLines >= last.TotalLines || last.ShownMatchingLines != last.ShownLines {
+		t.Fatalf("unexpected shown counts: %+v", last)
+	}
+	if !strings.Contains(last.Message, "output truncated") {
+		t.Fatalf("summary message = %q", last.Message)
+	}
+}
+
+func TestSearchContentDoesNotIncrementReadCount(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "one", map[string]string{
+		"one.md": "needle\n",
+		"a.md":   "no match\n",
+	})
+	createObjectWithFiles(t, ctx, mgr, "two", map[string]string{
+		"two.md": "nothing here\n",
+	})
+
+	before := make(map[models.ObjectID]uint64)
+	for _, id := range []models.ObjectID{"one", "two"} {
+		stat, err := mgr.GetObjectStat(ctx, id)
+		if err != nil {
+			t.Fatalf("stat before search for %s: %v", id, err)
+		}
+		before[id] = stat.ReadCount
+	}
+
+	_ = runSearchContentCLI(t, ctx, mgr, "needle", "--object", "one,two", "--format", "json")
+	_ = runSearchContentCLI(t, ctx, mgr, "absent", "--object", "one,two", "--format", "json")
+
+	for _, id := range []models.ObjectID{"one", "two"} {
+		stat, err := mgr.GetObjectStat(ctx, id)
+		if err != nil {
+			t.Fatalf("stat after search for %s: %v", id, err)
+		}
+		if stat.ReadCount != before[id] {
+			t.Fatalf("read_count for %s changed from %d to %d", id, before[id], stat.ReadCount)
+		}
+	}
+}
+
+func TestSearchContentDoesNotIncrementRemoteReadCount(t *testing.T) {
+	remote, url := newRemoteServer(t)
+	ctx := context.Background()
+	createObjectWithFiles(t, ctx, remote, "remote", map[string]string{
+		"remote.md": "needle\n",
+		"other.md":  "no match\n",
+	})
+	before, err := remote.GetObjectStat(ctx, "remote")
+	if err != nil {
+		t.Fatalf("stat before remote search: %v", err)
+	}
+	cfg := &config.Config{SearchContentMaxBytes: config.DefaultSearchContentMaxBytes}
+	client := backend.NewHTTPBackendWithConfig(url, testServerToken, testSpaceID, cfg)
+	captureStdout(t, func() {
+		if err := runSearchContent(ctx, client, []string{"needle", "--object", "remote", "--format", "json"}); err != nil {
+			t.Fatalf("remote search-content: %v", err)
+		}
+	})
+	after, err := remote.GetObjectStat(ctx, "remote")
+	if err != nil {
+		t.Fatalf("stat after remote search: %v", err)
+	}
+	if after.ReadCount != before.ReadCount {
+		t.Fatalf("remote read_count changed from %d to %d", before.ReadCount, after.ReadCount)
 	}
 }

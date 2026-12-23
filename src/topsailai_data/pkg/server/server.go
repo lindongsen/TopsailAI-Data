@@ -556,6 +556,9 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request, id models.Ob
 
 // handleActualData handles actual data operations.
 func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.URL.Query().Get("track_read") == "false" {
+		r = r.WithContext(manager.WithoutReadTracking(r.Context()))
+	}
 	filename := strings.TrimPrefix(r.URL.Path, "/api/v1/objects/"+string(id)+"/data/")
 	if err := adapters.ValidateActualFilename(filename); err != nil {
 		s.errorResponseFor(w, err)
@@ -664,6 +667,9 @@ func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, id models.Ob
 // remote implementation of Backend.ListActualFiles, which the "show" command
 // uses to render the folder structure.
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.URL.Query().Get("track_read") == "false" {
+		r = r.WithContext(manager.WithoutReadTracking(r.Context()))
+	}
 	if r.Method != http.MethodGet {
 		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
 		return

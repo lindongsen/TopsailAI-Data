@@ -88,6 +88,9 @@ The product has three principal boundaries:
 - File operations use the same manager and adapter semantics locally and over
   HTTP. The HTTP boundary may carry operation parameters, but must not
   reimplement read-modify-write logic in the client.
+- A content-search scan carries an explicit no-read-stat intent across the HTTP
+  boundary. The server applies it only to the scan's file listing and reads;
+  ordinary file reads keep their existing usage-stat behavior.
 - The multi-space cutover is a clean start: pre-multi-space stores are not
   migrated or imported. A store created before this change is not a valid
   multi-space root.
