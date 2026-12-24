@@ -118,6 +118,10 @@ func (m *mockBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, 
 	return nil
 }
 
+func (m *mockBackend) MoveActualFile(ctx context.Context, id models.ObjectID, source string, destination string, overwrite bool) error {
+	return nil
+}
+
 func (m *mockBackend) GetObjectStat(ctx context.Context, id models.ObjectID) (*models.ObjectStat, error) {
 	return &models.ObjectStat{}, nil
 }

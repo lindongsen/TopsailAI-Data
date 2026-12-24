@@ -1936,9 +1936,11 @@ mode: a file command without `--object` is rejected.
 | `exists` | `file exists <name=path...> --object <id> [--format yaml\|json]` | Check several paths for existence. |
 | `mkdirs` | `file mkdirs <dir...> --object <id>` | Create folders, each seeded with an `AGENTS.md` marker so the folder is discoverable. An existing folder is left untouched. |
 | `list-dirs` | `file list-dirs <dir...> --object <id> [--format yaml\|json]` | List several folders with sorted entries. |
+| `list` | `file list <folder> --object <id> [--sort name:asc\|name:desc] [--limit n] [--format yaml\|json]` | List immediate regular files and return `folder`, `files`, and the pre-limit `total`. Default sort is ascending and `--limit 0` is unlimited. |
 | `size` | `file size <file_path> --object <id>` | Report a regular file size in bytes; folders are refused. |
 | `overwrite-lines` | `file overwrite-lines <file_path> <start_num> --object <id> [--end n] [--content <text>\|--from <path\|->]` | Replace a line range and print a unified diff. Redirected standard input is read when neither `--content` nor `--from` is given. |
 | `insert` | `file insert <file_path> <line_num> --object <id> [--content <text>\|--from <path\|->] [--before]` | Insert content before or after a line and print a unified diff. Redirected standard input is read when neither `--content` nor `--from` is given. |
+| `mv` | `file mv <source> <destination> --object <id> [--force]` | Move or rename one regular file, creating destination parents. Existing destinations require `--force`; folders and the root `<object>.md` are refused. |
 | `delete` | `file delete <file_path> --object <id>` | Remove one file. The object root, the mandatory `<object>.md` boundary file, and folders are refused. A missing file reports `object not found`. |
 
 ### Examples
@@ -2180,6 +2182,58 @@ notes/2026:
     - AGENTS.md
 ```
 
+#### List and count files in one folder
+
+`file list` returns immediate regular files only. It sorts before limiting, and
+`total` is the complete file count before the limit. Child folders are not
+counted or traversed.
+
+```text
+bin/topsailai-data file list notes --object project--acme--billing --sort name:desc --limit 2 --format json
+```
+
+```json
+{
+  "folder": "notes",
+  "files": [
+    "new.md",
+    "log.md"
+  ],
+  "total": 3
+}
+```
+
+Use `--sort name:asc` for ascending order. The default is `name:asc`;
+`--limit 0` returns all immediate regular files. A negative limit and any other
+sort value are rejected.
+
+#### Move or rename one file
+
+`file mv` moves one regular file inside the same object and prints `OK`. Missing
+destination parents are created, which makes moving a ledger item between state
+folders one operation instead of a write followed by a delete.
+
+```text
+bin/topsailai-data file mv ledger/open/entry.md ledger/done/entry.md --object project--acme--billing
+```
+
+```text
+OK
+```
+
+An existing destination is refused so neither file is lost. Pass `--force` only
+when replacement is intentional:
+
+```text
+bin/topsailai-data file mv drafts/entry.md published/entry.md --object project--acme--billing --force
+```
+
+The operation refuses folders, the object root, and the mandatory root
+`<object>.md` as either source or destination. Source and destination must be
+different paths. A local move is one rename under the object lock; a server
+target sends one server-side move request under the same lock rather than
+emulating the operation with read/write/delete calls.
+
 #### Report a file size
 
 ```
@@ -2355,6 +2409,11 @@ script can rely on the exit code.
 | `read-lines` start is greater than end | `error: file read-lines: invalid line range: start_num (5) > end_num (3)` |
 | `read-files` without paths | `error: file read-files: expected at least 1 argument(s), got 0` |
 | Competing writer holds the lock | `error: ... object is locked by another process` |
+| `list` with unsupported sort | `error: file list: invalid parameter: invalid sort=...: must be name:asc or name:desc` |
+| `list` with negative limit | `error: file list: invalid parameter: invalid limit=...: must be zero or positive` |
+| `mv` destination exists | `error: file mv: ... destination file "..." already exists; pass --force to replace it` |
+| `mv` on a folder | `error: file mv: ... is a folder, only files can be moved` |
+| `mv` on the boundary Markdown | `error: file mv: ... marks the object boundary and cannot be moved or replaced` |
 | `delete` on the boundary Markdown | `error: file delete: delete file: invalid argument: "<object>.md" marks the object boundary and cannot be deleted` |
 | `delete` on a folder | `error: file delete: delete file: invalid argument: "notes" is a folder, only files can be deleted` |
 | `delete` on the object root | `error: file delete: objectfs: cannot delete the object root` |
@@ -2438,6 +2497,8 @@ waiting, so an interactive invocation never hangs.
 - `file` with no subcommand prints the subcommand list and exits `0`. `-h` or
   `--help` after a subcommand prints that subcommand's usage, behavior, and flag
   details together with the global target option.
+- `mv` moves exactly one regular file and prints `OK`. It creates missing destination parents, refuses replacement unless `--force` is explicit, protects the root boundary Markdown, and records one object write. Folder and cross-object moves are not supported.
+- `file list` returns immediate regular files only. It sorts before applying `--limit`, reports the pre-limit file count in `total`, and uses `--limit 0` for unlimited output.
 - `delete` removes exactly one regular file and prints `OK`. It refuses the
   mandatory `<object>.md` boundary file, any folder, and the object root, so it
   can never invalidate the object. Empty parent folders created only for the
@@ -2466,6 +2527,11 @@ notes:
     - AGENTS.md
     - design.md
 ```
+
+`file list <folder>` reports only the immediate regular files in one folder.
+Its `total` field is the folder's immediate file count before limiting; child
+folders do not contribute. Use `--sort name:asc|name:desc` and `--limit n` for a
+deterministic bounded result.
 
 `exists` reports a boolean per named path and accepts files and folders alike.
 `size` reports a byte count, and `read` returns content.

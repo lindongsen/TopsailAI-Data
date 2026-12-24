@@ -113,7 +113,9 @@ func fileSubcommands() []Command {
 		{Name: "exists", Usage: "exists <name=path...> --object <id> [--format yaml|json]", Run: runFileExists},
 		{Name: "mkdirs", Usage: "mkdirs <dir...> --object <id>", Run: runFileMkdirs},
 		{Name: "list-dirs", Usage: "list-dirs <dir...> --object <id> [--format yaml|json]", Run: runFileListDirs},
+		{Name: "list", Usage: "list <folder> --object <id> [--sort name:asc|name:desc] [--limit n] [--format yaml|json]", Run: runFileList},
 		{Name: "size", Usage: "size <file_path> --object <id>", Run: runFileSize},
+		{Name: "mv", Usage: "mv <source> <destination> --object <id> [--force]", Run: runFileMove},
 		{Name: "overwrite-lines", Usage: "overwrite-lines <file_path> <start_num> --object <id> [--end n] [--content <text>|--from <path|->]", Run: runFileOverwriteLines},
 		{Name: "insert", Usage: "insert <file_path> <line_num> --object <id> [--content <text>|--from <path|->] [--before]", Run: runFileInsert},
 		{Name: "delete", Usage: "delete <file_path> --object <id>", Run: runFileDelete},
@@ -138,7 +140,9 @@ func fileSubcommandDetails(name string) []string {
 		"exists":          "Flags: --object <id> (required), --format yaml|json (default yaml). Each positional argument must be name=path.",
 		"mkdirs":          "Flags: --object <id> (required). Explicitly created folders receive AGENTS.md markers; an empty path or . addresses the object root and adds no marker.",
 		"list-dirs":       "Flags: --object <id> (required), --format yaml|json (default yaml). An empty path or . lists the object root; per-folder failures are returned as Error values.",
+		"list":            "Flags: --object <id> (required), --sort name:asc|name:desc (default name:asc), --limit <n> (default 0, unlimited), --format yaml|json (default yaml). Lists immediate regular files only and returns folder, files, and total before limiting.",
 		"size":            "Flags: --object <id> (required). Reports bytes for a regular file and refuses folders.",
+		"mv":              "Flags: --object <id> (required), --force. Moves one regular file, creates destination parents, refuses an existing destination unless --force, and protects folders and the root <object>.md boundary.",
 		"overwrite-lines": "Flags: --object <id> (required), --end <line> (0 replaces only start; -1 replaces to EOF), --content <text>, --from <path|->. Returns only a unified diff; re-read line numbers before another edit.",
 		"insert":          "Flags: --object <id> (required), --before, --content <text>, --from <path|->. The reference line must exist; returns a unified diff.",
 		"delete":          "Flags: --object <id> (required). Removes one regular file; refuses the object root, folders, and the mandatory <object>.md boundary.",
@@ -582,6 +586,39 @@ func runFileListDirs(ctx context.Context, b backend.Backend, args []string) erro
 	return printStructured(*format, result)
 }
 
+// declareFileListFlags declares the flags of "file list".
+func declareFileListFlags(fs *pflag.FlagSet) (sortOrder *string, limit *int, format, objectID *string) {
+	return fs.String("sort", "name:asc", "sort order: name:asc or name:desc"),
+		fs.Int("limit", 0, "maximum files to return; 0 returns all"),
+		fs.String("format", "yaml", "output format: yaml or json"),
+		fs.String("object", "", "data object that holds the folder (required)")
+}
+
+// runFileList implements "file list".
+func runFileList(ctx context.Context, b backend.Backend, args []string) error {
+	fs := newFlagSet("file list")
+	sortOrder, limit, format, objectID := declareFileListFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 1, 1); err != nil {
+		return fmt.Errorf("file list: %w", err)
+	}
+	if err := validateListFormat(*format); err != nil {
+		return fmt.Errorf("file list: %w", err)
+	}
+	target, err := objectFS(ctx, b, *objectID)
+	if err != nil {
+		return fmt.Errorf("file list: %w", err)
+	}
+	result, err := filetool.ListFiles(remaining[0], filetool.ListFilesOptions{Sort: *sortOrder, Limit: *limit, FS: target})
+	if err != nil {
+		return fmt.Errorf("file list: %w", err)
+	}
+	return printStructured(*format, result)
+}
+
 // declareFileSizeFlags declares the flags of "file size".
 func declareFileSizeFlags(fs *pflag.FlagSet) (objectID *string) {
 	return fs.String("object", "", "data object that holds the file (required)")
@@ -707,6 +744,34 @@ func runFileInsert(ctx context.Context, b backend.Backend, args []string) error 
 		return fmt.Errorf("file insert: %w", err)
 	}
 	fmt.Fprint(os.Stdout, diff)
+	return nil
+}
+
+// declareFileMoveFlags declares the flags of "file mv".
+func declareFileMoveFlags(fs *pflag.FlagSet) (force *bool, objectID *string) {
+	return fs.Bool("force", false, "replace an existing destination file"),
+		fs.String("object", "", "data object that holds the files (required)")
+}
+
+// runFileMove implements "file mv".
+func runFileMove(ctx context.Context, b backend.Backend, args []string) error {
+	fs := newFlagSet("file mv")
+	force, objectID := declareFileMoveFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	remaining := fs.Args()
+	if err := requireArgs(remaining, 2, 2); err != nil {
+		return fmt.Errorf("file mv: %w", err)
+	}
+	target, err := objectFS(ctx, b, *objectID)
+	if err != nil {
+		return fmt.Errorf("file mv: %w", err)
+	}
+	if err := filetool.MoveFileWithFS(remaining[0], remaining[1], *force, target); err != nil {
+		return fmt.Errorf("file mv: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, "OK")
 	return nil
 }
 

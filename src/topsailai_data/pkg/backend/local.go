@@ -114,6 +114,10 @@ func (b *LocalBackend) DeleteActualFile(ctx context.Context, id models.ObjectID,
 	return b.mgr.DeleteActualFile(ctx, id, filename)
 }
 
+func (b *LocalBackend) MoveActualFile(ctx context.Context, id models.ObjectID, source string, destination string, overwrite bool) error {
+	return b.mgr.MoveActualFile(ctx, id, source, destination, overwrite)
+}
+
 // Statistics
 
 func (b *LocalBackend) GetObjectStat(ctx context.Context, id models.ObjectID) (*models.ObjectStat, error) {

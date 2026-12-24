@@ -33,11 +33,15 @@ The product has three principal boundaries:
 | S-01 | CLI/HTTP client ↔ `pkg/server` | client → server | HTTP/JSON | Admission token (`Authorization: Bearer`), space selector (`x-external-user-id`), object operations | Missing/invalid token → `401`; missing/invalid `x-external-user-id` → `400`; no token configured → reject all data requests | Client-defined; server has no retry | Breaking: `x-external-user-id` is now required on every data request | `pkg/server` |
 | S-02 | `pkg/server` ↔ per-space store (`pkg/backend` local) | server → storage | In-process / filesystem | One resolved space per request; all object operations scoped to that space | Space resolution failure → `5xx`; cross-space access is impossible by construction | N/A | Each space is an independent store root under `{ROOT}/spaces/{user-id}/` | `pkg/server`, `pkg/backend` |
 | S-03 | Core ↔ external authorization provider | core → provider | Defined interface seam (no concrete provider this phase) | A future provider would receive a subject/action and return allow/deny | Fail-closed: a missing or erroring provider denies | Provider-defined | Seam only; no provider is wired in this phase | `pkg/server` (seam), future provider (impl) |
+| S-04 | CLI/HTTP client ↔ server payload file mutation | client → server | HTTP/JSON | One source path, one destination path, and explicit overwrite intent within one object | Invalid/protected path → `400`; missing source → `404`; existing destination or lock contention → `409`; no client-side move fallback | Client-defined; mutation is not retried automatically | Additive endpoint; existing file endpoints are unchanged | `pkg/backend`, `pkg/server`, `pkg/manager` |
 
 ## Ownership and write model
 
 - **Object data**: one authoritative writer per object within a space. The
-  manager serializes mutations with the object's meta lock. No cross-space
+  manager serializes mutations with the object's meta lock. A payload file move
+  validates source, destination, overwrite intent, and boundary protection while
+  holding that one lock; the server performs the move as one request rather than
+  exposing a client-side read/write/delete window. No cross-space
   writer exists.
 - **Space routing**: the server is the sole resolver of `x-external-user-id`
   to a space. Clients never select a space by path or identifier other than the

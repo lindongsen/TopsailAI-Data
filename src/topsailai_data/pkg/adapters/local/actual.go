@@ -720,18 +720,94 @@ func (a *actualDataAdapter) DeleteFile(ctx context.Context, ref string, filename
 	return nil
 }
 
+// MoveFile renames one regular payload file while the caller holds object
+// custody. Missing destination parents are created. Existing destinations are
+// refused unless overwrite is explicit, and folders and the mandatory root
+// Markdown are never moved or replaced.
+func (a *actualDataAdapter) MoveFile(ctx context.Context, ref string, source string, destination string, overwrite bool) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	resultRef := ref
+	ref, err := a.resolveRef(ref)
+	if err != nil {
+		return err
+	}
+	for _, filename := range []string{source, destination} {
+		if err := validateActualFilename(filename); err != nil {
+			return err
+		}
+		if isBoundaryMarkdown(ref, filename) {
+			return fmt.Errorf("%w: %q marks the object boundary and cannot be moved or replaced", errors.ErrInvalidArgument, filename)
+		}
+	}
+	sourcePath, err := resolvePayloadFile(ref, source)
+	if err != nil {
+		return err
+	}
+	destinationPath, err := resolvePayloadFile(ref, destination)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(sourcePath) == filepath.Clean(destinationPath) {
+		return fmt.Errorf("%w: %q and %q", errors.ErrSourceDestinationSameFile, source, destination)
+	}
+	sourceInfo, err := os.Lstat(sourcePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, source)
+		}
+		return fmt.Errorf("stat source file %q: %w", source, relativePathError(err, source))
+	}
+	if sourceInfo.IsDir() {
+		return fmt.Errorf("%w: %q is a folder, only files can be moved", errors.ErrInvalidArgument, source)
+	}
+	if !sourceInfo.Mode().IsRegular() {
+		return fmt.Errorf("%w: %q is not a regular file", errors.ErrInvalidArgument, source)
+	}
+	if destinationInfo, statErr := os.Lstat(destinationPath); statErr == nil {
+		if os.SameFile(sourceInfo, destinationInfo) {
+			return fmt.Errorf("%w: %q and %q", errors.ErrSourceDestinationSameFile, source, destination)
+		}
+		if destinationInfo.IsDir() {
+			return fmt.Errorf("%w: %q is a folder, only files can be moved", errors.ErrInvalidArgument, destination)
+		}
+		if !destinationInfo.Mode().IsRegular() {
+			return fmt.Errorf("%w: %q is not a regular file", errors.ErrInvalidArgument, destination)
+		}
+		if !overwrite {
+			return fmt.Errorf("%w: destination file %q already exists; pass --force to replace it", errors.ErrObjectExists, destination)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("stat destination file %q: %w", destination, relativePathError(statErr, destination))
+	}
+	if err := os.MkdirAll(filepath.Dir(destinationPath), 0o755); err != nil {
+		return fmt.Errorf("create parent directories for file %q: %w", destination, relativePathError(err, destination))
+	}
+	if err := os.Rename(sourcePath, destinationPath); err != nil {
+		return fmt.Errorf("move file %q to %q: %w", source, destination, relativePathError(err, destination))
+	}
+	slog.Debug("moved payload file", "ref", resultRef, "source", source, "destination", destination, "overwrite", overwrite)
+	if err := RemoveEmptyParents(sourcePath, ref); err != nil {
+		return fmt.Errorf("clean empty payload parents: %w", err)
+	}
+	return nil
+}
+
 // rejectBoundaryMarkdown refuses removal of the mandatory object Markdown that
 // marks the payload boundary. Only the file at the object root is protected; a
 // nested file with the same name is ordinary actual data.
 func rejectBoundaryMarkdown(ref string, filename string) error {
-	clean := filepath.ToSlash(filepath.Clean(filename))
-	if strings.Contains(clean, "/") {
-		return nil
-	}
-	if clean == filepath.Base(ref)+".md" {
+	if isBoundaryMarkdown(ref, filename) {
 		return fmt.Errorf("%w: %q marks the object boundary and cannot be deleted", errors.ErrInvalidArgument, filename)
 	}
 	return nil
+}
+
+// isBoundaryMarkdown reports whether filename is the mandatory root Markdown.
+func isBoundaryMarkdown(ref string, filename string) bool {
+	clean := filepath.ToSlash(filepath.Clean(filename))
+	return !strings.Contains(clean, "/") && clean == filepath.Base(ref)+".md"
 }
 
 // Move copies the object directory from oldRef to newRef. For the local adapter

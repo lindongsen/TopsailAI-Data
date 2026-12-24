@@ -843,3 +843,93 @@ Feature: File and folder capabilities inside a data object
       | demo |
     Then the command succeeds
     And stdout contains "markdown"
+
+  Scenario: Move a ledger file into another state folder
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path                    | content     |
+      | ledger/open/entry.md    | ledger body |
+    When I run the file command with arguments:
+      | mv |
+      | ledger/open/entry.md |
+      | ledger/done/entry.md |
+      | --object |
+      | demo |
+    Then the command succeeds
+    And object "demo" file "ledger/done/entry.md" equals "ledger body"
+    When I run the file command with arguments:
+      | exists |
+      | source=ledger/open/entry.md |
+      | --object |
+      | demo |
+      | --format |
+      | json |
+    Then the command succeeds
+    And stdout contains "source"
+    And stdout contains "false"
+
+  Scenario: Refuse to overwrite a moved file unless forced
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path             | content     |
+      | source/entry.md  | source body |
+      | target/entry.md  | target body |
+    When I run the file command with arguments:
+      | mv |
+      | source/entry.md |
+      | target/entry.md |
+      | --object |
+      | demo |
+    Then the command fails with "pass --force to replace it"
+    And object "demo" file "source/entry.md" equals "source body"
+    And object "demo" file "target/entry.md" equals "target body"
+    When I run the file command with arguments:
+      | mv |
+      | source/entry.md |
+      | target/entry.md |
+      | --object |
+      | demo |
+      | --force |
+    Then the command succeeds
+    And object "demo" file "target/entry.md" equals "source body"
+
+  Scenario: Protect the object boundary from file move
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path          | content |
+      | notes/a.md    | note    |
+    When I run the file command with arguments:
+      | mv |
+      | demo.md |
+      | notes/index.md |
+      | --object |
+      | demo |
+    Then the command fails with "marks the object boundary and cannot be moved"
+    And object "demo" file "demo.md" contains "demo"
+
+  Scenario: List and count immediate folder files in descending order
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path             | content |
+      | notes/a.md       | a       |
+      | notes/c.md       | c       |
+      | notes/b.md       | b       |
+      | notes/nested/x.md | x      |
+    When I run the file command with arguments:
+      | list |
+      | notes |
+      | --object |
+      | demo |
+      | --sort |
+      | name:desc |
+      | --limit |
+      | 2 |
+      | --format |
+      | json |
+    Then the command succeeds
+    And stdout contains "total"
+    And stdout contains "3"
+    And stdout contains "c.md"
+    And stdout contains "b.md"
+    And stdout does not contain "a.md"
+    And stdout does not contain "nested"

@@ -487,3 +487,27 @@ func TestHTTPBackendCarriesReadTrackingSuppression(t *testing.T) {
 		}
 	}
 }
+
+// TestHTTPBackend_MoveActualFile verifies one HTTP request carries the source,
+// destination, and explicit overwrite intent.
+func TestHTTPBackend_MoveActualFile(t *testing.T) {
+	var got map[string]interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/objects/demo/files/move" {
+			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"code":0,"message":"success","data":null}`)
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "").(*HTTPBackend)
+	if err := b.MoveActualFile(context.Background(), "demo", "open/a.md", "done/a.md", true); err != nil {
+		t.Fatalf("MoveActualFile: %v", err)
+	}
+	if got["source"] != "open/a.md" || got["destination"] != "done/a.md" || got["overwrite"] != true {
+		t.Fatalf("move request = %#v", got)
+	}
+}

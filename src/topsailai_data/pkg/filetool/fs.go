@@ -86,6 +86,10 @@ type FS interface {
 	// DeleteFile removes one file. It removes a single regular file, never a
 	// folder, so a caller cannot accidentally remove a whole subtree.
 	DeleteFile(path string) error
+
+	// MoveFile renames one regular file. It creates missing destination parents
+	// and replaces an existing destination only when overwrite is true.
+	MoveFile(source string, destination string, overwrite bool) error
 }
 
 // OSFS implements FS over the operating-system file system.
@@ -354,6 +358,44 @@ func (OSFS) DeleteFile(path string) error {
 		return err
 	}
 	return nil
+}
+
+// MoveFile renames one operating-system file and creates missing destination
+// parents. Existing destinations are refused unless overwrite is explicit.
+func (OSFS) MoveFile(source string, destination string, overwrite bool) error {
+	sourceInfo, err := os.Lstat(source)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("%w: %s", ErrFileNotFound, source)
+		}
+		return err
+	}
+	if sourceInfo.IsDir() {
+		return fmt.Errorf("%w: %s is a folder, only files can be moved", ErrInvalidParameter, source)
+	}
+	if !sourceInfo.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s is not a regular file", ErrInvalidParameter, source)
+	}
+	if filepath.Clean(source) == filepath.Clean(destination) {
+		return fmt.Errorf("%w: source and destination are the same file", ErrInvalidParameter)
+	}
+	if destinationInfo, statErr := os.Lstat(destination); statErr == nil {
+		if os.SameFile(sourceInfo, destinationInfo) {
+			return fmt.Errorf("%w: source and destination are the same file", ErrInvalidParameter)
+		}
+		if destinationInfo.IsDir() {
+			return fmt.Errorf("%w: %s is a folder, only files can be moved", ErrInvalidParameter, destination)
+		}
+		if !overwrite {
+			return fmt.Errorf("%w: destination file %q already exists; pass --force to replace it", ErrInvalidParameter, destination)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(source, destination)
 }
 
 // resolveFS returns the effective file system, falling back to OSFS when the

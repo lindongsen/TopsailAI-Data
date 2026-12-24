@@ -573,6 +573,29 @@ func (m *Manager) DeleteActualFile(ctx context.Context, id models.ObjectID, file
 	return nil
 }
 
+// MoveActualFile renames one regular file while holding exclusive object
+// custody. The adapter validates overwrite intent, folder targets, and the
+// mandatory object boundary. A successful move advances UpdatedAt and records
+// exactly one write statistic.
+func (m *Manager) MoveActualFile(ctx context.Context, id models.ObjectID, source string, destination string, overwrite bool) error {
+	obj, lock, err := m.lockActiveObject(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer releaseNamespaceLock(lock)
+
+	if err := m.actual.MoveFile(ctx, obj.DataRef, source, destination, overwrite); err != nil {
+		return fmt.Errorf("move file: %w", err)
+	}
+
+	obj.UpdatedAt = time.Now()
+	if err := m.meta.Update(ctx, obj); err != nil {
+		return err
+	}
+	m.recordWrite(ctx, obj)
+	return nil
+}
+
 // MoveObject moves an active object to a new classify path. The object name
 // does not change. If classify begins with the object's time prefix, that
 // prefix is stripped so users may pass either a classify path or a full path.

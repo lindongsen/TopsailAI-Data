@@ -24,7 +24,7 @@ Generated test artifacts must remain under `.tmp/bdd`.
 | `cat-content.feature` | Printing every Markdown file of one object with a per-file marker, naming one file to narrow the output, the byte budget omitting the remaining files, and the unknown object id error. |
 | `tag-move.feature` | Add, remove, and idempotent tag operations; move preserving identity, timestamps, markdown, and extra data; rejection on non-active and unknown objects. |
 | `lifecycle-gc.feature` | Soft delete visibility, show for deleted and ceased objects, recover, ceased data rejection, dry-run GC, targeted GC, retention window, invalid GC status. |
-| `file-tool.feature` | The complete `file` command group: read windows, line ranges, context matching, multi-file reads, writes, inserts, appends, existence checks, folder creation, listings, sizes, line replacement, stdin precedence, and user payloads named like metadata markers. |
+| `file-tool.feature` | The complete `file` command group: read windows, line ranges, context matching, multi-file reads, writes, inserts, appends, existence checks, folder creation, directory listings, sorted and bounded immediate-file listing with total counts, file moves and overwrite protection, sizes, line replacement, stdin precedence, and user payloads named like metadata markers. |
 | `file-archive-marker.feature` | Archive updates preserving or replacing the mandatory Markdown marker. |
 | `archive-overlap.feature` | Rejecting archive sources that overlap the target object for `put-archive` and `recover --from`. |
 | `same-file-input.feature` | Rejecting a `put` source that is the destination file. |
@@ -36,7 +36,7 @@ Generated test artifacts must remain under `.tmp/bdd`.
 
 ## Scenario and step counts
 
-The suite currently runs 171 scenarios and 1134 steps, all passing. Counts are
+The suite currently runs 176 scenarios and 1174 steps, all passing. Counts are
 recorded from an executed run, not estimated.
 
 ## Adding a scenario

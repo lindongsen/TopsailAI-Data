@@ -707,9 +707,11 @@ read or write a path outside a data object.
 | `exists` | Check several paths for existence | `<name=path...> --object <id> [--format yaml\|json]` |
 | `mkdirs` | Create folders, each seeded with an `AGENTS.md` marker | `<dir...> --object <id>` |
 | `list-dirs` | List several folders | `<dir...> --object <id> [--format yaml\|json]` |
+| `list` | List and count immediate regular files in one folder | `<folder> --object <id> [--sort name:asc\|name:desc] [--limit n] [--format yaml\|json]` |
 | `size` | Report a file size in bytes | `<file_path> --object <id>` |
 | `overwrite-lines` | Replace a line range and return a diff | `<file_path> <start_num> --object <id> [--end n] [--content <text>\|--from <path\|->]` |
 | `insert` | Insert content before or after a line and return a diff | `<file_path> <line_num> --object <id> [--content <text>\|--from <path\|->] [--before]` |
+| `mv` | Move or rename one regular file inside the object | `<source> <destination> --object <id> [--force]` |
 | `delete` | Remove one file | `<file_path> --object <id>` |
 
 ### 20.2 Object Scoping
@@ -819,9 +821,12 @@ mutating global state.
 ### 20.7 Discovery Inside an Object
 
 `list-dirs` lists the immediate entries of each named folder inside the object
-and does not recurse, so a deeper level must be named explicitly. `exists`
-reports a boolean per named path and accepts files and folders alike. `size`
-reports a byte count, and `read` returns content.
+and does not recurse, so a deeper level must be named explicitly. `file list`
+returns only immediate regular file names plus `total`, sorts by `name:asc`
+(default) or `name:desc`, and applies a non-negative `limit` after sorting; zero
+means unlimited. Child folders are neither returned nor included in `total`.
+`exists` reports a boolean per named path and accepts files and folders alike.
+`size` reports a byte count, and `read` returns content.
 
 There is no recursive walk and no search-by-name command in the `file` group.
 Recursive discovery with object-boundary detection belongs to `list` and
@@ -833,7 +838,7 @@ file of one object.
 
 ### 20.8 Testing
 
-- `pkg/filetool` unit tests cover all fourteen capabilities, including
+- `pkg/filetool` unit tests cover all sixteen capabilities, including
   truncation, whitelist overrides, encoding fallback, line-ending preservation,
   the `end_num` sentinel rules, and single-file removal that refuses a folder.
 - `pkg/objectfs` unit tests cover path normalization, root listing, metadata
@@ -841,7 +846,7 @@ file of one object.
   root and the payload boundary Markdown.
 - `pkg/cli` tests exercise every subcommand through the command layer with an
   explicit configuration, including a table-driven test proving that all
-  fourteen subcommands reject a missing `--object`.
+  sixteen subcommands reject a missing `--object`.
 - `tests/bdd/features/file-tool.feature` runs the real binary against an
   isolated store. Objects are created through `create` and their content is
   verified through `get`, so the scenarios exercise the public surface end to
@@ -927,7 +932,26 @@ object folder. A folder that still holds another file is retained. The reserved
 validation, so a caller cannot remove a temporary file that a concurrent write
 may be publishing.
 
-### 20.11 Binary Content Refusal
+### 20.11 Single-File Relocation
+
+`file mv <source> <destination> --object <id> [--force]` moves or renames one
+regular payload file within the same object. It is a write: the manager holds
+one exclusive object lock while the adapter validates both paths, creates
+missing destination parents, performs the rename, removes empty source parents,
+updates `UpdatedAt`, and records one write statistic. A server target sends one
+`POST /api/v1/objects/{id}/files/move` request and executes the same manager
+operation; it never emulates a move with separate client-side reads and writes.
+
+The operation is deliberately file-only. The source and destination must differ,
+folders and non-regular files are refused, and the object root and mandatory
+root `<object>.md` cannot be moved or replaced. Parent traversal and the
+`.topsailai-data-write-*` namespace remain invalid. An existing regular-file
+destination is refused unless `--force` is explicit; refusal leaves both files
+unchanged. Local relocation uses `rename`, so a successful publication is atomic
+within the object's filesystem. Recursive folder movement and cross-object moves
+are separate operations and are not inferred from this command.
+
+### 20.12 Binary Content Refusal
 
 The `file` command group is a text tool. An edit that would rewrite binary
 content as text is refused with `ErrBinaryContent` instead of silently corrupting

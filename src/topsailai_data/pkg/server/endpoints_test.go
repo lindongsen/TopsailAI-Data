@@ -264,3 +264,35 @@ func TestServer_GCObjectsAcceptsEmptyBody(t *testing.T) {
 		}
 	}
 }
+
+type moveFileTrackingBackend struct {
+	mockBackend
+	called      bool
+	source      string
+	destination string
+	overwrite   bool
+}
+
+func (b *moveFileTrackingBackend) MoveActualFile(_ context.Context, _ models.ObjectID, source string, destination string, overwrite bool) error {
+	b.called = true
+	b.source = source
+	b.destination = destination
+	b.overwrite = overwrite
+	return nil
+}
+
+// TestServer_MoveActualFile verifies the dedicated endpoint dispatches one
+// lock-scoped move instead of composing a client-side read, write, and delete.
+func TestServer_MoveActualFile(t *testing.T) {
+	backend := &moveFileTrackingBackend{}
+	handler := New(backend, &Config{Addr: "127.0.0.1:0", Token: testToken, MaxBodyBytes: 1024 * 1024}).Handler()
+	req := authedReq(http.MethodPost, "/api/v1/objects/demo/files/move", strings.NewReader(`{"source":"open/a.md","destination":"done/a.md","overwrite":true}`))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if !backend.called || backend.source != "open/a.md" || backend.destination != "done/a.md" || !backend.overwrite {
+		t.Fatalf("move = called:%v source:%q destination:%q overwrite:%v", backend.called, backend.source, backend.destination, backend.overwrite)
+	}
+}

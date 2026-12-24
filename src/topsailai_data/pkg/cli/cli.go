@@ -239,7 +239,7 @@ func registeredCommands() []Command {
 			"  topsailai-data decrypt key.enc --object demo --out key.txt",
 			"  topsailai-data decrypt secret.enc --key-file key | wc -c",
 		}, Run: runDecrypt},
-		{Name: "file", Usage: "file <subcommand> [arguments] (read, read-lines, read-around, read-context, read-files, write, append, exists, mkdirs, list-dirs, size, overwrite-lines, insert, delete)", Run: runFile},
+		{Name: "file", Usage: "file <subcommand> [arguments] (read, read-lines, read-around, read-context, read-files, write, append, exists, mkdirs, list-dirs, list, size, mv, overwrite-lines, insert, delete)", Run: runFile},
 		{Name: "serve", Group: "server", Usage: "serve [--addr host:port] [--token <token>] [--max-body <MB>]", Details: []string{
 			"Start the HTTP server that exposes the local store to remote clients.",
 			"",

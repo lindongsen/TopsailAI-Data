@@ -404,6 +404,20 @@ func (f *ObjectFS) DeleteFile(p string) error {
 	return f.b.DeleteActualFile(f.ctx, f.id, name)
 }
 
+// MoveFile renames one file within the object. The backend performs the move
+// under one object lock and enforces overwrite and boundary rules.
+func (f *ObjectFS) MoveFile(source string, destination string, overwrite bool) error {
+	sourceName, err := normalize(source)
+	if err != nil {
+		return err
+	}
+	destinationName, err := normalize(destination)
+	if err != nil {
+		return err
+	}
+	return f.b.MoveActualFile(f.ctx, f.id, sourceName, destinationName, overwrite)
+}
+
 // listAll returns every file path inside the object without reading file data.
 func (f *ObjectFS) listAll() ([]string, error) {
 	return f.b.ListActualFiles(f.ctx, f.id)

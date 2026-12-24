@@ -94,7 +94,9 @@ func TestFileCommandRequiresObject(t *testing.T) {
 		"exists":          {"exists", "a=x.md"},
 		"mkdirs":          {"mkdirs", "folder"},
 		"list-dirs":       {"list-dirs", ""},
+		"list":            {"list", "."},
 		"size":            {"size", "x.md"},
+		"mv":              {"mv", "x.md", "y.md"},
 		"overwrite-lines": {"overwrite-lines", "x.md", "1", "--content", "c"},
 		"insert":          {"insert", "x.md", "1", "--content", "c"},
 		"delete":          {"delete", "x.md"},
@@ -777,7 +779,7 @@ func TestFileGroupPrintsUsage(t *testing.T) {
 	if !strings.Contains(out, "Usage: topsailai-data file") {
 		t.Fatalf("expected file usage, got %q", out)
 	}
-	for _, name := range []string{"read", "write", "overwrite-lines", "insert", "mkdirs", "delete"} {
+	for _, name := range []string{"read", "write", "overwrite-lines", "insert", "mkdirs", "list", "mv", "delete"} {
 		if !strings.Contains(out, name) {
 			t.Fatalf("expected usage to list %s, got %q", name, out)
 		}

@@ -370,7 +370,13 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request) {
 		case "move":
 			s.handleMove(w, r, objectID)
 		case "files":
-			s.handleListFiles(w, r, objectID)
+			if len(parts) == 3 && parts[2] == "move" {
+				s.handleMoveFile(w, r, objectID)
+			} else if len(parts) == 2 {
+				s.handleListFiles(w, r, objectID)
+			} else {
+				s.errorResponse(w, http.StatusNotFound, "unknown action")
+			}
 		case "cleanup":
 			s.handleCleanupCreating(w, r, objectID)
 		default:
@@ -670,6 +676,29 @@ func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, id models.Ob
 	}
 
 	s.successResponse(w, stat)
+}
+
+// handleMoveFile moves one payload file inside an object as one server-side
+// mutation. Validation and the object lock are owned by the manager and adapter.
+func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.Method != http.MethodPost {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Source      string `json:"source"`
+		Destination string `json:"destination"`
+		Overwrite   bool   `json:"overwrite"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.spaceBackend(r).MoveActualFile(r.Context(), id, req.Source, req.Destination, req.Overwrite); err != nil {
+		s.errorResponseFor(w, err)
+		return
+	}
+	s.successResponse(w, nil)
 }
 
 // handleListFiles lists the payload file names of an object. It backs the

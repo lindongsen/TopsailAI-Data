@@ -141,6 +141,12 @@ type ActualDataAdapter interface {
 	// to, but never including, the object folder.
 	DeleteFile(ctx context.Context, ref string, filename string) error
 
+	// MoveFile renames one regular file within an object's actual data. It
+	// creates missing destination parents and replaces an existing regular file
+	// only when overwrite is true. It never moves folders or the mandatory
+	// object Markdown. The caller retains object custody for the whole move.
+	MoveFile(ctx context.Context, ref string, source string, destination string, overwrite bool) error
+
 	// Move relocates the actual data for an object to a new adapter-specific reference.
 	// For local adapters newRef is the new relative payload path; source cleanup
 	// is coordinated by the manager after metadata publication.

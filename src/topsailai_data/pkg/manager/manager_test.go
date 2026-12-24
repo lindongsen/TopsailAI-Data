@@ -1454,6 +1454,9 @@ func (e *errorCloseActualDataAdapter) ListFiles(ctx context.Context, ref string)
 func (e *errorCloseActualDataAdapter) DeleteFile(ctx context.Context, ref string, filename string) error {
 	return nil
 }
+func (e *errorCloseActualDataAdapter) MoveFile(ctx context.Context, ref string, source string, destination string, overwrite bool) error {
+	return nil
+}
 func (e *errorCloseActualDataAdapter) Move(ctx context.Context, oldRef string, newRef string) (string, error) {
 	return newRef, nil
 }
@@ -1464,6 +1467,32 @@ func (e *errorCloseActualDataAdapter) Exists(ctx context.Context, ref string) (b
 func (e *errorCloseActualDataAdapter) Close() error { return errors.New("actual close error") }
 
 var _ adapters.ActualDataAdapter = (*errorCloseActualDataAdapter)(nil)
+
+func TestMoveActualFileRecordsOneWrite(t *testing.T) {
+	mgr := newTestManager(t)
+	ctx := context.Background()
+	obj, err := mgr.CreateObject(ctx, "filemove", CreateObjectOptions{Description: "file move", Data: newMarkdownData(t, "filemove", "body")})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := mgr.WriteActualFile(ctx, obj.ID, "open/a.md", strings.NewReader("a")); err != nil {
+		t.Fatalf("seed file: %v", err)
+	}
+	before, err := mgr.GetObjectStat(ctx, obj.ID)
+	if err != nil {
+		t.Fatalf("stat before: %v", err)
+	}
+	if err := mgr.MoveActualFile(ctx, obj.ID, "open/a.md", "done/a.md", false); err != nil {
+		t.Fatalf("move file: %v", err)
+	}
+	after, err := mgr.GetObjectStat(ctx, obj.ID)
+	if err != nil {
+		t.Fatalf("stat after: %v", err)
+	}
+	if after.WriteCount != before.WriteCount+1 {
+		t.Fatalf("write count = %d, want %d", after.WriteCount, before.WriteCount+1)
+	}
+}
 
 func TestMoveObjectRemovesOldPathAndEmptyParents(t *testing.T) {
 	mgr := newTestManager(t)

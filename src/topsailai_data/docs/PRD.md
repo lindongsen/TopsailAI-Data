@@ -85,8 +85,51 @@ requests extended it:
 | PRD-M06 | Binary content safety for the `file` command group: text edit commands refuse binary targets and binary replacement content | Approved | `pkg/filetool` |
 | PRD-M07 | Content search across several objects: `search-content` matches a pattern line by line in the Markdown files of named objects | Approved | `pkg/filetool`, `pkg/cli` |
 | PRD-M08 | Multi-file content read: `cat-content` prints the Markdown files of one object with a bounded output | Approved | `pkg/filetool`, `pkg/cli` |
+| PRD-M09 | Object-scoped file organization: move one file safely and list/count immediate folder files in bounded name order | Approved | `pkg/filetool`, `pkg/objectfs`, `pkg/manager`, `pkg/backend`, `pkg/cli` |
 
 A volume absent from this index does not exist.
+
+## PRD-M09: Object-scoped file organization
+
+### User-visible requirement
+
+- A user can move or rename one regular payload file within the same object in
+  one command. Missing destination parents are created.
+- A move refuses an existing destination by default and replaces it only after
+  the user explicitly passes `--force`. The source and destination are never
+  allowed to identify the same file.
+- A move refuses folders, the object root, and the mandatory root
+  `<object>.md` as either source or destination. Moving a whole object remains
+  the responsibility of the top-level `move`; recursive folder moves are not
+  part of this capability.
+- A user can list the immediate regular files in one folder, sorted by file name
+  ascending or descending, with an optional result limit. The result reports
+  `total` before the limit is applied so the same operation supplies the folder
+  file count without a second scan. Child folders are not counted as files and
+  are not traversed.
+
+### Acceptance criteria
+
+- Moving a file across state folders preserves its bytes, removes the source,
+  creates missing destination parents, advances the object's write statistics
+  once, and cleans empty source parents without removing the object root.
+- Without `--force`, an existing destination leaves both source and destination
+  unchanged. With `--force`, the destination is replaced by the source.
+- Source folders, destination folders, root paths, parent traversal, reserved
+  temporary names, and the mandatory root Markdown are refused without changing
+  payload data.
+- Folder listing defaults to ascending file-name order and no limit.
+  `name:desc` reverses the order, `--limit 0` means unlimited, and a negative
+  limit or unsupported sort is rejected.
+- Structured YAML and JSON output contain `folder`, `files`, and `total`;
+  `total` is the number of immediate regular files before limiting.
+- Local and server targets expose the same behavior and error categories.
+
+### Non-goals
+
+- No recursive folder move, recursive file count, or recursive folder listing.
+- No cross-object file move.
+- No alternate sort key, offset, glob, or metadata-rich per-file result.
 
 ## PRD-M04: Encrypted payload files
 

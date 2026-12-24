@@ -46,6 +46,7 @@ type Backend interface {
 	StatActualFile(ctx context.Context, id models.ObjectID, filename string) (adapters.FileInfo, error)
 	ListActualFiles(ctx context.Context, id models.ObjectID) ([]string, error)
 	DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error
+	MoveActualFile(ctx context.Context, id models.ObjectID, source string, destination string, overwrite bool) error
 
 	// Statistics
 	GetObjectStat(ctx context.Context, id models.ObjectID) (*models.ObjectStat, error)

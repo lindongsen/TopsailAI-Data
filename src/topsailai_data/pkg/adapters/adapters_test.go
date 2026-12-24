@@ -76,6 +76,9 @@ func (s *stubActualDataAdapter) ListFiles(ctx context.Context, ref string) ([]st
 func (s *stubActualDataAdapter) DeleteFile(ctx context.Context, ref string, filename string) error {
 	return nil
 }
+func (s *stubActualDataAdapter) MoveFile(ctx context.Context, ref string, source string, destination string, overwrite bool) error {
+	return nil
+}
 func (s *stubActualDataAdapter) Move(ctx context.Context, oldRef string, newRef string) (string, error) {
 	return newRef, nil
 }

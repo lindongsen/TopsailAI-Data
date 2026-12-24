@@ -619,6 +619,23 @@ func (b *HTTPBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, 
 	return b.decodeResponse(resp, nil)
 }
 
+func (b *HTTPBackend) MoveActualFile(ctx context.Context, id models.ObjectID, source string, destination string, overwrite bool) error {
+	requestBody, err := json.Marshal(map[string]interface{}{
+		"source":      source,
+		"destination": destination,
+		"overwrite":   overwrite,
+	})
+	if err != nil {
+		return err
+	}
+	path := fmt.Sprintf("/api/v1/objects/%s/files/move", url.PathEscape(string(id)))
+	resp, err := b.doRequest(ctx, http.MethodPost, path, bytes.NewReader(requestBody))
+	if err != nil {
+		return err
+	}
+	return b.decodeResponse(resp, nil)
+}
+
 // Statistics
 
 func (b *HTTPBackend) GetObjectStat(ctx context.Context, id models.ObjectID) (*models.ObjectStat, error) {

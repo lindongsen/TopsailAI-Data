@@ -190,6 +190,7 @@ Every route the server registers. A path not listed here returns `404` with
 | GET | `/api/v1/objects/{id}/archive` | Export the payload as a tar stream. |
 | PUT | `/api/v1/objects/{id}/archive` | Replace the payload from a tar stream. |
 | GET | `/api/v1/objects/{id}/files` | List payload file names. |
+| POST | `/api/v1/objects/{id}/files/move` | Move or rename one payload file atomically within the object. |
 | GET | `/api/v1/objects/{id}/stat` | Read one object's usage statistics. |
 | POST | `/api/v1/objects/{id}/cleanup` | Remove a `creating` object. |
 | GET | `/api/v1/search?q=` | Search by name, tag, or classify path. |
@@ -730,6 +731,40 @@ Response. `data` is a plain array of relative paths:
 ```
 
 A missing object returns `404` with `code` `object_not_found`.
+
+#### Move File
+
+```text
+POST /api/v1/objects/{id}/files/move
+```
+
+Request body (JSON):
+
+```json
+{
+  "source": "ledger/open/entry.md",
+  "destination": "ledger/done/entry.md",
+  "overwrite": false
+}
+```
+
+The source and destination are paths inside the same object. The server performs
+the relocation as one manager mutation under the object's write lock, creates
+missing destination parents, updates `UpdatedAt`, and records one write. It
+refuses folders, the object root, the mandatory root `<object>.md`, traversal,
+reserved temporary names, and a source equal to the destination. An existing
+destination returns `409` unless `overwrite` is `true`; a missing source returns
+`404`. The endpoint never falls back to a client-side read/write/delete sequence.
+
+Response:
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": null
+}
+```
 
 ### Statistics
 
