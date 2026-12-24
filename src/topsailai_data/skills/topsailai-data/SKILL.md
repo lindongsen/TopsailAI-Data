@@ -157,8 +157,9 @@ itself, use the appropriate development tools instead of this skill.
 
 ## Object naming convention
 
-An object ID is expensive to change: the CLI has no `rename` command, so a new
-name means deleting, purging, and recreating the object.
+An object ID is expensive to change: the CLI has no `rename` command for an
+object, so a new name means deleting, purging, and recreating the object. (A
+file inside an object is different: `file mv` moves or renames one file.)
 
 ### Shape
 
@@ -294,10 +295,11 @@ become invalid, and `show`, `get`, and `file` would fail on readable data.
 
 ### Existing objects are not renamed
 
-The convention governs new objects only. Renaming requires `delete` twice,
+The convention governs new objects only. Renaming an object requires `delete` twice,
 `gc`, and a fresh `create`, which loses `CreatedAt`, resets the time prefix,
 clears the usage counters, and requires re-uploading the payload. When an old
-object is hard to find, add a tag or update its description instead.
+object is hard to find, add a tag or update its description instead. Files
+inside an object are renamed with `file mv`; only the object ID has no rename.
 
 ### Verify before creating
 
@@ -508,7 +510,7 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `update` | `update <id> [--description <text>]` | Update an active object's metadata. Currently supports updating the description. Pass an empty value (`--description ""`) to clear the description. |
 | `list` | `list [--tag t1,t2] [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | List active objects, optionally filtered by tag, paginated, and sorted by the time prefix of the object path. Default format is YAML; use `json` for machine-readable output. Default sort is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
 | `search` | `search <query> [--include-deleted] [--offset n] [--limit n] [--format yaml\|json] [--sort time:desc\|time:asc] [--with-stat]` | Search objects by name, tag, or classify path. Use `\|` in `<query>` for OR logic (e.g. `foo\|bar`). Spaces, tabs, and backslash escapes are not supported. Results are sorted by the time prefix of the object path; default is `time:desc` (newest first). `--with-stat` attaches usage counters without incrementing them. |
-| `search-content` | `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml\|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files ending in `.md` at any depth are opened. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output lists `{object, file, matches}` for files with at least one match, using the `read-context` line syntax (`{n}:line`, `{n}-line`). Output is bounded by `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` (default 16384); truncation keeps valid YAML/JSON and reports shown and total output and match counts. Searches do not increase `read_count`. An invalid pattern or unknown object id is an error; no match prints `[]`. Unindexed: every run scans the named objects' Markdown files. |
+| `search-content` | `search-content <pattern> --object <id>[,<id>...] [--context n] [--case-sensitive] [--format yaml\|json]` | Search the text inside the Markdown payload files of one or more objects. `--object` is required, repeatable, and accepts comma-separated ids. Only files ending in `.md` at any depth are opened. `<pattern>` is a regular expression matched line by line, case-insensitive unless `--case-sensitive`. Output lists `{object, file, matches}` for files with at least one match, using the `read-context` line syntax (`{n}:line`, `{n}-line`). Output is bounded by `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` (default 65536); truncation keeps valid YAML/JSON and reports shown and total output and match counts. Searches do not increase `read_count`. An invalid pattern or unknown object id is an error; no match prints `[]`. Unindexed: every run scans the named objects' Markdown files. |
 | `cat-content` | `cat-content <id> [file...] [--max-bytes n] [--format text\|yaml\|json]` | Print the text of the Markdown payload files of one object in a single call. Without file arguments every file ending in `.md` at any depth is printed, sorted by path, each preceded by `--- file: <path> ---`. Named files narrow the output to those files. The whole output is bounded by `--max-bytes` (default the configured file read limit, `-1` lifts it); a file that does not fit is cut on a complete character and the rest are reported as omitted. Binary files are skipped and reported, never printed. Read-only: it does not advance the object's read counter. |
 | `tag` | `tag add <id> <tag>` or `tag remove <id> <tag>` | Add or remove an object-specific tag. |
 | `move` | `move <id> <new-classify...>` | Move an active object to a different classify path. The ID and name stay the same. |
@@ -700,7 +702,7 @@ bin/topsailai-data search-content 'alpha|beta' --object one --context 1 --format
   a search that matches nothing prints `[]`.
 - Each run scans the named objects' Markdown files; there is no index.
 - The serialized output is capped by `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES`
-  (default `16384`). A truncated list ends with a summary carrying the shown and
+  (default `65536`). A truncated list ends with a summary carrying the shown and
   total output-line and matching-line counts, so the response remains useful and
   parseable without a `--limit` flag.
 - The scan is discovery and does not increment any object's `read_count`, even
@@ -1460,7 +1462,7 @@ source declares it, the built-in default is used as the third location.
 | `TOPSAILAI_DATA_STAT_FLUSH` | no | `sync` | Accepted values are `sync` and `async`. Validated, but statistics are always written synchronously. |
 | `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Accepted and upper-cased, but not yet applied to the logger, so it has no effect on output. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit for reading a file whose extension is not whitelisted. |
-| `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` | no | `16384` | Maximum serialized `search-content` output size; must be at least 1024 bytes. |
+| `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` | no | `65536` | Maximum serialized `search-content` output size; must be at least 1024 bytes. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | no | built-in list | Comma-separated extension override. `*` disables truncation; `!*` forces it. |
 | `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server base URL (e.g. `http://127.0.0.1:8080`). It only configures the server; `-t/--target server` is what selects it. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared secret token for the remote server. Must match the server's `--token`. |
@@ -1880,7 +1882,7 @@ for any other remote server.
 ## Notes and common pitfalls
 
 - **Object ID equals object name** in the local adapter. Two objects with the same name cannot exist at different paths.
-- **An object ID is expensive to rename.** There is no `rename` command, so a new name means deleting, purging, and recreating the object. Follow [Object naming convention](#object-naming-convention) before the first `create`.
+- **An object ID is expensive to rename.** There is no `rename` command for an object, so a new name means deleting, purging, and recreating the object. Follow [Object naming convention](#object-naming-convention) before the first `create`. A file inside an object is renamed with `file mv`.
 - **Always create through the CLI** rather than manually creating folders, so metadata and the mandatory `.md` marker are written consistently.
 - **Creating over a ceased object** purges the ceased object (metadata and actual data) and creates the new object with the same name. Creating over `active`, `creating`, or `deleted` objects still returns `ErrObjectExists`.
 - **Tar archives** are extracted into the object folder. Symbolic links inside tar archives are rejected to prevent directory traversal.
@@ -2395,7 +2397,7 @@ script can rely on the exit code.
 | `--object` omitted | `error: file read: --object <id> is required` |
 | Unknown object id | `error: file read: metadata for "nope": object not found` |
 | Missing file | `error: file read: object not found: file "notes/nope.md"` |
-| `exists` without `name=path` | `error: file exists: expected name=path, got "notes/tail.md"` |
+| `exists` without `name=path` | `error: file exists: expected name=path, got "notes/tail.md"; pass each check as name=path, for example: file exists design=notes/design.md --object <id>` |
 | Invalid `--format` | `error: invalid --format "xml": must be yaml or json` |
 | Invalid regex in `read-context` | `error: file read-context: invalid parameter: invalid pattern=[: invalid regular expression: ...` |
 | `read` on a folder | `error: file read: read notes: is a directory` |
@@ -2493,7 +2495,7 @@ waiting, so an interactive invocation never hangs.
 - `write --seek` past the end of a file appends instead of failing, and
   `read --seek` past the end returns empty output with exit `0`.
 - `exists` requires `name=path` pairs. A bare path is rejected with
-  `expected name=path`.
+  `expected name=path` and the message shows the accepted form.
 - `file` with no subcommand prints the subcommand list and exits `0`. `-h` or
   `--help` after a subcommand prints that subcommand's usage, behavior, and flag
   details together with the global target option.

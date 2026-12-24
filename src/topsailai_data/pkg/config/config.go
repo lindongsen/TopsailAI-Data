@@ -26,8 +26,10 @@ const (
 	DefaultFileMaxBytes = 30000
 
 	// DefaultSearchContentMaxBytes is the default byte budget of the match
-	// lines emitted by search-content.
-	DefaultSearchContentMaxBytes = 16384
+	// lines emitted by search-content. A broad single-word pattern over a large
+	// object still exceeds it and is truncated with complete counts, so the
+	// budget stays bounded while ordinary narrowed searches fit in full.
+	DefaultSearchContentMaxBytes = 65536
 )
 
 // Config holds the runtime configuration for topsailai_data.

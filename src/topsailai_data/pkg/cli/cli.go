@@ -413,7 +413,7 @@ func printUsage(w io.Writer) {
 		{"TOPSAILAI_DATA_TRACK_STAT", "record usage stats (default: true)"},
 		{"TOPSAILAI_DATA_STAT_FLUSH", "stat flush mode, sync or async (default: sync)"},
 		{"TOPSAILAI_DATA_FILE_MAX_BYTES", "file read limit in bytes (default: 30000)"},
-		{"TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES", "search-content output bytes (default: 16384)"},
+		{"TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES", "search-content output bytes (default: 65536)"},
 		{"TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT", "extensions never truncated (default: built-in)"},
 		{"TOPSAILAI_DATA_LOG_LEVEL", "log level (default: INFO; not applied yet)"},
 		{"TOPSAILAI_DATA_SERVER_ADDR", "serve listen address (default: 127.0.0.1:8080)"},

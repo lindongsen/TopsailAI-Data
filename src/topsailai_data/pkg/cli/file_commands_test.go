@@ -415,6 +415,41 @@ func TestFileExistsCommandRejectsMalformedPair(t *testing.T) {
 	}
 }
 
+// TestFileExistsMalformedPairShowsAcceptedForm proves the error tells a caller
+// who passed a bare path what to type instead, not only that the pair is wrong.
+func TestFileExistsMalformedPairShowsAcceptedForm(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{"demo.md": "marker"})
+
+	err := runFileCommandError(t, ctx, mgr, "exists", "notes/tail.md", "--object", "demo")
+	if err == nil {
+		t.Fatal("expected a malformed pair error")
+	}
+	for _, want := range []string{"name=path", "design=notes/design.md"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q in the error, got %v", want, err)
+		}
+	}
+}
+
+// TestFileListRejectsTwoPositionalsWithOrderGuidance proves the error of the
+// object-id-first invocation names the accepted order instead of only counting
+// arguments.
+func TestFileListRejectsTwoPositionalsWithOrderGuidance(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{"demo.md": "marker"})
+
+	err := runFileCommandError(t, ctx, mgr, "list", "demo", "notes")
+	if err == nil {
+		t.Fatal("expected an argument count error")
+	}
+	for _, want := range []string{"expected at most 1 argument(s), got 2", "file list <folder> --object <id>"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q in the error, got %v", want, err)
+		}
+	}
+}
+
 // TestFileMkdirsCommandCreatesDiscoverableFolders proves mkdirs writes an
 // AGENTS.md marker into every created level, so the new folder is immediately
 // visible through list-dirs instead of being a silent no-op.

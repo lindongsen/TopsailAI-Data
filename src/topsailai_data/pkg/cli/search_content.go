@@ -45,7 +45,7 @@ func searchContentDetails() []string {
 		"a match and {n}-line for a context line. Every result names the object id",
 		"and the file path inside that object. No match prints an empty list and",
 		"succeeds. Output is bounded by TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES",
-		"(default 16384). A truncated result ends with a summary that reports the",
+		"(default 65536). A truncated result ends with a summary that reports the",
 		"shown and total output lines and matching lines.",
 		"",
 		"The pattern is compiled before any object is read, and every object id is",

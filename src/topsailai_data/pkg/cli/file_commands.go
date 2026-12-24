@@ -137,10 +137,10 @@ func fileSubcommandDetails(name string) []string {
 		"read-files":      "Flags: --object <id> (required), --format yaml|json (default yaml). Per-file failures are returned as Error values.",
 		"write":           "Flags: --object <id> (required), --content <text>, --from <path|->, --seek <bytes>, --insert. --from wins over --content; redirected stdin is used when both are absent. Content is byte-exact and no newline is added.",
 		"append":          "Flags: --object <id> (required), --content <text>, --from <path|->. --from wins over --content; redirected stdin is used when both are absent. Content is byte-exact and no newline is added.",
-		"exists":          "Flags: --object <id> (required), --format yaml|json (default yaml). Each positional argument must be name=path.",
+		"exists":          "Flags: --object <id> (required), --format yaml|json (default yaml). Each positional argument must be name=path, for example: file exists design=notes/design.md missing=notes/nope.md --object <id>. A bare path is refused.",
 		"mkdirs":          "Flags: --object <id> (required). Explicitly created folders receive AGENTS.md markers; an empty path or . addresses the object root and adds no marker.",
 		"list-dirs":       "Flags: --object <id> (required), --format yaml|json (default yaml). An empty path or . lists the object root; per-folder failures are returned as Error values.",
-		"list":            "Flags: --object <id> (required), --sort name:asc|name:desc (default name:asc), --limit <n> (default 0, unlimited), --format yaml|json (default yaml). Lists immediate regular files only and returns folder, files, and total before limiting.",
+		"list":            "Usage: file list <folder> --object <id>. <folder> is the only positional argument and comes first (use . for the object root); --object is a flag, not a positional. Flags: --object <id> (required), --sort name:asc|name:desc (default name:asc), --limit <n> (default 0, unlimited), --format yaml|json (default yaml). Lists immediate regular files only and returns folder, files, and total before limiting.",
 		"size":            "Flags: --object <id> (required). Reports bytes for a regular file and refuses folders.",
 		"mv":              "Flags: --object <id> (required), --force. Moves one regular file, creates destination parents, refuses an existing destination unless --force, and protects folders and the root <object>.md boundary.",
 		"overwrite-lines": "Flags: --object <id> (required), --end <line> (0 replaces only start; -1 replaces to EOF), --content <text>, --from <path|->. Returns only a unified diff; re-read line numbers before another edit.",
@@ -506,7 +506,7 @@ func runFileExists(ctx context.Context, b backend.Backend, args []string) error 
 	for _, pair := range remaining {
 		name, path, ok := strings.Cut(pair, "=")
 		if !ok || name == "" || path == "" {
-			return fmt.Errorf("file exists: expected name=path, got %q", pair)
+			return fmt.Errorf("file exists: expected name=path, got %q; pass each check as name=path, for example: file exists design=notes/design.md --object <id>", pair)
 		}
 		checks[name] = path
 	}
@@ -603,7 +603,7 @@ func runFileList(ctx context.Context, b backend.Backend, args []string) error {
 	}
 	remaining := fs.Args()
 	if err := requireArgs(remaining, 1, 1); err != nil {
-		return fmt.Errorf("file list: %w", err)
+		return fmt.Errorf("file list: %w; <folder> is the only positional argument and comes first, --object <id> is a flag: file list <folder> --object <id>", err)
 	}
 	if err := validateListFormat(*format); err != nil {
 		return fmt.Errorf("file list: %w", err)
