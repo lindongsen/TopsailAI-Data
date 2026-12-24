@@ -86,8 +86,55 @@ requests extended it:
 | PRD-M07 | Content search across several objects: `search-content` matches a pattern line by line in the Markdown files of named objects | Approved | `pkg/filetool`, `pkg/cli` |
 | PRD-M08 | Multi-file content read: `cat-content` prints the Markdown files of one object with a bounded output | Approved | `pkg/filetool`, `pkg/cli` |
 | PRD-M09 | Object-scoped file organization: move one file safely and list/count immediate folder files in bounded name order | Approved | `pkg/filetool`, `pkg/objectfs`, `pkg/manager`, `pkg/backend`, `pkg/cli` |
+| PRD-M10 | Object payload mutation safety: refuse implicit file replacement and require explicit recursion for non-empty folder deletion | Approved | `pkg/adapters`, `pkg/manager`, `pkg/backend`, `pkg/server`, `pkg/objectfs`, `pkg/filetool`, `pkg/cli` |
 
 A volume absent from this index does not exist.
+
+## PRD-M10: Object payload mutation safety
+
+### User-visible requirement
+
+- Creating a payload file with `put` or a whole-file `file write` must refuse an
+  existing destination by default. The existing bytes remain unchanged and the
+  command exits non-zero with a message that explains how to proceed.
+- A caller that deliberately intends replacement may pass `--force`. This
+  follows the explicit replacement convention already used by `file mv` and
+  `encrypt`; deletion or renaming remains the normal safe workflow.
+- Append and explicit edit operations keep their established meaning:
+  `file append`, positional `file write`, `overwrite-lines`, and `insert` may
+  modify an existing file because the operation itself already states the edit.
+- `file delete` removes a regular file as before and also removes an empty
+  folder. A non-empty folder is refused unless the caller passes `-r` or
+  `--recursive`; refusal leaves the complete subtree unchanged.
+- The object root and mandatory root `<object>.md` remain protected. Every
+  mutation behaves the same on local and server targets.
+
+### Acceptance criteria
+
+- A default `put` or whole-file `file write` against an existing file returns an
+  existing-file conflict, does not consume that conflict as success, and
+  preserves the destination byte for byte.
+- `--force` replaces the existing file, while a missing destination is created
+  without requiring the flag.
+- Append, positional writes, and line edits continue to operate on existing
+  text files and retain their current lock and binary-content protections.
+- Deleting an empty folder succeeds. Deleting a non-empty folder without
+  recursion returns a clear error and preserves every descendant.
+- `-r` and `--recursive` remove the selected non-empty folder and descendants,
+  never the object root or data outside that object.
+- Each successful delete is one lock-scoped object mutation, advances
+  `UpdatedAt`, and records one write statistic regardless of subtree size.
+- Local and server targets return the same success behavior and stable error
+  categories for existing files, non-empty folders, missing paths, and protected
+  boundaries.
+
+### Non-goals
+
+- No recursive move, copy, glob deletion, cross-object deletion, or bulk object
+  selection.
+- No implicit recursive deletion and no interactive confirmation prompt.
+- Archive replacement keeps its existing whole-payload contract and is not a
+  collection of create-only single-file writes.
 
 ## PRD-M09: Object-scoped file organization
 

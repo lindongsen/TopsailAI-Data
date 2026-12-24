@@ -615,8 +615,9 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 			return
 		}
 		var writeErr error
+		spaceBackend := s.spaceBackend(r)
 		if appendMode {
-			writeErr = s.spaceBackend(r).AppendActualFile(r.Context(), id, filename, r.Body)
+			writeErr = spaceBackend.AppendActualFile(r.Context(), id, filename, r.Body)
 		} else if seekValue != "" {
 			seek, parseErr := strconv.ParseInt(seekValue, 10, 64)
 			if parseErr != nil {
@@ -624,9 +625,15 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 				return
 			}
 			insert := parseBoolOrDefault(r.URL.Query().Get("insert"), false)
-			writeErr = s.spaceBackend(r).WriteActualFileAt(r.Context(), id, filename, r.Body, seek, insert)
+			writeErr = spaceBackend.WriteActualFileAt(r.Context(), id, filename, r.Body, seek, insert)
 		} else {
-			writeErr = s.spaceBackend(r).WriteActualFile(r.Context(), id, filename, r.Body)
+			overwrite := parseBoolOrDefault(r.URL.Query().Get("overwrite"), false)
+			writer, ok := spaceBackend.(backend.OverwriteBackend)
+			if !ok {
+				s.errorResponse(w, http.StatusNotImplemented, "backend does not support safe whole-file writes")
+				return
+			}
+			writeErr = writer.WriteActualFileWithOverwrite(r.Context(), id, filename, r.Body, overwrite)
 		}
 		if writeErr != nil {
 			s.errorResponseFor(w, writeErr)
@@ -634,7 +641,13 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 		}
 		s.successResponse(w, nil)
 	case http.MethodDelete:
-		if err := s.spaceBackend(r).DeleteActualFile(r.Context(), id, filename); err != nil {
+		recursive := parseBoolOrDefault(r.URL.Query().Get("recursive"), false)
+		deleter, ok := s.spaceBackend(r).(backend.PathDeletionBackend)
+		if !ok {
+			s.errorResponse(w, http.StatusNotImplemented, "backend does not support folder deletion")
+			return
+		}
+		if err := deleter.DeleteActualPath(r.Context(), id, filename, recursive); err != nil {
 			s.errorResponseFor(w, err)
 			return
 		}

@@ -316,7 +316,7 @@ The CLI is named `topsailai-data`. Commands include:
 | `tag remove <id> <tag>` | Remove a tag from an object. |
 | `get <id> <object-file> [--out <local-path\|->]` | Read a single actual data file from an object. The second argument names the file inside the object, not a local destination. Text content goes to stdout unless `--out` names a local file; `--out -` explicitly selects stdout. Binary content requires `--out` and is refused on the stdout path. A local output is written through a temporary file and published by rename, so a failure leaves an existing destination untouched. |
 | `get-archive <id> [--out <local-path\|->]` | Output the actual data archive (tar) of an object to a local file written the same atomic way. The archive is a tar stream and therefore binary, so `--out` is required and stdout is refused. |
-| `put <id> <dest-file> [--from <src-file|->]` | Write a single actual data file to an object. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
+| `put <id> <dest-file> [--from <src-file|->] [--force]` | Create a single actual data file in an object. An existing destination is refused unless `--force` is explicit. `<dest-file>` is the filename inside the object; the source is read from `--from` or from redirected stdin. |
 | `put-archive <id> <archive>` | Replace object actual data from a tar archive. |
 | `encrypt <output.enc> [--from <path\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>] [--force]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path; with `--object` it is a file path inside that object and must end with `.enc`. An existing target is refused unless `--force` is present. Local-path-only operation does not initialize or lock a store. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the controlling terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. |
 | `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified text plaintext goes to stdout; binary plaintext requires `--out` and is refused on the stdout path. Stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation does not initialize or lock a store. A wrong passphrase and modified ciphertext return the same error. |
@@ -734,9 +734,9 @@ Because every operation is routed through the manager, the guarantees of the
 object store apply unchanged:
 
 - Write operations acquire the advisory object lock.
-- Single-file writes replace the destination atomically through a temporary
-  file followed by a rename, so a failed write leaves the previous content
-  intact.
+- `put` and whole-file `file write` are create-only by default. An existing
+  destination is refused without mutation; `--force` permits an intentional
+  atomic replacement through a temporary file followed by rename.
 - Read and write operations update the object's usage statistics.
 - Hash metadata is outside the payload root and cannot be addressed through file commands. User files named `metadata.json`, `stat.json`, `.stat.json`, or `<object>.lock` are ordinary actual data. The mandatory `<object>.md` remains actual data; `.topsailai-data-write-*` remains reserved for internal replacements.
 
@@ -868,11 +868,11 @@ fallback is the adapter's responsibility to bound.
 
 **Streaming writes.** `FS` exposes `WriteFileFrom`, `AppendFrom`,
 `WriteAt`, and `EditFile` so content can flow from an `io.Reader` and bounded
-edits can publish byte ranges. Whole-file writes, append, non-zero `--seek`,
-and `--insert` assemble replacements in same-directory temporary files and
-publish them by rename without loading the existing file. `put` already
-streamed sources; the `file` group now preserves that property for every write
-shape.
+edits can publish byte ranges. A whole-file write carries explicit overwrite
+intent: missing destinations are created, existing destinations are refused by
+default, and `--force` permits replacement. The decision and publication happen
+under the same object custody. Append, non-zero `--seek`, and `--insert` remain
+explicit edits and assemble replacements without loading the existing file.
 
 **Lock-scoped edits.** `Manager.AppendActualFile`, `WriteActualFileAt`, and
 `EditActualFile` acquire exclusive object custody once and retain it while the
@@ -900,11 +900,12 @@ these from filesystem metadata and directory entries, so checking or creating
 a folder does not stream the object's payload archive. Reserved temporary
 replacement paths remain hidden from discovery.
 
-### 20.10 Single-File Removal
+### 20.10 File and Folder Removal
 
-`file delete <file_path> --object <id>` removes exactly one file from an
-object's actual data. It exists so a caller does not have to export the whole
-payload, edit it, and put it back merely to drop one file.
+`file delete <path> --object <id> [-r|--recursive]` removes one file or
+folder from an object's actual data. Empty folders need no extra flag. A
+non-empty folder is refused without mutation unless recursive intent is
+explicit.
 
 The removal is a write, so it takes the object's meta lock for the whole
 operation, updates `UpdatedAt`, and records one write statistic. A competing
@@ -920,10 +921,11 @@ otherwise be invalid:
   marks the folder as an object boundary, so removing it would leave a metadata
   record whose payload is no longer a valid object. A nested file with the same
   name is ordinary actual data and may be removed.
-- **A folder is refused.** There is no recursive delete, so one command never
-  removes a subtree. Object storage also has no meaningful empty folder, because
-  `mkdirs` seeds an `AGENTS.md` marker.
-- **A missing file returns `ErrObjectNotFound`**, matching `read` and `size`, so
+- **Folder recursion is explicit.** An empty folder is removed normally. A
+  non-empty folder requires `-r` or `--recursive`; refusal preserves every
+  descendant. `mkdirs` folders contain an `AGENTS.md` marker and are therefore
+  non-empty until recursion is requested or the marker is removed.
+- **A missing path returns `ErrObjectNotFound`**, matching `read` and `size`, so
   a caller can distinguish an absent file from a failed removal.
 
 Parent folders that become empty are removed up to, but never including, the

@@ -79,6 +79,10 @@ func (b *LocalBackend) WriteActualFile(ctx context.Context, id models.ObjectID, 
 	return b.mgr.WriteActualFile(ctx, id, filename, r)
 }
 
+func (b *LocalBackend) WriteActualFileWithOverwrite(ctx context.Context, id models.ObjectID, filename string, r io.Reader, overwrite bool) error {
+	return b.mgr.WriteActualFileWithOverwrite(ctx, id, filename, r, overwrite)
+}
+
 func (b *LocalBackend) AppendActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
 	return b.mgr.AppendActualFile(ctx, id, filename, r)
 }
@@ -112,6 +116,10 @@ func (b *LocalBackend) ListActualFiles(ctx context.Context, id models.ObjectID) 
 
 func (b *LocalBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error {
 	return b.mgr.DeleteActualFile(ctx, id, filename)
+}
+
+func (b *LocalBackend) DeleteActualPath(ctx context.Context, id models.ObjectID, filename string, recursive bool) error {
+	return b.mgr.DeleteActualPath(ctx, id, filename, recursive)
 }
 
 func (b *LocalBackend) MoveActualFile(ctx context.Context, id models.ObjectID, source string, destination string, overwrite bool) error {

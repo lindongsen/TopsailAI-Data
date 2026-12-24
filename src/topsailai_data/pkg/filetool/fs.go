@@ -92,6 +92,20 @@ type FS interface {
 	MoveFile(source string, destination string, overwrite bool) error
 }
 
+// OverwriteWriter accepts explicit overwrite intent for whole-file writes.
+// Object-backed implementations use it to default to create-only behavior
+// without changing the established OSFS replacement contract.
+type OverwriteWriter interface {
+	WriteFileWithOverwrite(path string, data []byte, perm os.FileMode, overwrite bool) error
+	WriteFileFromWithOverwrite(path string, r io.Reader, perm os.FileMode, overwrite bool) error
+}
+
+// PathDeleter removes a file or folder with explicit recursive intent.
+// Implementations must refuse a non-empty folder when recursive is false.
+type PathDeleter interface {
+	DeletePath(path string, recursive bool) error
+}
+
 // OSFS implements FS over the operating-system file system.
 //
 // It is the default implementation, so callers that pass no FS keep the

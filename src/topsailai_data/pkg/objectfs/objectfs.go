@@ -137,32 +137,41 @@ func (f *ObjectFS) ReadFile(p string) ([]byte, error) {
 
 // WriteFile replaces one file inside the object.
 //
-// The manager acquires the advisory write lock, replaces the file atomically,
-// and records write statistics, so a failed write leaves the previous content
-// unchanged.
-func (f *ObjectFS) WriteFile(p string, data []byte, _ os.FileMode) error {
-	name, err := normalize(p)
-	if err != nil {
-		return err
-	}
-	if name == "" {
-		return fmt.Errorf("objectfs: cannot write the object root as a file")
-	}
-	return f.b.WriteActualFile(f.ctx, f.id, name, bytes.NewReader(data))
+// Direct FS callers retain replacement behavior. User-facing whole-file writes
+// call WriteFileWithOverwrite so default create-only intent reaches the manager.
+func (f *ObjectFS) WriteFile(p string, data []byte, mode os.FileMode) error {
+	return f.WriteFileWithOverwrite(p, data, mode, true)
+}
+
+// WriteFileWithOverwrite writes one file with explicit overwrite intent.
+func (f *ObjectFS) WriteFileWithOverwrite(p string, data []byte, _ os.FileMode, overwrite bool) error {
+	return f.WriteFileFromWithOverwrite(p, bytes.NewReader(data), 0o644, overwrite)
 }
 
 // WriteFileFrom replaces one file inside the object from a stream.
 //
-// The manager holds exclusive object custody for the whole write and the
-// adapter copies the stream, so a large source is never buffered in memory and
-// a cooperating process cannot interleave its own write.
-func (f *ObjectFS) WriteFileFrom(p string, r io.Reader, _ os.FileMode) error {
+// Direct FS callers retain replacement behavior. User-facing whole-file writes
+// call WriteFileFromWithOverwrite so default create-only intent reaches the
+// manager without buffering a large source.
+func (f *ObjectFS) WriteFileFrom(p string, r io.Reader, mode os.FileMode) error {
+	return f.WriteFileFromWithOverwrite(p, r, mode, true)
+}
+
+// WriteFileFromWithOverwrite writes one streamed file with explicit overwrite
+// intent.
+func (f *ObjectFS) WriteFileFromWithOverwrite(p string, r io.Reader, _ os.FileMode, overwrite bool) error {
 	name, err := normalize(p)
 	if err != nil {
 		return err
 	}
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot write the object root as a file")
+	}
+	if writer, ok := f.b.(backend.OverwriteBackend); ok {
+		return writer.WriteActualFileWithOverwrite(f.ctx, f.id, name, r, overwrite)
+	}
+	if !overwrite {
+		return fmt.Errorf("objectfs: backend does not support create-only writes")
 	}
 	return f.b.WriteActualFile(f.ctx, f.id, name, r)
 }
@@ -387,19 +396,27 @@ func (f *ObjectFS) MkdirAll(p string, _ os.FileMode) error {
 	return nil
 }
 
-// DeleteFile removes one file inside the object.
-//
-// The manager acquires the advisory write lock, removes the file, and records
-// write statistics, so the removal behaves like every other write. The object
-// root and the mandatory object Markdown are refused, because removing either
-// would leave a metadata record whose payload is no longer a valid object.
+// DeleteFile removes one file or empty folder inside the object.
 func (f *ObjectFS) DeleteFile(p string) error {
+	return f.DeletePath(p, false)
+}
+
+// DeletePath removes one file or folder with explicit recursive intent.
+// The manager holds object custody across validation and removal. The object
+// root and mandatory object Markdown are always refused.
+func (f *ObjectFS) DeletePath(p string, recursive bool) error {
 	name, err := normalizeAllowRoot(p)
 	if err != nil {
 		return err
 	}
 	if name == "" {
 		return fmt.Errorf("objectfs: cannot delete the object root")
+	}
+	if deleter, ok := f.b.(backend.PathDeletionBackend); ok {
+		return deleter.DeleteActualPath(f.ctx, f.id, name, recursive)
+	}
+	if recursive {
+		return fmt.Errorf("objectfs: backend does not support recursive deletion")
 	}
 	return f.b.DeleteActualFile(f.ctx, f.id, name)
 }

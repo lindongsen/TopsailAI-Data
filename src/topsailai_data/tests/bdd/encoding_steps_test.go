@@ -268,7 +268,7 @@ func putFileReadBack(ctx context.Context, path, object, destination string) erro
 	if err != nil {
 		return err
 	}
-	runCLI(ctx, state, []string{"put", object, destination, "--from", "-"}, strings.NewReader(string(content)))
+	runCLI(ctx, state, []string{"put", object, destination, "--from", "-", "--force"}, strings.NewReader(string(content)))
 	if state.result.code != 0 {
 		return fmt.Errorf("put %q into object %q failed: stderr=%q", destination, object, state.result.stderr)
 	}

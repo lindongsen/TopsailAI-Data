@@ -108,7 +108,7 @@ func fileSubcommands() []Command {
 		{Name: "read-around", Usage: "read-around <file_path> <line_number> --object <id> [--context n]", Run: runFileReadAround},
 		{Name: "read-context", Usage: "read-context <file_path> <pattern> --object <id> [--context n] [--case-sensitive]", Run: runFileReadContext},
 		{Name: "read-files", Usage: "read-files <file_path...> --object <id> [--format yaml|json]", Run: runFileReadFiles},
-		{Name: "write", Usage: "write <file_path> --object <id> [--content <text>|--from <path|->] [--seek n] [--insert]", Run: runFileWrite},
+		{Name: "write", Usage: "write <file_path> --object <id> [--content <text>|--from <path|->] [--seek n] [--insert] [--force]", Run: runFileWrite},
 		{Name: "append", Usage: "append <file_path> --object <id> [--content <text>|--from <path|->]", Run: runFileAppend},
 		{Name: "exists", Usage: "exists <name=path...> --object <id> [--format yaml|json]", Run: runFileExists},
 		{Name: "mkdirs", Usage: "mkdirs <dir...> --object <id>", Run: runFileMkdirs},
@@ -118,7 +118,7 @@ func fileSubcommands() []Command {
 		{Name: "mv", Usage: "mv <source> <destination> --object <id> [--force]", Run: runFileMove},
 		{Name: "overwrite-lines", Usage: "overwrite-lines <file_path> <start_num> --object <id> [--end n] [--content <text>|--from <path|->]", Run: runFileOverwriteLines},
 		{Name: "insert", Usage: "insert <file_path> <line_num> --object <id> [--content <text>|--from <path|->] [--before]", Run: runFileInsert},
-		{Name: "delete", Usage: "delete <file_path> --object <id>", Run: runFileDelete},
+		{Name: "delete", Usage: "delete <file_path> --object <id> [-r|--recursive]", Run: runFileDelete},
 	}
 	for i := range commands {
 		commands[i].Details = fileSubcommandDetails(commands[i].Name)
@@ -135,7 +135,7 @@ func fileSubcommandDetails(name string) []string {
 		"read-around":     "Flags: --object <id> (required), --context <lines> (default 10). line_number is 1-based.",
 		"read-context":    "Flags: --object <id> (required), --context <lines> (default 10), --case-sensitive. pattern is a regular expression.",
 		"read-files":      "Flags: --object <id> (required), --format yaml|json (default yaml). Per-file failures are returned as Error values.",
-		"write":           "Flags: --object <id> (required), --content <text>, --from <path|->, --seek <bytes>, --insert. --from wins over --content; redirected stdin is used when both are absent. Content is byte-exact and no newline is added.",
+		"write":           "Flags: --object <id> (required), --content <text>, --from <path|->, --seek <bytes>, --insert, --force. Whole-file writes refuse existing files unless --force; positional writes remain explicit edits. --from wins over --content; redirected stdin is used when both are absent. Content is byte-exact and no newline is added.",
 		"append":          "Flags: --object <id> (required), --content <text>, --from <path|->. --from wins over --content; redirected stdin is used when both are absent. Content is byte-exact and no newline is added.",
 		"exists":          "Flags: --object <id> (required), --format yaml|json (default yaml). Each positional argument must be name=path, for example: file exists design=notes/design.md missing=notes/nope.md --object <id>. A bare path is refused.",
 		"mkdirs":          "Flags: --object <id> (required). Explicitly created folders receive AGENTS.md markers; an empty path or . addresses the object root and adds no marker.",
@@ -145,7 +145,7 @@ func fileSubcommandDetails(name string) []string {
 		"mv":              "Flags: --object <id> (required), --force. Moves one regular file, creates destination parents, refuses an existing destination unless --force, and protects folders and the root <object>.md boundary.",
 		"overwrite-lines": "Flags: --object <id> (required), --end <line> (0 replaces only start; -1 replaces to EOF), --content <text>, --from <path|->. Returns only a unified diff; re-read line numbers before another edit.",
 		"insert":          "Flags: --object <id> (required), --before, --content <text>, --from <path|->. The reference line must exist; returns a unified diff.",
-		"delete":          "Flags: --object <id> (required). Removes one regular file; refuses the object root, folders, and the mandatory <object>.md boundary.",
+		"delete":          "Flags: --object <id> (required), -r|--recursive. Removes files and empty folders; a non-empty folder requires explicit recursive intent. The object root and mandatory <object>.md boundary are always refused.",
 	}
 	return []string{details[name]}
 }
@@ -364,18 +364,19 @@ func runFileReadFiles(ctx context.Context, b backend.Backend, args []string) err
 }
 
 // declareFileWriteFlags declares the flags of "file write".
-func declareFileWriteFlags(fs *pflag.FlagSet) (content, from *string, seek *int64, insert *bool, objectID *string) {
+func declareFileWriteFlags(fs *pflag.FlagSet) (content, from *string, seek *int64, insert, force *bool, objectID *string) {
 	return fs.String("content", "", "content to write"),
 		fs.String("from", "", "local file to read content from (use - for stdin; stdin is read when omitted)"),
 		fs.Int64("seek", 0, "byte offset where writing starts; negative counts from the end"),
 		fs.Bool("insert", false, "insert content instead of overwriting"),
+		fs.Bool("force", false, "replace an existing file for a whole-file write"),
 		fs.String("object", "", "data object that holds the file (required)")
 }
 
 // runFileWrite implements "file write".
 func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file write")
-	content, from, seek, insert, objectID := declareFileWriteFlags(fs)
+	content, from, seek, insert, force, objectID := declareFileWriteFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -404,13 +405,13 @@ func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 		}
 		if streamed {
 			defer stream.Close()
-			if err := filetool.WriteFileFrom(remaining[0], stream, target); err != nil {
+			if err := filetool.WriteFileFromWithOverwrite(remaining[0], stream, *force, target); err != nil {
 				return fmt.Errorf("file write: %w", err)
 			}
 			fmt.Fprintln(os.Stdout, "OK")
 			return nil
 		}
-		if err := filetool.WriteFile(remaining[0], *content, filetool.WriteFileOptions{FS: target}); err != nil {
+		if err := filetool.WriteFile(remaining[0], *content, filetool.WriteFileOptions{Force: *force, FS: target}); err != nil {
 			return fmt.Errorf("file write: %w", err)
 		}
 		fmt.Fprintln(os.Stdout, "OK")
@@ -428,6 +429,7 @@ func runFileWrite(ctx context.Context, b backend.Backend, args []string) error {
 	if err := filetool.WriteFile(remaining[0], text, filetool.WriteFileOptions{
 		Seek:   *seek,
 		Insert: *insert,
+		Force:  *force,
 		FS:     target,
 	}); err != nil {
 		return fmt.Errorf("file write: %w", err)
@@ -776,19 +778,18 @@ func runFileMove(ctx context.Context, b backend.Backend, args []string) error {
 }
 
 // declareFileDeleteFlags declares the flags of "file delete".
-func declareFileDeleteFlags(fs *pflag.FlagSet) (objectID *string) {
-	return fs.String("object", "", "data object that holds the file (required)")
+func declareFileDeleteFlags(fs *pflag.FlagSet) (recursive *bool, objectID *string) {
+	recursive = fs.BoolP("recursive", "r", false, "delete a non-empty folder recursively")
+	return recursive, fs.String("object", "", "data object that holds the path (required)")
 }
 
 // runFileDelete implements "file delete".
 //
-// It removes one file inside the object. The object root and the mandatory
-// object Markdown are refused by the layers below, so a caller cannot leave a
-// metadata record whose payload is no longer a valid object. A folder is
-// refused as well, because there is no recursive delete.
+// It removes one file or empty folder. The object root and mandatory object
+// Markdown are refused. A non-empty folder requires -r or --recursive.
 func runFileDelete(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("file delete")
-	objectID := declareFileDeleteFlags(fs)
+	recursive, objectID := declareFileDeleteFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -802,7 +803,7 @@ func runFileDelete(ctx context.Context, b backend.Backend, args []string) error 
 		return fmt.Errorf("file delete: %w", err)
 	}
 
-	if err := filetool.DeleteFileWithFS(remaining[0], target); err != nil {
+	if err := filetool.DeletePathWithFS(remaining[0], *recursive, target); err != nil {
 		return fmt.Errorf("file delete: %w", err)
 	}
 	fmt.Fprintln(os.Stdout, "OK")

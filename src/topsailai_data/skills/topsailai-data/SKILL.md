@@ -519,7 +519,7 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `gc` | `gc [--dry-run] [--status creating\|deleted\|ceased]` | Clean up `creating` objects, finalize `deleted` objects to `ceased`, or remove `ceased` objects. Default `gc` honors `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`. When `--status ceased` is explicitly provided, all ceased objects are removed immediately. |
 | `get` | `get <id> <object-file> [--out <local-path\|->]` | Read a single actual-data file. The second argument is the file name **inside the object**, not a local destination. Text content goes to stdout, or with `--out` to a local file; binary content requires `--out` and is refused on stdout. `--out -` selects stdout. A local output is written through a temporary file and renamed into place, so a failure leaves an existing file untouched. The raw byte stream is preserved, so this works for binary files such as images, videos, and compiled executables. |
 | `get-archive` | `get-archive <id> [--out <local-path\|->]` | Output the object's actual data as a tar archive to a local file. The archive is a tar stream and therefore binary, so `--out` is required and stdout is refused. |
-| `put` | `put <id> <dest-file> [--from <file\|->]` | Write a single file into the object's actual data. `<dest-file>` is the name inside the object; `--from` accepts a local file or `-` for stdin; when omitted, content is read from stdin. |
+| `put` | `put <id> <dest-file> [--from <file\|->] [--force]` | Create a single file in the object. An existing destination is refused and preserved unless `--force` is explicit. |
 | `put-archive` | `put-archive <id> <archive\|->` | Replace object actual data from a tar archive. Use `-` to read the archive from stdin. |
 | `encrypt` | `encrypt <output.enc> [--from <file\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>] [--force]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path and no store is initialized; with `--object` it is a file path inside that object and must end with `.enc`. Existing targets are refused unless `--force` is supplied. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the controlling terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. Use `--from -` for sensitive text so it does not appear in process arguments; empty redirected stdin is refused, while `--text ""` explicitly encrypts empty content. |
 | `decrypt` | `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified text plaintext goes to stdout; binary plaintext requires `--out`. Stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation initializes no store. A wrong passphrase and modified ciphertext return the same error. |
@@ -1910,7 +1910,7 @@ read this skill documentation first rather than exploring the filesystem.
 
 ## Write-source safety
 
-- `put` rejects a source that is the same file as the destination, including symlink and hard-link aliases. Single-file writes use a same-directory temporary file followed by an atomic rename, so failed writes preserve the previous destination.
+- `put` and whole-file `file write` refuse an existing destination by default. Delete or rename it first, or pass `--force` for intentional atomic replacement. Same-file aliases remain refused, and failures preserve the previous destination.
 - `put-archive` and `recover --from` reject file-backed archive sources located inside or aliased into the target object directory before cleanup or extraction. The object data and lifecycle status remain unchanged after rejection.
 - `.topsailai-data-write-*` is reserved for internal temporary files. These files are excluded from archive output, `show` folder trees, `exists` checks, and move copies.
 - Expired reserved temporary files are cleaned recursively at object cleanup/GC boundaries after 24 hours. Fresh temporary files, unrelated files, and directory symlinks are preserved.
@@ -1933,7 +1933,7 @@ mode: a file command without `--object` is rejected.
 | `read-around` | `file read-around <file_path> <line_number> --object <id> [--context n]` | Read a line with surrounding context. The default context is 10 lines. The target is marked `:` and context lines `-`. |
 | `read-context` | `file read-context <file_path> <pattern> --object <id> [--context n] [--case-sensitive]` | Read lines matching a regular expression with context. The default context is 10 lines, and matching is case-insensitive by default. |
 | `read-files` | `file read-files <file_path...> --object <id> [--format yaml\|json]` | Read one or more files into a path-to-content map. Map keys are sorted by the selected serializer; do not infer input order from output order. |
-| `write` | `file write <file_path> --object <id> [--content <text>\|--from <path\|->] [--seek n] [--insert]` | Write content. `--insert` inserts at the offset instead of overwriting. Redirected standard input is read when neither `--content` nor `--from` is given. |
+| `write` | `file write <file_path> --object <id> [--content <text>\|--from <path\|->] [--seek n] [--insert] [--force]` | A whole-file write creates by default and refuses an existing file unless `--force`; positional and insert modes remain explicit edits. |
 | `append` | `file append <file_path> --object <id> [--content <text>\|--from <path\|->]` | Append content exactly as supplied, without adding a newline. Redirected standard input is read when neither `--content` nor `--from` is given. |
 | `exists` | `file exists <name=path...> --object <id> [--format yaml\|json]` | Check several paths for existence. |
 | `mkdirs` | `file mkdirs <dir...> --object <id>` | Create folders, each seeded with an `AGENTS.md` marker so the folder is discoverable. An existing folder is left untouched. |
@@ -1943,7 +1943,7 @@ mode: a file command without `--object` is rejected.
 | `overwrite-lines` | `file overwrite-lines <file_path> <start_num> --object <id> [--end n] [--content <text>\|--from <path\|->]` | Replace a line range and print a unified diff. Redirected standard input is read when neither `--content` nor `--from` is given. |
 | `insert` | `file insert <file_path> <line_num> --object <id> [--content <text>\|--from <path\|->] [--before]` | Insert content before or after a line and print a unified diff. Redirected standard input is read when neither `--content` nor `--from` is given. |
 | `mv` | `file mv <source> <destination> --object <id> [--force]` | Move or rename one regular file, creating destination parents. Existing destinations require `--force`; folders and the root `<object>.md` are refused. |
-| `delete` | `file delete <file_path> --object <id>` | Remove one file. The object root, the mandatory `<object>.md` boundary file, and folders are refused. A missing file reports `object not found`. |
+| `delete` | `file delete <path> --object <id> [-r\|--recursive]` | Remove a file or empty folder. A non-empty folder requires explicit recursion. The object root and mandatory `<object>.md` remain protected. |
 
 ### Examples
 
@@ -2049,11 +2049,13 @@ bin/topsailai-data file read-files notes/design.md notes/2026/AGENTS.md --object
 #### Write a whole file
 
 `--from` reads a local file, `--content` takes inline text, and redirected
-standard input is used when neither is given. A whole-file write prints `OK`.
+standard input is used when neither is given. A whole-file write creates a new
+file and refuses an existing destination; pass `--force` only when replacement
+is intentional. Successful writes print `OK`.
 
 ```
 bin/topsailai-data file write notes/new.md --object project--acme--billing --content "# Title"
-bin/topsailai-data file write notes/design.md --object project--acme--billing --from ./draft.md
+bin/topsailai-data file write notes/design.md --object project--acme--billing --from ./draft.md --force
 ```
 
 ```text
@@ -2268,8 +2270,9 @@ invalid state:
 - The mandatory `<object>.md` at the object root is refused, because it marks
   the payload boundary. A nested file with the same name is ordinary data and
   can be removed.
-- A folder is refused. There is no recursive delete, so remove files one by one.
-- A missing file reports `object not found`, matching `read` and `size`.
+- An empty folder is removed without another flag. A non-empty folder is
+  refused without mutation unless `-r` or `--recursive` is explicit.
+- A missing path reports `object not found`, matching `read` and `size`.
 
 Parent folders that become empty are removed up to, but never including, the
 object folder. A folder that still holds another file is kept.
@@ -2287,7 +2290,13 @@ bin/topsailai-data file delete notes --object project--acme--billing
 ```
 
 ```text
-error: file delete: delete file: invalid argument: "notes" is a folder, only files can be deleted
+error: file delete: delete path: invalid argument: folder "notes" is not empty; pass -r or --recursive to delete it
+```
+
+Delete that subtree only with explicit recursive intent:
+
+```text
+bin/topsailai-data file delete notes --recursive --object project--acme--billing
 ```
 
 ```
@@ -2382,8 +2391,8 @@ Because every operation is routed through the manager, the object store
 guarantees apply unchanged:
 
 - Write operations acquire the advisory object lock.
-- Single-file writes replace the destination atomically, so a failed write
-  leaves the previous content intact.
+- Whole-file writes are create-only by default. `--force` permits an atomic
+  replacement; refusal or failed publication leaves previous content intact.
 - Read and write operations update the object's usage statistics.
 - Internal Hash metadata is outside the payload root and cannot be reached through file commands. Payload files named `<object>.lock`, `<object>.deleted`, `<object>.ceased`, `.stat.json`, or `metadata.json` are ordinary user data. The mandatory `<object>.md` remains readable and writable; `.topsailai-data-write-*` remains reserved.
 
@@ -2417,7 +2426,7 @@ script can rely on the exit code.
 | `mv` on a folder | `error: file mv: ... is a folder, only files can be moved` |
 | `mv` on the boundary Markdown | `error: file mv: ... marks the object boundary and cannot be moved or replaced` |
 | `delete` on the boundary Markdown | `error: file delete: delete file: invalid argument: "<object>.md" marks the object boundary and cannot be deleted` |
-| `delete` on a folder | `error: file delete: delete file: invalid argument: "notes" is a folder, only files can be deleted` |
+| `delete` on a non-empty folder without recursion | `error: file delete: delete path: invalid argument: folder "notes" is not empty; pass -r or --recursive to delete it` |
 | `delete` on the object root | `error: file delete: objectfs: cannot delete the object root` |
 | Edit a binary target | `error: file write: binary content: "photo.png" looks like binary data; the file commands edit text only, use put to replace it or get to read it` |
 | Binary replacement content | `error: file write: binary content: content looks like binary data; the file commands edit text only` |
@@ -2501,11 +2510,10 @@ waiting, so an interactive invocation never hangs.
   details together with the global target option.
 - `mv` moves exactly one regular file and prints `OK`. It creates missing destination parents, refuses replacement unless `--force` is explicit, protects the root boundary Markdown, and records one object write. Folder and cross-object moves are not supported.
 - `file list` returns immediate regular files only. It sorts before applying `--limit`, reports the pre-limit file count in `total`, and uses `--limit 0` for unlimited output.
-- `delete` removes exactly one regular file and prints `OK`. It refuses the
-  mandatory `<object>.md` boundary file, any folder, and the object root, so it
-  can never invalidate the object. Empty parent folders created only for the
-  deleted file are removed up to, but never including, the object folder. Use
-  `delete <id>` to remove a whole object.
+- `delete` removes a file or empty folder and prints `OK`. A non-empty folder
+  requires `-r` or `--recursive`. It always refuses the mandatory `<object>.md`
+  boundary and object root. Empty parents are removed up to the object folder;
+  use `delete <id>` to remove a whole object.
 
 ### Discovery inside an object
 

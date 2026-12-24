@@ -311,15 +311,31 @@ func (m *Manager) UpdateActualData(ctx context.Context, id models.ObjectID, r io
 	return nil
 }
 
-// WriteActualFile writes a single file into the object's actual data.
+// WriteActualFile writes a single file into the object's actual data. Existing
+// files are refused unless overwrite is explicit. The existence check and
+// publication happen while one exclusive object custody is held.
 func (m *Manager) WriteActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
+	return m.WriteActualFileWithOverwrite(ctx, id, filename, r, true)
+}
+
+// WriteActualFileWithOverwrite writes a whole file with explicit overwrite intent.
+func (m *Manager) WriteActualFileWithOverwrite(ctx context.Context, id models.ObjectID, filename string, r io.Reader, overwrite bool) error {
 	obj, lock, err := m.lockActiveObject(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer releaseNamespaceLock(lock)
 
-	if _, err := m.actual.WriteFile(ctx, obj.DataRef, filename, r); err != nil {
+	writer, ok := m.actual.(adapters.OverwriteActualDataAdapter)
+	if !ok {
+		if !overwrite {
+			return fmt.Errorf("actual-data adapter does not support create-only writes: %w", errors.ErrInvalidArgument)
+		}
+		_, err = m.actual.WriteFile(ctx, obj.DataRef, filename, r)
+	} else {
+		_, err = writer.WriteFileWithOverwrite(ctx, obj.DataRef, filename, r, overwrite)
+	}
+	if err != nil {
 		return fmt.Errorf("write file: %w", err)
 	}
 
@@ -547,22 +563,34 @@ func (m *Manager) ListActualFiles(ctx context.Context, id models.ObjectID) ([]st
 	return paths, nil
 }
 
-// DeleteActualFile removes one file from the object's actual data.
+// DeleteActualPath removes one file or folder from the object's actual data.
 //
-// The whole removal runs under one exclusive object custody, so a cooperating
-// process cannot interleave its own write. The adapter refuses the mandatory
-// object Markdown and any folder, so this operation never removes the payload
-// boundary or more than one file. A successful removal updates the object
-// timestamp and records write statistics exactly like any other write.
+// The whole validation and removal runs under one exclusive object custody.
+// Empty folders need no extra intent; non-empty folders require recursive=true.
+// A successful removal advances UpdatedAt and records exactly one write.
 func (m *Manager) DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error {
+	return m.DeleteActualPath(ctx, id, filename, false)
+}
+
+// DeleteActualPath removes one file or folder with explicit recursive intent.
+func (m *Manager) DeleteActualPath(ctx context.Context, id models.ObjectID, filename string, recursive bool) error {
 	obj, lock, err := m.lockActiveObject(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer releaseNamespaceLock(lock)
 
-	if err := m.actual.DeleteFile(ctx, obj.DataRef, filename); err != nil {
-		return fmt.Errorf("delete file: %w", err)
+	deleter, ok := m.actual.(adapters.PathDeletionActualDataAdapter)
+	if !ok {
+		if recursive {
+			return fmt.Errorf("actual-data adapter does not support recursive deletion: %w", errors.ErrInvalidArgument)
+		}
+		err = m.actual.DeleteFile(ctx, obj.DataRef, filename)
+	} else {
+		err = deleter.DeletePath(ctx, obj.DataRef, filename, recursive)
+	}
+	if err != nil {
+		return fmt.Errorf("delete path: %w", err)
 	}
 
 	obj.UpdatedAt = time.Now()

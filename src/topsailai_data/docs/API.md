@@ -185,8 +185,8 @@ Every route the server registers. A path not listed here returns `404` with
 | DELETE | `/api/v1/objects/{id}/tags?tag=<tag>` | Remove a tag. |
 | GET | `/api/v1/objects/{id}/data/{path}` | Read one payload file. |
 | HEAD | `/api/v1/objects/{id}/data/{path}` | Report size and directory flag in headers. |
-| PUT | `/api/v1/objects/{id}/data/{path}` | Write one payload file. |
-| DELETE | `/api/v1/objects/{id}/data/{path}` | Remove one payload file. |
+| PUT | `/api/v1/objects/{id}/data/{path}` | Create one payload file; `overwrite=true` permits replacement. |
+| DELETE | `/api/v1/objects/{id}/data/{path}` | Remove a file or empty folder; `recursive=true` permits a non-empty folder. |
 | GET | `/api/v1/objects/{id}/archive` | Export the payload as a tar stream. |
 | PUT | `/api/v1/objects/{id}/archive` | Replace the payload from a tar stream. |
 | GET | `/api/v1/objects/{id}/files` | List payload file names. |
@@ -643,6 +643,9 @@ Request body: Raw file content
 
 Optional query parameters:
 
+- `overwrite` (boolean): permit a whole-file request to replace an existing
+  destination. The default is `false`, which returns `409 Conflict` and leaves
+  the existing bytes unchanged. It does not apply to append or positional edits.
 - `append` (boolean): append the request body through the same manager operation
   used locally. It is mutually exclusive with `seek`.
 - `seek` (integer): apply a positional write at this byte offset; negative
@@ -666,6 +669,11 @@ Response:
 ```
 DELETE /api/v1/objects/{id}/data/{path}
 ```
+
+Optional query parameter `recursive=true` permits deletion of a non-empty
+folder. Without it, files and empty folders are removed, while a non-empty
+folder returns `400 Bad Request` without deleting descendants. The object root
+and mandatory root Markdown remain protected.
 
 Response:
 

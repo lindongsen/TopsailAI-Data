@@ -437,9 +437,16 @@ func (b *HTTPBackend) ReadActualFile(ctx context.Context, id models.ObjectID, fi
 }
 
 func (b *HTTPBackend) WriteActualFile(ctx context.Context, id models.ObjectID, filename string, r io.Reader) error {
+	return b.WriteActualFileWithOverwrite(ctx, id, filename, r, true)
+}
+
+func (b *HTTPBackend) WriteActualFileWithOverwrite(ctx context.Context, id models.ObjectID, filename string, r io.Reader, overwrite bool) error {
 	path, err := actualDataPath(id, filename)
 	if err != nil {
 		return err
+	}
+	if overwrite {
+		path += "?overwrite=true"
 	}
 	resp, err := b.doRequest(ctx, http.MethodPut, path, r)
 	if err != nil {
@@ -608,9 +615,16 @@ func (b *HTTPBackend) ListActualFiles(ctx context.Context, id models.ObjectID) (
 }
 
 func (b *HTTPBackend) DeleteActualFile(ctx context.Context, id models.ObjectID, filename string) error {
+	return b.DeleteActualPath(ctx, id, filename, false)
+}
+
+func (b *HTTPBackend) DeleteActualPath(ctx context.Context, id models.ObjectID, filename string, recursive bool) error {
 	path, err := actualDataPath(id, filename)
 	if err != nil {
 		return err
+	}
+	if recursive {
+		path += "?recursive=true"
 	}
 	resp, err := b.doRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {

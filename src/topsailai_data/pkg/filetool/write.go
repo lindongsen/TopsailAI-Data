@@ -17,6 +17,11 @@ type WriteFileOptions struct {
 	// Insert inserts content at Seek instead of overwriting existing bytes.
 	Insert bool
 
+	// Force permits a whole-file write to replace an existing object file.
+	// Operating-system FS implementations retain their established replacement
+	// behavior; object-backed implementations default to create-only.
+	Force bool
+
 	// FS is the file system to write to. A nil value uses the operating
 	// system file system.
 	FS FS
@@ -24,11 +29,12 @@ type WriteFileOptions struct {
 
 // WriteFile writes content to a file, creating parent folders as needed.
 //
-// With Seek 0 and Insert false the whole file is replaced. A positive Seek is
-// clamped to the existing content length. A negative Seek counts from the end;
-// in insert mode the position is one past the counted offset so appending with
-// Seek -1 works. In overwrite mode bytes from the position onward are replaced
-// and the file is extended when the new content is longer.
+// With Seek 0 and Insert false the whole file is replaced only when the file
+// system permits it. Object-backed file systems are create-only unless Force is
+// true. A positive Seek is clamped to the existing content length. A negative
+// Seek counts from the end; in insert mode the position is one past the counted
+// offset so appending with Seek -1 works. Positional writes are explicit edits
+// and are unaffected by Force.
 func WriteFile(path string, content string, opts WriteFileOptions) error {
 	if path == "" {
 		return invalidParameter("file_path", path, "must be a non-empty string")
@@ -37,7 +43,7 @@ func WriteFile(path string, content string, opts WriteFileOptions) error {
 	if opts.Insert {
 		return insertAt(path, content, opts.Seek, opts.FS)
 	}
-	return overwriteAt(path, content, opts.Seek, opts.FS)
+	return overwriteAt(path, content, opts.Seek, opts.Force, opts.FS)
 }
 
 // insertAt inserts content at the requested position without removing bytes.
@@ -54,12 +60,12 @@ func insertAt(path, content string, seek int64, fs FS) error {
 
 // overwriteAt replaces bytes starting at the requested position.
 //
-// The read and the write happen inside one lock-protected update, so a
-// cooperating process cannot interleave its own write and silently discard this
-// one.
-func overwriteAt(path, content string, seek int64, fs FS) error {
+// A zero offset is a whole-file write and carries explicit overwrite intent to
+// object-aware file systems. Other offsets are explicit edits performed inside
+// one lock-protected update.
+func overwriteAt(path, content string, seek int64, force bool, fs FS) error {
 	if seek == 0 {
-		return writeText(path, content, fs)
+		return writeText(path, content, force, fs)
 	}
 	return writeAt(path, content, seek, false, fs)
 }
@@ -102,16 +108,22 @@ func writeAt(path, content string, seek int64, insert bool, fs FS) error {
 }
 
 // writeText writes content to a file, creating parent folders as needed.
-func writeText(path, content string, fs FS) error {
+func writeText(path, content string, force bool, fs FS) error {
 	target := resolveFS(fs)
 	if err := ensureTextContent(content); err != nil {
 		return err
 	}
-	if err := ensureTextTarget(target, path); err != nil {
-		return err
+	writer, intentAware := target.(OverwriteWriter)
+	if !intentAware || force {
+		if err := ensureTextTarget(target, path); err != nil {
+			return err
+		}
 	}
 	if err := ensureWriteParent(target, path); err != nil {
 		return err
+	}
+	if intentAware {
+		return writer.WriteFileWithOverwrite(path, []byte(content), 0o644, force)
 	}
 	return target.WriteFile(path, []byte(content), 0o644)
 }
@@ -147,18 +159,27 @@ func appendText(path, content string, fs FS) error {
 }
 
 // WriteFileFrom replaces a file from a stream, creating parent folders as
-// needed.
+// needed. Object-backed file systems are create-only unless overwrite is true.
 //
 // It exists so a large source is copied instead of being buffered in memory.
 // The whole write happens under one lock-protected custody scope. The streamed
 // content is checked for binary data before the destination is touched.
 func WriteFileFrom(path string, r io.Reader, fs FS) error {
+	return WriteFileFromWithOverwrite(path, r, false, fs)
+}
+
+// WriteFileFromWithOverwrite writes a streamed whole file with explicit
+// overwrite intent.
+func WriteFileFromWithOverwrite(path string, r io.Reader, overwrite bool, fs FS) error {
 	if path == "" {
 		return invalidParameter("file_path", path, "must be a non-empty string")
 	}
 	target := resolveFS(fs)
-	if err := ensureTextTarget(target, path); err != nil {
-		return err
+	writer, intentAware := target.(OverwriteWriter)
+	if !intentAware || overwrite {
+		if err := ensureTextTarget(target, path); err != nil {
+			return err
+		}
 	}
 	text, cleanup, err := prepareTextStream(r)
 	if err != nil {
@@ -167,6 +188,9 @@ func WriteFileFrom(path string, r io.Reader, fs FS) error {
 	defer cleanup()
 	if err := ensureWriteParent(target, path); err != nil {
 		return err
+	}
+	if intentAware {
+		return writer.WriteFileFromWithOverwrite(path, text, 0o644, overwrite)
 	}
 	return target.WriteFileFrom(path, text, 0o644)
 }

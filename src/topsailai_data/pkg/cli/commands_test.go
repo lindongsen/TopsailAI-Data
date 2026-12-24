@@ -1993,6 +1993,38 @@ func TestCreateDescriptionFlagTakesPrecedenceOverFrontmatter(t *testing.T) {
 	}
 }
 
+// TestPutRefusesExistingFileWithoutForce proves default put is create-only and
+// leaves the existing bytes unchanged.
+func TestPutRefusesExistingFileWithoutForce(t *testing.T) {
+	mgr, tmp, ctx := setupManager(t)
+	obj := createTestObject(t, ctx, mgr, "put-safe")
+	before := []byte("original\n")
+	if err := mgr.WriteActualFile(ctx, obj.ID, "notes.md", bytes.NewReader(before)); err != nil {
+		t.Fatalf("seed destination: %v", err)
+	}
+	src := filepath.Join(tmp, "replacement.md")
+	if err := os.WriteFile(src, []byte("replacement\n"), 0o644); err != nil {
+		t.Fatalf("write source: %v", err)
+	}
+
+	err := Run(ctx, mgr, []string{"put", string(obj.ID), "notes.md", "--from", src})
+	if !errors.Is(err, apperrors.ErrObjectExists) {
+		t.Fatalf("expected ErrObjectExists, got %v", err)
+	}
+	rc, readErr := mgr.ReadActualFile(ctx, obj.ID, "notes.md")
+	if readErr != nil {
+		t.Fatalf("read destination: %v", readErr)
+	}
+	defer rc.Close()
+	got, readErr := io.ReadAll(rc)
+	if readErr != nil {
+		t.Fatalf("read destination bytes: %v", readErr)
+	}
+	if !bytes.Equal(got, before) {
+		t.Fatalf("destination changed: got %q, want %q", got, before)
+	}
+}
+
 func TestPutObjectMDFile(t *testing.T) {
 	mgr, tmp, ctx := setupManager(t)
 
@@ -2002,7 +2034,7 @@ func TestPutObjectMDFile(t *testing.T) {
 	if err := os.WriteFile(src, content, 0o644); err != nil {
 	}
 
-	if err := Run(ctx, mgr, []string{"put", "note", "note.md", "--from", src}); err != nil {
+	if err := Run(ctx, mgr, []string{"put", "note", "note.md", "--from", src, "--force"}); err != nil {
 		t.Fatalf("put object.md: %v", err)
 	}
 
@@ -2030,7 +2062,7 @@ func TestPutRejectsSameFileWithoutDataLoss(t *testing.T) {
 		t.Fatalf("read destination before put: %v", err)
 	}
 
-	err = Run(ctx, mgr, []string{"put", string(obj.ID), obj.Name + ".md", "--from", destination})
+	err = Run(ctx, mgr, []string{"put", string(obj.ID), obj.Name + ".md", "--from", destination, "--force"})
 	if !errors.Is(err, apperrors.ErrSourceDestinationSameFile) {
 		t.Fatalf("expected ErrSourceDestinationSameFile, got %v", err)
 	}

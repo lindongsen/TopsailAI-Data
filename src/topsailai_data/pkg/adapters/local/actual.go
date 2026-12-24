@@ -205,9 +205,15 @@ func (a *actualDataAdapter) ReadArchive(ctx context.Context, ref string) (io.Rea
 
 // WriteFile writes a single file into the object's actual data. Parent
 // directories are created as needed. The file path must be relative and must
-// not traverse outside the object directory. The returned ref remains relative
-// to the object tree.
+// not traverse outside the object directory. An existing destination is
+// refused unless overwrite is explicit. The caller retains object custody so
+// the existence decision and publication cannot race with a cooperating write.
 func (a *actualDataAdapter) WriteFile(ctx context.Context, ref string, filename string, r io.Reader) (string, error) {
+	return a.WriteFileWithOverwrite(ctx, ref, filename, r, true)
+}
+
+// WriteFileWithOverwrite writes a file with explicit overwrite intent.
+func (a *actualDataAdapter) WriteFileWithOverwrite(ctx context.Context, ref string, filename string, r io.Reader, overwrite bool) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -223,31 +229,33 @@ func (a *actualDataAdapter) WriteFile(ctx context.Context, ref string, filename 
 	if err != nil {
 		return "", err
 	}
+	destinationInfo, statErr := os.Stat(fullPath)
+	if statErr == nil {
+		if destinationInfo.IsDir() {
+			return "", fmt.Errorf("%w: %q is a folder, only files can be written", errors.ErrInvalidArgument, filename)
+		}
+		if !overwrite {
+			return "", fmt.Errorf("%w: file %q already exists; delete or rename it first, or pass --force to replace it", errors.ErrObjectExists, filename)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return "", fmt.Errorf("stat destination file %q: %w", filename, relativePathError(statErr, filename))
+	}
 	if source, ok := r.(interface{ Stat() (os.FileInfo, error) }); ok {
 		sourceInfo, err := source.Stat()
 		if err != nil {
 			return "", fmt.Errorf("stat source for file %q: %w", filename, err)
 		}
-		destinationInfo, err := os.Stat(fullPath)
-		if err == nil && os.SameFile(sourceInfo, destinationInfo) {
+		if destinationInfo != nil && os.SameFile(sourceInfo, destinationInfo) {
 			return "", fmt.Errorf("%w: file %q", errors.ErrSourceDestinationSameFile, filename)
 		}
-		if err != nil && !os.IsNotExist(err) {
-			return "", fmt.Errorf("stat destination file %q: %w", filename, relativePathError(err, filename))
-		}
-	}
-	if err := rejectFolderDestination(fullPath, filename); err != nil {
-		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		return "", fmt.Errorf("create parent directories for file %q: %w", filename, relativePathError(err, filename))
 	}
 
 	mode := os.FileMode(0o644)
-	if info, err := os.Stat(fullPath); err == nil {
-		mode = info.Mode().Perm()
-	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("stat destination file %q: %w", filename, relativePathError(err, filename))
+	if destinationInfo != nil {
+		mode = destinationInfo.Mode().Perm()
 	}
 	if err := cleanupStaleWriteTemps(a.root, filepath.Dir(fullPath), time.Now()); err != nil {
 		return "", err
@@ -274,7 +282,7 @@ func (a *actualDataAdapter) WriteFile(ctx context.Context, ref string, filename 
 		return "", fmt.Errorf("close temporary file for %q: %w", filename, err)
 	}
 	if err := os.Rename(tmpPath, fullPath); err != nil {
-		return "", fmt.Errorf("replace file %q: %w", filename, relativePathError(err, filename))
+		return "", fmt.Errorf("publish file %q: %w", filename, relativePathError(err, filename))
 	}
 	cleanup = false
 	return resultRef, nil
@@ -363,7 +371,7 @@ func (a *actualDataAdapter) WriteFileAt(ctx context.Context, ref string, filenam
 	old, err := os.Open(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if _, err := a.WriteFile(ctx, resultRef, filename, r); err != nil {
+			if _, err := a.WriteFileWithOverwrite(ctx, resultRef, filename, r, false); err != nil {
 				return "", err
 			}
 			return resultRef, nil
@@ -661,18 +669,18 @@ func (a *actualDataAdapter) ListFiles(ctx context.Context, ref string) ([]string
 	return paths, nil
 }
 
-// DeleteFile removes one regular file from the object's actual data.
-//
-// The mandatory object Markdown at the object root is refused, because its
-// presence marks the folder as an object boundary; removing it would leave a
-// metadata record whose payload is no longer a valid object. A folder is
-// refused as well, so this operation never removes more than one file. Parent
-// folders that become empty are removed up to, but never including, the object
-// folder.
-//
-// The caller must retain object custody for the whole removal so a cooperating
-// process cannot interleave its own write.
+// DeleteFile removes one regular file or empty folder.
 func (a *actualDataAdapter) DeleteFile(ctx context.Context, ref string, filename string) error {
+	return a.DeletePath(ctx, ref, filename, false)
+}
+
+// DeletePath removes one regular file or folder from the object's actual data.
+//
+// The mandatory object Markdown at the object root is refused. An empty folder
+// is removed without another option; a non-empty folder requires explicit
+// recursive intent. The caller retains object custody for the whole validation
+// and removal, so a cooperating writer cannot add content between them.
+func (a *actualDataAdapter) DeletePath(ctx context.Context, ref string, filename string, recursive bool) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -694,26 +702,39 @@ func (a *actualDataAdapter) DeleteFile(ctx context.Context, ref string, filename
 	info, err := os.Lstat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, filename)
+			return fmt.Errorf("%w: path %q", errors.ErrObjectNotFound, filename)
 		}
-		return fmt.Errorf("stat file %q: %w", filename, relativePathError(err, filename))
+		return fmt.Errorf("stat path %q: %w", filename, relativePathError(err, filename))
 	}
 	if info.IsDir() {
-		return fmt.Errorf("%w: %q is a folder, only files can be deleted", errors.ErrInvalidArgument, filename)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: %q is not a regular file", errors.ErrInvalidArgument, filename)
-	}
-	if err := os.Remove(fullPath); err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("%w: file %q", errors.ErrObjectNotFound, filename)
+		entries, err := os.ReadDir(fullPath)
+		if err != nil {
+			return fmt.Errorf("read folder %q: %w", filename, relativePathError(err, filename))
 		}
-		return fmt.Errorf("remove file %q: %w", filename, relativePathError(err, filename))
+		if len(entries) > 0 && !recursive {
+			return fmt.Errorf("%w: folder %q is not empty; pass -r or --recursive to delete it", errors.ErrInvalidArgument, filename)
+		}
+		if recursive {
+			err = os.RemoveAll(fullPath)
+		} else {
+			err = os.Remove(fullPath)
+		}
+		if err != nil {
+			return fmt.Errorf("remove folder %q: %w", filename, relativePathError(err, filename))
+		}
+		slog.Info("removed payload folder", "ref", resultRef, "folder", filename, "recursive", recursive)
+	} else {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: %q is not a regular file or folder", errors.ErrInvalidArgument, filename)
+		}
+		if err := os.Remove(fullPath); err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("%w: path %q", errors.ErrObjectNotFound, filename)
+			}
+			return fmt.Errorf("remove file %q: %w", filename, relativePathError(err, filename))
+		}
+		slog.Debug("removed payload file", "ref", resultRef, "file", filename)
 	}
-	slog.Debug("removed payload file", "ref", resultRef, "file", filename)
-	// RemoveEmptyParents removes the parent of the path it is given, so the
-	// deleted file path is passed to also clean the immediate parent folder.
-	// It stops before the object folder, which always keeps its boundary file.
 	if err := RemoveEmptyParents(fullPath, ref); err != nil {
 		return fmt.Errorf("clean empty payload parents: %w", err)
 	}

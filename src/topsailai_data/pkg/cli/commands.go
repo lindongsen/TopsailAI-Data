@@ -187,35 +187,36 @@ type treeNode struct {
 	isDir    bool
 	children map[string]*treeNode
 }
+
 // printFileTree prints a tree-style listing of files from a flat list.
 // It builds a tree structure from the file paths and prints it with proper indentation.
 func printFileTree(objectName string, files []string) {
 	markerName := objectName + ".md"
-	
+
 	// Build tree structure from flat file list
 	root := &treeNode{
 		name:     objectName,
 		isDir:    true,
 		children: make(map[string]*treeNode),
 	}
-	
+
 	for _, file := range files {
 		// Skip the marker file for now, we'll add it first
 		if file == markerName {
 			continue
 		}
-		
+
 		// Split path into components
 		parts := strings.Split(file, "/")
 		current := root
-		
+
 		for i, part := range parts {
 			if part == "" {
 				continue
 			}
-			
+
 			isLast := i == len(parts)-1
-			
+
 			if child, exists := current.children[part]; exists {
 				current = child
 			} else {
@@ -229,19 +230,19 @@ func printFileTree(objectName string, files []string) {
 			}
 		}
 	}
-	
+
 	// Print tree
 	fmt.Println(objectName + "/")
-	
+
 	// Check if there are any additional files
 	if len(root.children) == 0 {
 		fmt.Printf("└── %s\n", markerName)
 		fmt.Println("no additional files")
 		return
 	}
-	
+
 	fmt.Printf("├── %s\n", markerName)
-	
+
 	// Print children recursively
 	printTreeChildren(root, "")
 }
@@ -254,18 +255,18 @@ func printTreeChildren(node *treeNode, prefix string) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	
+
 	for i, name := range names {
 		child := node.children[name]
 		isLast := i == len(names)-1
-		
+
 		connector := "├── "
 		if isLast {
 			connector = "└── "
 		}
-		
+
 		fmt.Printf("%s%s%s\n", prefix, connector, name)
-		
+
 		if child.isDir && len(child.children) > 0 {
 			nextPrefix := prefix
 			if isLast {
@@ -1031,14 +1032,15 @@ func runGetArchive(ctx context.Context, b backend.Backend, args []string) error 
 }
 
 // declarePutFlags declares the flags of the "put" command.
-func declarePutFlags(fs *pflag.FlagSet) (from *string) {
-	return fs.String("from", "", "local file to read (use - for stdin); default is stdin when stdin is redirected")
+func declarePutFlags(fs *pflag.FlagSet) (from *string, force *bool) {
+	return fs.String("from", "", "local file to read (use - for stdin); default is stdin when stdin is redirected"),
+		fs.Bool("force", false, "replace an existing destination file")
 }
 
 // runPut implements the "put" command.
 func runPut(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("put")
-	from := declarePutFlags(fs)
+	from, force := declarePutFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1067,7 +1069,11 @@ func runPut(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("put: %w", err)
 	}
 
-	if err := b.WriteActualFile(ctx, id, filename, r); err != nil {
+	writer, ok := b.(backend.OverwriteBackend)
+	if !ok {
+		return fmt.Errorf("put: backend does not support safe whole-file writes")
+	}
+	if err := writer.WriteActualFileWithOverwrite(ctx, id, filename, r, *force); err != nil {
 		return fmt.Errorf("put: %w", err)
 	}
 	fmt.Printf("wrote %s to object %s\n", filename, id)

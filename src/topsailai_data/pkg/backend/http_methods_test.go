@@ -511,3 +511,47 @@ func TestHTTPBackend_MoveActualFile(t *testing.T) {
 		t.Fatalf("move request = %#v", got)
 	}
 }
+
+// TestHTTPBackendCarriesFileMutationIntent proves server-target writes and
+// deletes preserve the caller's explicit safety intent in one request.
+func TestHTTPBackendCarriesFileMutationIntent(t *testing.T) {
+	var queries []string
+	var methods []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		queries = append(queries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"code": 0, "message": "success"})
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	writer, ok := b.(OverwriteBackend)
+	if !ok {
+		t.Fatal("HTTP backend does not expose overwrite intent")
+	}
+	deleter, ok := b.(PathDeletionBackend)
+	if !ok {
+		t.Fatal("HTTP backend does not expose recursive-delete intent")
+	}
+	if err := writer.WriteActualFileWithOverwrite(context.Background(), "demo", "note.md", strings.NewReader("x"), false); err != nil {
+		t.Fatalf("create-only write: %v", err)
+	}
+	if err := writer.WriteActualFileWithOverwrite(context.Background(), "demo", "note.md", strings.NewReader("x"), true); err != nil {
+		t.Fatalf("forced write: %v", err)
+	}
+	if err := deleter.DeleteActualPath(context.Background(), "demo", "notes", false); err != nil {
+		t.Fatalf("non-recursive delete: %v", err)
+	}
+	if err := deleter.DeleteActualPath(context.Background(), "demo", "notes", true); err != nil {
+		t.Fatalf("recursive delete: %v", err)
+	}
+
+	wantMethods := []string{http.MethodPut, http.MethodPut, http.MethodDelete, http.MethodDelete}
+	wantQueries := []string{"", "overwrite=true", "", "recursive=true"}
+	for i := range wantMethods {
+		if methods[i] != wantMethods[i] || queries[i] != wantQueries[i] {
+			t.Fatalf("request %d = %s?%s, want %s?%s", i, methods[i], queries[i], wantMethods[i], wantQueries[i])
+		}
+	}
+}

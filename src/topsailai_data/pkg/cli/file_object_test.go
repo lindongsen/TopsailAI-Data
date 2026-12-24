@@ -143,7 +143,7 @@ func TestFileCommandRecordsStatistics(t *testing.T) {
 	before := objectStatOf(t, ctx, mgr, "demo")
 
 	runFileCommand(t, ctx, mgr, "read", "notes.md", "--object", "demo")
-	runFileCommand(t, ctx, mgr, "write", "notes.md", "--content", "changed", "--object", "demo")
+	runFileCommand(t, ctx, mgr, "write", "notes.md", "--content", "changed", "--force", "--object", "demo")
 
 	after := objectStatOf(t, ctx, mgr, "demo")
 	if after.ReadCount <= before.ReadCount {

@@ -91,6 +91,16 @@ type MetadataAdapter interface {
 // path beneath the store's object directory; remote adapters may use a bucket
 // key or other opaque handle. Write methods return the ref so the manager can store it
 // in metadata.
+// OverwriteActualDataAdapter accepts explicit overwrite intent for a whole-file write.
+type OverwriteActualDataAdapter interface {
+	WriteFileWithOverwrite(ctx context.Context, ref string, filename string, r io.Reader, overwrite bool) (string, error)
+}
+
+// PathDeletionActualDataAdapter removes files or folders with explicit recursive intent.
+type PathDeletionActualDataAdapter interface {
+	DeletePath(ctx context.Context, ref string, filename string, recursive bool) error
+}
+
 type ActualDataAdapter interface {
 	// Init prepares the adapter for use (creates directories, buckets, etc.).
 	Init(ctx context.Context) error
@@ -102,7 +112,7 @@ type ActualDataAdapter interface {
 	// ReadArchive returns a stream that reads the object's actual data as a tar archive.
 	ReadArchive(ctx context.Context, ref string) (io.ReadCloser, error)
 
-	// WriteFile writes a single file into the object's actual data.
+	// WriteFile replaces a single file in the object's actual data or creates it.
 	// It returns the adapter-specific reference to the stored payload.
 	WriteFile(ctx context.Context, ref string, filename string, r io.Reader) (string, error)
 
@@ -134,11 +144,7 @@ type ActualDataAdapter interface {
 	// reading their contents. Reserved adapter-internal files are excluded.
 	ListFiles(ctx context.Context, ref string) ([]string, error)
 
-	// DeleteFile removes one file from the object's actual data. It removes a
-	// single regular file, never a folder, and never the mandatory object
-	// Markdown that marks the payload boundary. A missing file returns
-	// errors.ErrObjectNotFound. Parent folders that become empty are removed up
-	// to, but never including, the object folder.
+	// DeleteFile removes one regular file from the object's actual data.
 	DeleteFile(ctx context.Context, ref string, filename string) error
 
 	// MoveFile renames one regular file within an object's actual data. It

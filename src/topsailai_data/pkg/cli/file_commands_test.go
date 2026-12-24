@@ -734,6 +734,39 @@ func TestFileInsertCommandBefore(t *testing.T) {
 	}
 }
 
+// TestFileWriteRefusesExistingFileWithoutForce proves whole-file write is
+// create-only by default and preserves the previous bytes.
+func TestFileWriteRefusesExistingFileWithoutForce(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
+		"demo.md": "marker",
+		"note.md": "original",
+	})
+
+	err := runFileCommandError(t, ctx, mgr, "write", "note.md", "--content", "replacement", "--object", "demo")
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("expected existing-file refusal, got %v", err)
+	}
+	if got := readObjectFile(t, ctx, mgr, "demo", "note.md"); got != "original" {
+		t.Fatalf("destination changed: %q", got)
+	}
+}
+
+// TestFileWriteForceReplacesExistingFile proves explicit force preserves the
+// established whole-file replacement capability.
+func TestFileWriteForceReplacesExistingFile(t *testing.T) {
+	mgr, ctx := setupFileManager(t, 0, nil)
+	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
+		"demo.md": "marker",
+		"note.md": "original",
+	})
+
+	runFileCommand(t, ctx, mgr, "write", "note.md", "--content", "replacement", "--force", "--object", "demo")
+	if got := readObjectFile(t, ctx, mgr, "demo", "note.md"); got != "replacement" {
+		t.Fatalf("forced replacement = %q", got)
+	}
+}
+
 func TestFileWriteCreatesOnlyRequestedFile(t *testing.T) {
 	mgr, ctx := setupFileManager(t, 0, nil)
 	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{"demo.md": "marker"})
@@ -956,7 +989,7 @@ func TestFileWriteCommandExplicitEmptyContentBeatsStdin(t *testing.T) {
 	})
 
 	withStdin(t, "should be ignored\n", func() {
-		runFileCommand(t, ctx, mgr, "write", "out.txt", "--content", "", "--object", "demo")
+		runFileCommand(t, ctx, mgr, "write", "out.txt", "--content", "", "--force", "--object", "demo")
 	})
 
 	if got := readObjectFile(t, ctx, mgr, "demo", "out.txt"); got != "" {

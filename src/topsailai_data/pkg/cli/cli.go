@@ -174,7 +174,10 @@ func registeredCommands() []Command {
 			"written to stdout. --out is required; it always has to name a local",
 			"file (or - explicitly, which is refused for binary content).",
 		}, Run: runGetArchive},
-		{Name: "put", Usage: "put <id> <dest-file> [--from <src-file|->]", Run: runPut},
+		{Name: "put", Usage: "put <id> <dest-file> [--from <src-file|->] [--force]", Details: []string{
+			"Create one file inside an object. An existing destination is refused and",
+			"left unchanged unless --force is explicit.",
+		}, Run: runPut},
 		{Name: "put-archive", Usage: "put-archive <id> <archive>", Run: runPutArchive},
 		{Name: "encrypt", Usage: "encrypt <output.enc> [--from <path|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305|aes-256-gcm] [--key-file <path>] [--force]", Details: []string{
 			"Encrypt one file or text into a standalone binary .enc file.",

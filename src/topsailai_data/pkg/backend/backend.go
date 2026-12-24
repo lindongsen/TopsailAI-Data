@@ -17,6 +17,16 @@ import (
 //
 // Implementations include LocalBackend (wrapping *manager.Manager) and
 // HTTPBackend (making HTTP requests to a remote server).
+// OverwriteBackend accepts explicit overwrite intent for whole-file writes.
+type OverwriteBackend interface {
+	WriteActualFileWithOverwrite(ctx context.Context, id models.ObjectID, filename string, r io.Reader, overwrite bool) error
+}
+
+// PathDeletionBackend removes files or folders with explicit recursive intent.
+type PathDeletionBackend interface {
+	DeleteActualPath(ctx context.Context, id models.ObjectID, filename string, recursive bool) error
+}
+
 type Backend interface {
 	// Metadata operations
 	CreateObject(ctx context.Context, name string, opts manager.CreateObjectOptions) (*models.Object, error)

@@ -747,6 +747,7 @@ Feature: File and folder capabilities inside a data object
       | demo |
       | --content |
       |  |
+      | --force |
     Then the command succeeds
     And object "demo" file "notes/empty-wins.md" equals ""
 
@@ -933,3 +934,86 @@ Feature: File and folder capabilities inside a data object
     And stdout contains "b.md"
     And stdout does not contain "a.md"
     And stdout does not contain "nested"
+
+
+  Scenario: Refuse a whole-file write over an existing file unless forced
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path          | content       |
+      | notes/a.md    | original body |
+    When I run the file command with arguments:
+      | write |
+      | notes/a.md |
+      | --object |
+      | demo |
+      | --content |
+      | replacement body |
+    Then the command fails with "already exists"
+    And object "demo" file "notes/a.md" equals "original body"
+    When I run the file command with arguments:
+      | write |
+      | notes/a.md |
+      | --object |
+      | demo |
+      | --content |
+      | replacement body |
+      | --force |
+    Then the command succeeds
+    And object "demo" file "notes/a.md" equals "replacement body"
+
+  Scenario: Refuse put over an existing file unless forced
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path          | content       |
+      | notes/a.md    | original body |
+    And a scenario file "replacement.md" with content "replacement body"
+    When I run topsailai-data with arguments:
+      | put |
+      | demo |
+      | notes/a.md |
+      | --from |
+      | @replacement.md |
+    Then the command fails with "already exists"
+    And object "demo" file "notes/a.md" equals "original body"
+    When I run topsailai-data with arguments:
+      | put |
+      | demo |
+      | notes/a.md |
+      | --from |
+      | @replacement.md |
+      | --force |
+    Then the command succeeds
+    And object "demo" file "notes/a.md" equals "replacement body"
+
+  Scenario: Require recursive intent to delete a non-empty folder
+    Given an isolated topsailai-data store
+    And an object "demo" with files:
+      | path               | content |
+      | notes/a.md         | a       |
+      | notes/deep/b.md    | b       |
+      | keep.md            | keep    |
+    When I run the file command with arguments:
+      | delete |
+      | notes |
+      | --object |
+      | demo |
+    Then the command fails with "pass -r or --recursive"
+    And object "demo" file "notes/a.md" equals "a"
+    And object "demo" file "notes/deep/b.md" equals "b"
+    When I run the file command with arguments:
+      | delete |
+      | notes |
+      | --recursive |
+      | --object |
+      | demo |
+    Then the command succeeds
+    And object "demo" file "keep.md" equals "keep"
+    When I run the file command with arguments:
+      | exists |
+      | notes=notes |
+      | --object |
+      | demo |
+      | --format |
+      | json |
+    Then the command succeeds
+    And stdout contains "false"

@@ -230,7 +230,7 @@ func putObjectMarkerFromItself(ctx context.Context, name string) error {
 			return err
 		}
 		source := filepath.Join(dir, name+".md")
-		runCLI(ctx, state, []string{"put", name, name + ".md", "--from", source}, strings.NewReader(""))
+		runCLI(ctx, state, []string{"put", name, name + ".md", "--from", source, "--force"}, strings.NewReader(""))
 		return nil
 	}
 	return fmt.Errorf("object %q not found", name)

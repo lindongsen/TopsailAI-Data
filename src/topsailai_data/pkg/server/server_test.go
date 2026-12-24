@@ -675,3 +675,47 @@ func TestServer_PathGuardRejectsNonCanonicalPath(t *testing.T) {
 		t.Errorf("backend calls = %d, want 0", backend.calls)
 	}
 }
+
+// mutationIntentBackend records whole-file overwrite and recursive-delete
+// intent received by the HTTP server.
+type mutationIntentBackend struct {
+	mockBackend
+	overwrite bool
+	recursive bool
+	writes    int
+	deletes   int
+}
+
+func (b *mutationIntentBackend) WriteActualFileWithOverwrite(_ context.Context, _ models.ObjectID, _ string, r io.Reader, overwrite bool) error {
+	b.writes++
+	b.overwrite = overwrite
+	_, _ = io.Copy(io.Discard, r)
+	return nil
+}
+
+func (b *mutationIntentBackend) DeleteActualPath(_ context.Context, _ models.ObjectID, _ string, recursive bool) error {
+	b.deletes++
+	b.recursive = recursive
+	return nil
+}
+
+// TestServerDelegatesFileMutationIntent proves the HTTP boundary performs one
+// authoritative backend operation with the caller's explicit intent.
+func TestServerDelegatesFileMutationIntent(t *testing.T) {
+	b := &mutationIntentBackend{}
+	srv := New(b, &Config{Token: testToken, MaxBodyBytes: 1024})
+
+	writeReq := authedReq(http.MethodPut, "/api/v1/objects/demo/data/note.md?overwrite=true", strings.NewReader("new"))
+	writeResponse := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(writeResponse, writeReq)
+	if writeResponse.Code != http.StatusOK || b.writes != 1 || !b.overwrite {
+		t.Fatalf("write = status:%d calls:%d overwrite:%t body:%s", writeResponse.Code, b.writes, b.overwrite, writeResponse.Body.String())
+	}
+
+	deleteReq := authedReq(http.MethodDelete, "/api/v1/objects/demo/data/notes?recursive=true", nil)
+	deleteResponse := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(deleteResponse, deleteReq)
+	if deleteResponse.Code != http.StatusOK || b.deletes != 1 || !b.recursive {
+		t.Fatalf("delete = status:%d calls:%d recursive:%t body:%s", deleteResponse.Code, b.deletes, b.recursive, deleteResponse.Body.String())
+	}
+}

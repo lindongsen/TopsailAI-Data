@@ -18,7 +18,7 @@ import (
 var binaryContent = string([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d})
 
 // TestFileWriteRefusesBinaryTargetThroughObjectFS verifies the CLI refuses an
-// edit of a binary file inside an object and names the file in the error.
+// explicitly forced edit of a binary file and names the file in the error.
 func TestFileWriteRefusesBinaryTargetThroughObjectFS(t *testing.T) {
 	mgr, ctx := setupFileManager(t, 0, nil)
 	createObjectWithFiles(t, ctx, mgr, "demo", map[string]string{
@@ -26,7 +26,7 @@ func TestFileWriteRefusesBinaryTargetThroughObjectFS(t *testing.T) {
 		"photo.png": binaryContent,
 	})
 
-	err := runFileCommandError(t, ctx, mgr, "write", "photo.png", "--content", "hello", "--object", "demo")
+	err := runFileCommandError(t, ctx, mgr, "write", "photo.png", "--content", "hello", "--object", "demo", "--force")
 	if err == nil {
 		t.Fatal("expected a binary refusal for file write")
 	}
@@ -110,7 +110,7 @@ func TestFileWriteAcceptsTextInBinaryNamedFile(t *testing.T) {
 		"photo.png": "plain text masquerading as an image\n",
 	})
 
-	runFileCommand(t, ctx, mgr, "write", "photo.png", "--content", "still text\n", "--object", "demo")
+	runFileCommand(t, ctx, mgr, "write", "photo.png", "--content", "still text\n", "--force", "--object", "demo")
 	if got := readObjectFile(t, ctx, mgr, "demo", "photo.png"); got != "still text\n" {
 		t.Fatalf("text edit in a binary-named file failed: %q", got)
 	}
