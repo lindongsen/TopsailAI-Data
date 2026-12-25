@@ -83,9 +83,11 @@ func (a *actualDataAdapter) Exists(ctx context.Context, ref string) (bool, error
 }
 
 // WriteArchive replaces the actual data of an object with the contents of a
-// tar archive stream. Existing actual-data files are removed first; reserved
-// replacement files and the mandatory object Markdown are preserved. After
-// extraction, the mandatory Markdown must exist as a regular file. The
+// tar archive stream. The archive is extracted into a reserved staging
+// directory beside the object directory and published only after the whole
+// stream has been read and the mandatory Markdown has been verified, so a
+// truncated or failed upload leaves the previous payload intact. Reserved
+// replacement entries and the mandatory object Markdown are preserved. The
 // returned ref remains relative to the object tree.
 func (a *actualDataAdapter) WriteArchive(ctx context.Context, ref string, r io.Reader) (string, error) {
 	if ctx.Err() != nil {
@@ -99,30 +101,162 @@ func (a *actualDataAdapter) WriteArchive(ctx context.Context, ref string, r io.R
 	if err := rejectArchiveSourceOverlap(a.root, ref, r); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(ref, 0o755); err != nil {
-		return "", fmt.Errorf("create object directory %q: %w", a.relPath(ref), a.sanitize(err))
-	}
-	if _, err := resolvePayloadFile(ref, filepath.Base(ref)+".md"); err != nil {
-		return "", err
-	}
-	if err := a.clearActualData(ref); err != nil {
-		return "", err
-	}
-	if err := a.untar(ref, r); err != nil {
-		return "", err
+	if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {
+		return "", fmt.Errorf("create object parent directory %q: %w", a.relPath(filepath.Dir(ref)), a.sanitize(err))
 	}
 	markerName := filepath.Base(ref) + ".md"
-	markerInfo, err := os.Stat(filepath.Join(ref, markerName))
+	markerPath, err := resolvePayloadFile(ref, markerName)
+	if err != nil {
+		return "", err
+	}
+	if _, statErr := os.Stat(ref); statErr == nil {
+		if err := cleanupStaleWriteTempsRecursive(a.root, ref, time.Now()); err != nil {
+			return "", err
+		}
+	} else if !os.IsNotExist(statErr) {
+		return "", fmt.Errorf("stat object directory %q: %w", a.relPath(ref), a.sanitize(statErr))
+	}
+	if err := cleanupStaleWriteTemps(a.root, filepath.Dir(ref), time.Now()); err != nil {
+		return "", err
+	}
+	staging, err := a.stageArchive(ref)
+	if err != nil {
+		return "", err
+	}
+	published := false
+	defer func() {
+		if published {
+			return
+		}
+		if err := os.RemoveAll(staging); err != nil && !os.IsNotExist(err) {
+			slog.Warn("failed to remove archive staging directory", "path", a.relPath(staging), "error", a.sanitize(err))
+			return
+		}
+		slog.Info("removed archive staging directory", "path", a.relPath(staging))
+	}()
+	if err := a.preserveBoundaryMarkdown(markerPath, staging, markerName); err != nil {
+		return "", err
+	}
+	stream := &archiveTrailerReader{r: r}
+	if err := a.untar(staging, stream); err != nil {
+		return "", err
+	}
+	if !stream.hasTrailer() {
+		return "", fmt.Errorf("%w: archive stream ended without the tar trailer", errors.ErrInvalidArgument)
+	}
+	if err := a.verifyBoundaryMarkdown(staging, markerName); err != nil {
+		return "", err
+	}
+	if err := a.publishArchive(ref, staging); err != nil {
+		return "", err
+	}
+	published = true
+	return resultRef, nil
+}
+
+// stageArchive creates a reserved staging directory beside ref, on the same
+// filesystem so the finished payload can be published by rename. The staging
+// directory takes the object directory's permissions so the published object
+// directory keeps them.
+func (a *actualDataAdapter) stageArchive(ref string) (string, error) {
+	mode := os.FileMode(0o755)
+	if info, err := os.Stat(ref); err == nil {
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat object directory %q: %w", a.relPath(ref), a.sanitize(err))
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(ref), writeTempPrefix)
+	if err != nil {
+		return "", fmt.Errorf("create archive staging directory for %q: %w", a.relPath(ref), a.sanitize(err))
+	}
+	if err := os.Chmod(staging, mode); err != nil {
+		_ = os.RemoveAll(staging)
+		return "", fmt.Errorf("set archive staging directory mode for %q: %w", a.relPath(ref), a.sanitize(err))
+	}
+	return staging, nil
+}
+
+// preserveBoundaryMarkdown copies the existing mandatory Markdown into the
+// staging directory so an archive that omits it keeps the current marker.
+func (a *actualDataAdapter) preserveBoundaryMarkdown(markerPath, staging, markerName string) error {
+	info, err := os.Lstat(markerPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("%w: archive must leave %s", errors.ErrMissingMarkdown, markerName)
+			return nil
 		}
-		return "", fmt.Errorf("stat mandatory Markdown %q: %w", markerName, a.sanitize(err))
+		return fmt.Errorf("stat mandatory Markdown %q: %w", markerName, relativePathError(err, markerName))
 	}
-	if !markerInfo.Mode().IsRegular() {
-		return "", fmt.Errorf("%w: archive must leave regular file %s", errors.ErrMissingMarkdown, markerName)
+	if !info.Mode().IsRegular() {
+		return nil
 	}
-	return resultRef, nil
+	if err := copyFile(a.root, markerPath, filepath.Join(staging, markerName), info.Mode().Perm()); err != nil {
+		return fmt.Errorf("preserve mandatory Markdown %q: %w", markerName, err)
+	}
+	return nil
+}
+
+// verifyBoundaryMarkdown requires the staged payload to carry the mandatory
+// Markdown as a regular file before it is published.
+func (a *actualDataAdapter) verifyBoundaryMarkdown(staging, markerName string) error {
+	info, err := os.Stat(filepath.Join(staging, markerName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("%w: archive must leave %s", errors.ErrMissingMarkdown, markerName)
+		}
+		return fmt.Errorf("stat mandatory Markdown %q: %w", markerName, a.sanitize(err))
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: archive must leave regular file %s", errors.ErrMissingMarkdown, markerName)
+	}
+	return nil
+}
+
+// publishArchive replaces the object directory with the staged payload. Where
+// the platform can exchange two directories atomically the object directory is
+// never absent; otherwise the previous directory is renamed aside, the staged
+// one is renamed in, and the previous one is removed. A missing object
+// directory is published by a single rename.
+func (a *actualDataAdapter) publishArchive(ref, staging string) error {
+	if _, err := os.Stat(ref); err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("stat object directory %q: %w", a.relPath(ref), a.sanitize(err))
+		}
+		if err := os.Rename(staging, ref); err != nil {
+			return fmt.Errorf("publish archive for %q: %w", a.relPath(ref), a.sanitize(err))
+		}
+		return nil
+	}
+	err := exchangeDirectories(staging, ref)
+	if err == nil {
+		a.removeReplacedPayload(staging)
+		return nil
+	}
+	if err != errDirectoryExchangeUnsupported {
+		return fmt.Errorf("publish archive for %q: %w", a.relPath(ref), a.sanitize(err))
+	}
+	previous := staging + ".previous"
+	if err := os.Rename(ref, previous); err != nil {
+		return fmt.Errorf("move previous payload aside for %q: %w", a.relPath(ref), a.sanitize(err))
+	}
+	if err := os.Rename(staging, ref); err != nil {
+		if restoreErr := os.Rename(previous, ref); restoreErr != nil {
+			return fmt.Errorf("publish archive for %q: %w (restore previous payload: %v)", a.relPath(ref), a.sanitize(err), a.sanitize(restoreErr))
+		}
+		return fmt.Errorf("publish archive for %q: %w", a.relPath(ref), a.sanitize(err))
+	}
+	a.removeReplacedPayload(previous)
+	return nil
+}
+
+// removeReplacedPayload removes the directory that held the previous payload.
+// The new payload is already published, so a cleanup failure is logged rather
+// than reported as a failed write.
+func (a *actualDataAdapter) removeReplacedPayload(dir string) {
+	if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
+		slog.Warn("failed to remove replaced object payload", "path", a.relPath(dir), "error", a.sanitize(err))
+		return
+	}
+	slog.Info("removed replaced object payload", "path", a.relPath(dir))
 }
 
 // rejectArchiveSourceOverlap rejects file-backed archive sources that are part
@@ -1017,45 +1151,16 @@ func (a *actualDataAdapter) Delete(ctx context.Context, ref string) error {
 	return nil
 }
 
-// clearActualData removes all entries inside dir that are not metadata markers.
-// The mandatory object marker file ({folder-name}.md) in the root directory is
-// preserved because the metadata scanner uses it to identify object folders.
-func (a *actualDataAdapter) clearActualData(dir string) error {
-	if err := cleanupStaleWriteTempsRecursive(a.root, dir, time.Now()); err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read directory %q: %w", a.relPath(dir), a.sanitize(err))
-	}
-	markerName := filepath.Base(dir) + ".md"
-	for _, entry := range entries {
-		if isMetadataMarker(entry.Name()) {
-			continue
-		}
-		if entry.Name() == markerName {
-			continue
-		}
-		fullPath := filepath.Join(dir, entry.Name())
-		if err := os.RemoveAll(fullPath); err != nil {
-			return fmt.Errorf("remove %q: %w", a.relPath(fullPath), a.sanitize(err))
-		}
-	}
-	return nil
-}
-
 // cleanupStaleWriteTemps removes only expired temporary files created by this adapter.
-// cleanupStaleWriteTempsRecursive removes expired adapter temporary files
+// cleanupStaleWriteTempsRecursive removes expired adapter temporary entries
 // throughout an object directory without following symbolic-link directories.
+// A reserved entry may be a file or an archive staging directory.
 func cleanupStaleWriteTempsRecursive(storeRoot, root string, now time.Time) error {
 	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return sanitizePathError(storeRoot, err)
 		}
-		if path == root || entry.IsDir() {
+		if path == root {
 			return nil
 		}
 		if !strings.HasPrefix(entry.Name(), writeTempPrefix) {
@@ -1063,13 +1168,19 @@ func cleanupStaleWriteTempsRecursive(storeRoot, root string, now time.Time) erro
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return fmt.Errorf("stat temporary file %q: %w", displayPath(storeRoot, path), sanitizePathError(storeRoot, err))
+			return fmt.Errorf("stat temporary entry %q: %w", displayPath(storeRoot, path), sanitizePathError(storeRoot, err))
 		}
 		if now.Sub(info.ModTime()) < writeTempMaxAge {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove stale temporary file %q: %w", displayPath(storeRoot, path), sanitizePathError(storeRoot, err))
+		if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale temporary entry %q: %w", displayPath(storeRoot, path), sanitizePathError(storeRoot, err))
+		}
+		if entry.IsDir() {
+			return filepath.SkipDir
 		}
 		return nil
 	})
@@ -1081,22 +1192,22 @@ func cleanupStaleWriteTemps(storeRoot, dir string, now time.Time) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("read temporary files in %q: %w", displayPath(storeRoot, dir), sanitizePathError(storeRoot, err))
+		return fmt.Errorf("read temporary entries in %q: %w", displayPath(storeRoot, dir), sanitizePathError(storeRoot, err))
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), writeTempPrefix) {
+		if !strings.HasPrefix(entry.Name(), writeTempPrefix) {
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return fmt.Errorf("stat temporary file %q: %w", entry.Name(), err)
+			return fmt.Errorf("stat temporary entry %q: %w", entry.Name(), err)
 		}
 		if now.Sub(info.ModTime()) < writeTempMaxAge {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove stale temporary file %q: %w", displayPath(storeRoot, path), sanitizePathError(storeRoot, err))
+		if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove stale temporary entry %q: %w", displayPath(storeRoot, path), sanitizePathError(storeRoot, err))
 		}
 	}
 	return nil

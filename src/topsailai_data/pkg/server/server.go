@@ -5,6 +5,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -768,9 +769,22 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request, id models.
 	s.successResponse(w, nil)
 }
 
-// handleRestore handles restore operations.
+// handleRestore handles restore operations. A request without a body restores
+// the object from its existing payload; a request body is an archive that
+// replaces the payload. An empty body must be passed as nil, because the
+// manager treats a non-nil reader as a payload to write.
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
-	if err := s.spaceBackend(r).RestoreObject(r.Context(), id, r.Body); err != nil {
+	var body io.Reader
+	if r.Body != nil {
+		reader := bufio.NewReader(r.Body)
+		if _, err := reader.Peek(1); err == nil {
+			body = reader
+		} else if !errors.Is(err, io.EOF) {
+			s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+	}
+	if err := s.spaceBackend(r).RestoreObject(r.Context(), id, body); err != nil {
 		s.errorResponseFor(w, err)
 		return
 	}

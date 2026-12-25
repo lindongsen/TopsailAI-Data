@@ -699,7 +699,15 @@ Response: Tar archive of object contents
 PUT /api/v1/objects/{id}/archive
 ```
 
-Request body: Tar archive
+Request body: Tar archive. The archive must end with the standard tar trailer
+(two zero blocks); a stream that ends without it is rejected with `400` and the
+previous payload stays intact.
+
+The write is atomic at the payload level: the server extracts the archive into a
+reserved staging directory beside the object directory, verifies the mandatory
+Markdown, and publishes the staged directory by rename only after the whole
+stream has arrived. A client timeout, a truncated upload, or a missing mandatory
+Markdown leaves the previous payload unchanged, so a retry is safe.
 
 Response:
 

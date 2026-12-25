@@ -530,7 +530,7 @@ Creation inspects the archive in memory before persistence, so memory use is pro
 
 ### 12.2 Update Actual Data
 
-Acquire Hash object custody, re-read active metadata, write using the relative reference, then publish the updated timestamp. Single-file replacement is atomic; archive replacement is not a whole-object transaction. If later metadata publication fails, report the error without deleting the existing payload. A failed publication does not promise rollback of already written content.
+Acquire Hash object custody, re-read active metadata, write using the relative reference, then publish the updated timestamp. Single-file replacement is atomic. Archive replacement is atomic at the payload level: the archive is extracted into a reserved staging directory beside the object directory, the tar trailer is required, and the mandatory Markdown is verified before the staged directory is published by rename, so a truncated or failed upload leaves the previous payload intact. If later metadata publication fails, report the error without deleting the existing payload; the payload has already been replaced, so the timestamp may lag the content.
 
 ### 12.3 Delete Object
 
@@ -542,7 +542,7 @@ Under namespace and object custody, re-read active metadata and validate the des
 
 ### 12.5 Failure Strategy
 
-Each file publication may be atomic, but tags plus metadata, archive replacement, and cross-directory move are not multi-file transactions. Retain recovery records when cleanup fails, return the original failure with context, and do not claim all-or-nothing rollback or power-loss durability.
+Each file publication may be atomic, and archive replacement publishes the payload atomically, but tags plus metadata, the payload plus description plus tags of a transfer, and cross-directory move are not multi-file transactions. Retain recovery records when cleanup fails, return the original failure with context, and do not claim all-or-nothing rollback or power-loss durability.
 
 ### 12.6 Recover Object
 
@@ -1186,7 +1186,12 @@ classify segments even though the time prefix differs.
 **Scope and atomicity.** Every transfer command accepts exactly one object id;
 there is no bulk mode and no `--all` flag, so a caller that needs many objects
 must loop over `list --format json` and check each exit code. A transfer writes
-the payload archive, then the description, then the tags. Each write is
+the payload archive, then the description, then the tags. The payload archive
+write is atomic: the server extracts the archive into a reserved staging
+directory beside the object directory and publishes it by rename only after the
+whole stream, including the tar trailer, has arrived and the mandatory Markdown
+is verified, so a client timeout or a truncated upload leaves the previous
+payload intact and a retry is safe. The description and tag writes are
 individually atomic, but the three are not one transaction, so a failure
 part-way leaves the destination with the new payload and the old description or
 tags and the command reports the error without rolling back. `syncTags` is
