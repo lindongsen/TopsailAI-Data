@@ -64,6 +64,11 @@ func runServe(ctx context.Context, b backend.Backend, args []string) error {
 	cfg.Addr = *addr
 	cfg.Token = *token
 	cfg.MaxBodyBytes = int64(*maxBodyMB) * 1024 * 1024
+	cfg.RequireTransferClean = b.Config() != nil && b.Config().GitAuditAutoCommit
+	if localCfg := b.Config(); localCfg != nil {
+		cfg.ReadTimeout = localCfg.ServerReadTimeout
+		cfg.WriteTimeout = localCfg.ServerWriteTimeout
+	}
 
 	// Build a per-space backend factory from the local store configuration.
 	// Each caller's x-external-user-id header selects an isolated store under

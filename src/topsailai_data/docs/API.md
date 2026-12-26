@@ -764,7 +764,8 @@ whole tag set, and the version precondition.
   "updated_at": "2026-12-26T10:05:00Z",
   "description": "new description",
   "tags": ["alpha", "beta"],
-  "archive": "<base64 tar archive>"
+  "archive": "<base64 tar archive>",
+  "allow_destructive": false
 }
 ```
 
@@ -773,7 +774,16 @@ the stored timestamp differs the request is refused with `409` and `code`
 `version_conflict`, and nothing is written. Omit it to transfer unconditionally.
 `updated_at` is the timestamp the destination should publish; omit it to keep
 the current one. `archive` is required and must end with the standard tar
-trailer.
+trailer. `allow_destructive` is false by default. Set it only after reviewing the
+client's data-diff report when the replacement intentionally crosses the bulk
+deletion threshold.
+
+Before an existing transfer, the client reports added, hash-inferred renamed,
+modified, and deleted files plus file-count and byte totals. Deleting at least
+10 files and at least 25 percent of the destination is refused unless the caller
+explicitly uses `--force`. When automatic Git auditing is enabled, the destination Git scope must also be
+clean: a local shared repository checks this object's payload and metadata
+paths, while a server space checks its dedicated repository.
 
 The payload, the description, and the whole tag set are published under one
 exclusive object custody, so two concurrent transfers cannot interleave one
@@ -1069,6 +1079,13 @@ destination gets its own creation time and time prefix, while retaining the
 source classify directories. An existing destination is updated in place and
 keeps its current path. Transfers publish the source `UpdatedAt`, making an
 immediate repeat a no-op.
+
+Before replacing an existing destination, all three commands print a complete
+manifest summary. A replacement that deletes at least 10 files and at least 25
+percent of the destination fails unless the caller repeats it with `--force`.
+The same guard applies after `sync` chooses a direction from timestamps, so a
+newer but incomplete copy cannot silently replace a populated copy. A dry run
+prints the report without writing.
 
 When both timestamps are exactly equal, `sync` compares the description, the tag
 set, and a canonical digest of the payload archive instead of trusting the

@@ -30,6 +30,13 @@ const (
 	// object still exceeds it and is truncated with complete counts, so the
 	// budget stays bounded while ordinary narrowed searches fit in full.
 	DefaultSearchContentMaxBytes = 65536
+
+	// DefaultHTTPTimeout bounds one client request, including whole-object transfers.
+	DefaultHTTPTimeout = 5 * time.Minute
+	// DefaultServerReadTimeout bounds reading one complete HTTP request.
+	DefaultServerReadTimeout = 5 * time.Minute
+	// DefaultServerWriteTimeout bounds writing one complete HTTP response.
+	DefaultServerWriteTimeout = 5 * time.Minute
 )
 
 // Config holds the runtime configuration for topsailai_data.
@@ -83,6 +90,13 @@ type Config struct {
 	// whitelist. "*" disables truncation and "!*" forces it.
 	FileNoTruncateExtensions []string
 
+	// HTTPTimeout bounds one client HTTP request.
+	HTTPTimeout time.Duration
+
+	// ServerReadTimeout and ServerWriteTimeout bound complete server requests.
+	ServerReadTimeout  time.Duration
+	ServerWriteTimeout time.Duration
+
 	// AdapterConfig holds adapter-specific key-value settings.
 	AdapterConfig map[string]string
 }
@@ -115,6 +129,9 @@ func LoadWithOverrides(o Overrides) (*Config, error) {
 		StatFlush:             DefaultStatFlush,
 		FileMaxBytes:          DefaultFileMaxBytes,
 		SearchContentMaxBytes: DefaultSearchContentMaxBytes,
+		HTTPTimeout:           DefaultHTTPTimeout,
+		ServerReadTimeout:     DefaultServerReadTimeout,
+		ServerWriteTimeout:    DefaultServerWriteTimeout,
 		AdapterConfig:         make(map[string]string),
 	}
 	if o.CloudOnly != nil {
@@ -183,6 +200,16 @@ func LoadWithOverrides(o Overrides) (*Config, error) {
 	if v := os.Getenv(EnvPrefix + "FILE_WHITE_LIST_NO_TRUNCATE_EXT"); v != "" {
 		cfg.FileNoTruncateExtensions = splitExtensions(v)
 	}
+	var err error
+	if cfg.HTTPTimeout, err = durationFromEnv(EnvPrefix+"HTTP_TIMEOUT", cfg.HTTPTimeout); err != nil {
+		return nil, err
+	}
+	if cfg.ServerReadTimeout, err = durationFromEnv(EnvPrefix+"SERVER_READ_TIMEOUT", cfg.ServerReadTimeout); err != nil {
+		return nil, err
+	}
+	if cfg.ServerWriteTimeout, err = durationFromEnv(EnvPrefix+"SERVER_WRITE_TIMEOUT", cfg.ServerWriteTimeout); err != nil {
+		return nil, err
+	}
 
 	for _, e := range os.Environ() {
 		key, value, ok := strings.Cut(e, "=")
@@ -248,7 +275,38 @@ func (c *Config) validateAdapters() error {
 	if c.SearchContentMaxBytes < 1024 {
 		return fmt.Errorf("%sSEARCH_CONTENT_MAX_BYTES must be at least 1024", EnvPrefix)
 	}
+	if c.HTTPTimeout == 0 {
+		c.HTTPTimeout = DefaultHTTPTimeout
+	}
+	if c.HTTPTimeout < 0 {
+		return fmt.Errorf("%sHTTP_TIMEOUT must be positive", EnvPrefix)
+	}
+	if c.ServerReadTimeout == 0 {
+		c.ServerReadTimeout = DefaultServerReadTimeout
+	}
+	if c.ServerReadTimeout < 0 {
+		return fmt.Errorf("%sSERVER_READ_TIMEOUT must be positive", EnvPrefix)
+	}
+	if c.ServerWriteTimeout == 0 {
+		c.ServerWriteTimeout = DefaultServerWriteTimeout
+	}
+	if c.ServerWriteTimeout < 0 {
+		return fmt.Errorf("%sSERVER_WRITE_TIMEOUT must be positive", EnvPrefix)
+	}
 	return nil
+}
+
+// durationFromEnv parses one positive Go duration while preserving its default.
+func durationFromEnv(name string, defaultValue time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return defaultValue, nil
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("invalid %s %q: must be a positive duration", name, raw)
+	}
+	return value, nil
 }
 
 // splitExtensions splits a comma-separated extension list, trimming whitespace

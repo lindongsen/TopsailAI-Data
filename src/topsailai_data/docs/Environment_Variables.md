@@ -3,8 +3,8 @@
 Every setting is read once by `config.Load` at the CLI boundary and passed
 downward as an explicit value. The library packages never read the process
 environment themselves, with one documented exception: the `serve`, `push`,
-`pull`, and `sync` commands read the `TOPSAILAI_DATA_SERVER_*` variables
-directly, because they need the peer address before a manager exists. The
+`pull`, and `sync` commands read the `TOPSAILAI_DATA_SERVER_*` variables and
+`TOPSAILAI_DATA_HTTP_TIMEOUT` directly, because they need the peer address before a manager exists. The
 `-t/--target` selection in `cmd/topsailai-data` reads
 `TOPSAILAI_DATA_SERVER_URL`, `TOPSAILAI_DATA_SERVER_TOKEN`, and
 `TOPSAILAI_DATA_SERVER_USER_ID` for the same reason.
@@ -74,8 +74,8 @@ silently selects false.
 A value that cannot be parsed stops the command before any store access. The
 process prints `error: load configuration: ...` and exits non-zero. This applies
 to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
-`FILE_MAX_BYTES`, a `SEARCH_CONTENT_MAX_BYTES` value below 1024, and a
-`STAT_FLUSH` value other than `sync` or `async`.
+`FILE_MAX_BYTES`, a `SEARCH_CONTENT_MAX_BYTES` value below 1024, a non-positive
+HTTP timeout duration, and a `STAT_FLUSH` value other than `sync` or `async`.
 
 ## Reference
 
@@ -100,6 +100,9 @@ to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
 | `TOPSAILAI_DATA_SERVER_TOKEN` | unset | Shared secret sent as the bearer token by a remote client, and the default token for `serve`. |
 | `TOPSAILAI_DATA_SERVER_USER_ID` | unset | Space id sent as the `X-External-User-Id` header by a remote client. A server in multi-space mode rejects a data request without it. |
 | `TOPSAILAI_DATA_SERVER_ADDR` | `127.0.0.1:8080` | Default listen address for `serve`. |
+| `TOPSAILAI_DATA_HTTP_TIMEOUT` | `5m` | Maximum duration of one client HTTP request, including a whole-object transfer. Uses Go duration syntax and must be positive. |
+| `TOPSAILAI_DATA_SERVER_READ_TIMEOUT` | `5m` | Maximum time for `serve` to read one complete request, including a whole-object upload. Uses Go duration syntax and must be positive. |
+| `TOPSAILAI_DATA_SERVER_WRITE_TIMEOUT` | `5m` | Maximum time for `serve` to write one complete response. Uses Go duration syntax and must be positive. |
 | `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | `33554432` | Maximum request body size for `serve`, converted to whole megabytes by integer division. A value below 1048576 becomes 0 MB and rejects every request that carries a body. |
 
 ## Logging

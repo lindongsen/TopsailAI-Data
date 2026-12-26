@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/topsailai/topsailai_data/pkg/adapters"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
@@ -26,6 +27,9 @@ type TransferObjectOptions struct {
 	Data io.Reader
 	// UpdatedAt is the timestamp to publish. When nil the current time is used.
 	UpdatedAt *time.Time
+	// AllowDestructive confirms that the caller reviewed and accepted a whole-
+	// payload replacement that crosses the destructive-shrink threshold.
+	AllowDestructive bool
 }
 
 // TransferObject publishes one complete version of an object: the payload
@@ -57,7 +61,11 @@ func (m *Manager) TransferObject(ctx context.Context, id models.ObjectID, opts T
 			id, obj.UpdatedAt.Format(time.RFC3339Nano), opts.ExpectedUpdatedAt.Format(time.RFC3339Nano))
 	}
 
-	if _, err := m.actual.WriteArchive(ctx, obj.DataRef, opts.Data); err != nil {
+	writeCtx := ctx
+	if opts.AllowDestructive {
+		writeCtx = adapters.WithDestructiveArchiveAllowed(ctx)
+	}
+	if _, err := m.actual.WriteArchive(writeCtx, obj.DataRef, opts.Data); err != nil {
 		return nil, fmt.Errorf("write archive: %w", err)
 	}
 	obj.Description = opts.Description

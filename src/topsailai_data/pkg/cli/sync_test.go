@@ -2124,3 +2124,82 @@ func TestRunSyncRemoteLookupFailureIsReported(t *testing.T) {
 	err := runSync(context.Background(), fake, []string{"obj"})
 	requireErrorContains(t, err, "sync: get remote object")
 }
+
+// TestPullObjectRefusesDestructiveShrinkWithoutForce reproduces the confirmed
+// many-files-to-one-file loss shape and proves force is the only override.
+func TestPullObjectRefusesDestructiveShrinkWithoutForce(t *testing.T) {
+	local := newFakeBackend()
+	local.seed("obj", "# local\n", nil, time.Now().Add(-time.Hour))
+	for i := 0; i < 39; i++ {
+		local.seedFile("obj", fmt.Sprintf("file-%02d", i), "keep")
+	}
+	remote := newFakeBackend()
+	remote.seed("obj", "# remote\n", nil, time.Now())
+
+	err := pullObjectWithOptions(context.Background(), local, remote, remote.object("obj"), false, false)
+	requireErrorContains(t, err, "replacement would delete 39 of 40 destination files", "--force")
+	if len(local.transferred) != 0 || local.file("obj", "file-00") != "keep" {
+		t.Fatal("refused pull changed the local payload")
+	}
+	if err := pullObjectWithOptions(context.Background(), local, remote, remote.object("obj"), true, false); err != nil {
+		t.Fatalf("forced pull: %v", err)
+	}
+	if local.file("obj", "file-00") != "" || local.file("obj", "obj.md") != "# remote\n" {
+		t.Fatal("forced pull did not publish the reviewed source payload")
+	}
+}
+
+// TestSyncRemoteNewerUsesDestructiveGuard proves timestamp-selected sync cannot
+// bypass the same shrink protection used by explicit pull.
+func TestSyncRemoteNewerUsesDestructiveGuard(t *testing.T) {
+	local := newFakeBackend()
+	local.seed("obj", "# local\n", nil, time.Now().Add(-time.Hour))
+	for i := 0; i < 39; i++ {
+		local.seedFile("obj", fmt.Sprintf("file-%02d", i), "keep")
+	}
+	remote := newFakeBackend()
+	remote.seed("obj", "# remote\n", nil, time.Now())
+	if err := syncAttempt(context.Background(), local, remote, "obj", false, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("syncAttempt error = %v, want destructive refusal", err)
+	}
+	if local.file("obj", "file-00") != "keep" {
+		t.Fatal("refused sync changed the local payload")
+	}
+}
+
+func TestArchiveManifestAndDiffReportsRenameModifyAndDelete(t *testing.T) {
+	before, err := archiveManifest(tarBytesForSyncTest(t, map[string]string{
+		"old.txt": "same", "changed.txt": "before", "delete.txt": "gone",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := archiveManifest(tarBytesForSyncTest(t, map[string]string{
+		"new.txt": "same", "changed.txt": "after", "add.txt": "new",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff := compareManifests(before, after)
+	if diff.Renamed != 1 || diff.Modified != 1 || diff.Deleted != 1 || diff.Added != 1 {
+		t.Fatalf("diff = %#v", diff)
+	}
+}
+
+func tarBytesForSyncTest(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for name, content := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}

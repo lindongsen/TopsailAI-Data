@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/topsailai/topsailai_data/pkg/adapters"
 )
 
 // ignoreMarker identifies the managed exclusion block inside a store
@@ -158,6 +160,11 @@ func (r *Repository) Snapshot(ctx context.Context) error {
 	if tree == oldTree {
 		return nil
 	}
+	if !unborn {
+		if err := r.refuseDestructiveSnapshot(ctx, oldTree, tree); err != nil {
+			return err
+		}
+	}
 	newCommit, err := r.commitTree(ctx, tree, oldCommit, unborn)
 	if err != nil {
 		return err
@@ -280,6 +287,34 @@ func (r *Repository) dropPayloadLocks(ctx context.Context, env []string, prefix 
 		return nil
 	}
 	return r.applyIndexInfo(ctx, env, lines)
+}
+
+// refuseDestructiveSnapshot rejects a candidate tree that would record a
+// threshold-crossing bulk deletion. It runs before commit-tree, so a refusal
+// creates no commit object and never moves HEAD.
+func (r *Repository) refuseDestructiveSnapshot(ctx context.Context, oldTree, newTree string) error {
+	beforeOut, err := runGit(ctx, r.Root, "ls-tree", "-r", "-z", "--name-only", oldTree, "--", ".")
+	if err != nil {
+		return fmt.Errorf("count files in previous audit tree: %w", err)
+	}
+	deletedOut, err := runGit(ctx, r.Root, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--diff-filter=D", oldTree, newTree, "--", ".")
+	if err != nil {
+		return fmt.Errorf("count deleted files in audit candidate: %w", err)
+	}
+	before := countNULPaths(beforeOut)
+	deleted := countNULPaths(deletedOut)
+	if adapters.DestructiveDeletion(before, deleted) {
+		return fmt.Errorf("refuse Git audit snapshot: candidate deletes %d of %d tracked store files", deleted, before)
+	}
+	return nil
+}
+
+// countNULPaths counts Git paths emitted with -z without depending on names.
+func countNULPaths(out []byte) int {
+	if len(out) == 0 {
+		return 0
+	}
+	return bytes.Count(out, []byte{0})
 }
 
 // commitTree creates the audit commit object for a tree without moving HEAD.

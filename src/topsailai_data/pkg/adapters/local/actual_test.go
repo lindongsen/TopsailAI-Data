@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/topsailai/topsailai_data/pkg/adapters"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 )
 
@@ -1449,4 +1451,107 @@ func TestActualDataAdapterWriteFileRejectsFileParentWithoutPathLeak(t *testing.T
 		})
 	}
 	assertFileBytes(t, filepath.Join(refPath, "pf4.txt"), []byte("iamfile"))
+}
+
+// TestWriteArchiveRejectsDestructiveShrinkWithoutAuthorization proves a
+// whole-object replacement cannot silently reduce a populated payload to one
+// file, while explicit transfer authorization permits the reviewed change.
+func TestWriteArchiveRejectsDestructiveShrinkWithoutAuthorization(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	adapter := NewActualDataAdapter(root)
+	if err := adapter.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	refPath := filepath.Join(root, "object", "2026", "1226", "2300", "obj")
+	if err := os.MkdirAll(refPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("file-%02d.txt", i)
+		if err := os.WriteFile(filepath.Join(refPath, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := actualFixtureRef(t, root, refPath)
+	archive := tarBytesForActualTest(t, map[string]string{"obj.md": "# replacement\n"})
+	if _, err := adapter.WriteArchive(ctx, ref, bytes.NewReader(archive)); err == nil || !strings.Contains(err.Error(), "explicit destructive intent") {
+		t.Fatalf("WriteArchive error = %v, want destructive replacement refusal", err)
+	}
+	entries, err := os.ReadDir(refPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 40 {
+		t.Fatalf("files after refusal = %d, want 40", len(entries))
+	}
+	forceCtx := adapters.WithDestructiveArchiveAllowed(ctx)
+	if _, err := adapter.WriteArchive(forceCtx, ref, bytes.NewReader(archive)); err != nil {
+		t.Fatalf("forced WriteArchive: %v", err)
+	}
+	entries, err = os.ReadDir(refPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "obj.md" {
+		t.Fatalf("files after forced replacement = %v", entries)
+	}
+}
+
+// TestWriteArchiveRejectsArchiveWithoutRegularPayload proves a metadata-only
+// tar never publishes over an existing payload.
+func TestWriteArchiveRejectsArchiveWithoutRegularPayload(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	adapter := NewActualDataAdapter(root)
+	if err := adapter.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	refPath := filepath.Join(root, "object", "2026", "1226", "2300", "obj")
+	if err := os.MkdirAll(refPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refPath, "obj.md"), []byte("# keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: adapters.WriteTempPrefix + "metadata", Mode: 0o600, Size: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ref := actualFixtureRef(t, root, refPath)
+	if _, err := adapter.WriteArchive(ctx, ref, bytes.NewReader(buf.Bytes())); err == nil || !strings.Contains(err.Error(), "no regular payload files") {
+		t.Fatalf("WriteArchive error = %v, want empty-payload refusal", err)
+	}
+	got, err := os.ReadFile(filepath.Join(refPath, "obj.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# keep\n" {
+		t.Fatalf("payload after refusal = %q", got)
+	}
+}
+
+func tarBytesForActualTest(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for name, content := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

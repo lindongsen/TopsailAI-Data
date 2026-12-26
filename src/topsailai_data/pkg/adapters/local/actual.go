@@ -138,13 +138,20 @@ func (a *actualDataAdapter) WriteArchive(ctx context.Context, ref string, r io.R
 		return "", err
 	}
 	stream := &archiveTrailerReader{r: r}
-	if err := a.untar(staging, stream); err != nil {
+	entries, err := a.untar(staging, stream)
+	if err != nil {
 		return "", err
 	}
 	if !stream.hasTrailer() {
 		return "", fmt.Errorf("%w: archive stream ended without the tar trailer", errors.ErrInvalidArgument)
 	}
 	if err := a.verifyBoundaryMarkdown(staging, markerName); err != nil {
+		return "", err
+	}
+	if entries == 0 {
+		return "", fmt.Errorf("%w: archive contains no regular payload files", errors.ErrInvalidArgument)
+	}
+	if err := a.refuseDestructiveArchive(ctx, ref, staging); err != nil {
 		return "", err
 	}
 	if err := a.publishArchive(ref, staging); err != nil {
@@ -209,6 +216,55 @@ func (a *actualDataAdapter) verifyBoundaryMarkdown(staging, markerName string) e
 		return fmt.Errorf("%w: archive must leave regular file %s", errors.ErrMissingMarkdown, markerName)
 	}
 	return nil
+}
+
+// refuseDestructiveArchive protects every whole-payload entry point, not only
+// sync, from silently publishing a severe shrink. The staged tree is complete
+// at this point, so refusal leaves the existing payload untouched.
+func (a *actualDataAdapter) refuseDestructiveArchive(ctx context.Context, current, staged string) error {
+	if adapters.DestructiveArchiveAllowed(ctx) {
+		return nil
+	}
+	before, err := countRegularPayloadFiles(current)
+	if err != nil {
+		return fmt.Errorf("count existing payload files: %w", err)
+	}
+	after, err := countRegularPayloadFiles(staged)
+	if err != nil {
+		return fmt.Errorf("count staged payload files: %w", err)
+	}
+	deleted := before - after
+	if deleted < 0 {
+		deleted = 0
+	}
+	if adapters.DestructiveDeletion(before, deleted) {
+		return fmt.Errorf("%w: archive would remove at least %d of %d payload files; explicit destructive intent is required", errors.ErrInvalidArgument, deleted, before)
+	}
+	return nil
+}
+
+// countRegularPayloadFiles counts publishable files without following symlinks.
+func countRegularPayloadFiles(dir string) (int, error) {
+	count := 0
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if os.IsNotExist(walkErr) && path == dir {
+				return filepath.SkipDir
+			}
+			return walkErr
+		}
+		if path == dir || entry.IsDir() || isMetadataMarker(entry.Name()) {
+			return nil
+		}
+		if entry.Type().IsRegular() {
+			count++
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	return count, err
 }
 
 // publishArchive replaces the object directory with the staged payload. Where
@@ -1290,7 +1346,8 @@ func (a *actualDataAdapter) tarDir(dir string, w io.Writer) error {
 }
 
 // untar extracts a tar archive stream into dir.
-func (a *actualDataAdapter) untar(dir string, r io.Reader) error {
+func (a *actualDataAdapter) untar(dir string, r io.Reader) (int, error) {
+	entries := 0
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
@@ -1298,14 +1355,14 @@ func (a *actualDataAdapter) untar(dir string, r io.Reader) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("read tar header: %w", err)
+			return 0, fmt.Errorf("read tar header: %w", err)
 		}
 		if filepath.IsAbs(hdr.Name) {
-			return fmt.Errorf("%w: tar entry %q is absolute", errors.ErrInvalidPath, hdr.Name)
+			return 0, fmt.Errorf("%w: tar entry %q is absolute", errors.ErrInvalidPath, hdr.Name)
 		}
 		clean := filepath.ToSlash(filepath.Clean(hdr.Name))
 		if strings.HasPrefix(clean, "..") || strings.Contains(clean, "../") {
-			return fmt.Errorf("%w: tar entry %q traverses outside object directory", errors.ErrInvalidPath, hdr.Name)
+			return 0, fmt.Errorf("%w: tar entry %q traverses outside object directory", errors.ErrInvalidPath, hdr.Name)
 		}
 		if isMetadataMarker(filepath.Base(hdr.Name)) {
 			continue
@@ -1316,31 +1373,32 @@ func (a *actualDataAdapter) untar(dir string, r io.Reader) error {
 		}
 		target, err := resolvePayloadFile(dir, hdr.Name)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, 0o755); err != nil {
-				return fmt.Errorf("create directory %q: %w", hdr.Name, a.sanitize(err))
+				return 0, fmt.Errorf("create directory %q: %w", hdr.Name, a.sanitize(err))
 			}
-		case tar.TypeReg:
+		case tar.TypeReg, tar.TypeRegA:
+			entries++
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("create parent directories for %q: %w", hdr.Name, a.sanitize(err))
+				return 0, fmt.Errorf("create parent directories for %q: %w", hdr.Name, a.sanitize(err))
 			}
 			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777)
 			if err != nil {
-				return fmt.Errorf("create file %q: %w", hdr.Name, a.sanitize(err))
+				return 0, fmt.Errorf("create file %q: %w", hdr.Name, a.sanitize(err))
 			}
 			if _, err := io.Copy(f, tr); err != nil {
 				_ = f.Close()
-				return fmt.Errorf("write file %q: %w", hdr.Name, err)
+				return 0, fmt.Errorf("write file %q: %w", hdr.Name, err)
 			}
 			if err := f.Close(); err != nil {
-				return fmt.Errorf("close file %q: %w", hdr.Name, err)
+				return 0, fmt.Errorf("close file %q: %w", hdr.Name, err)
 			}
 		default:
-			return fmt.Errorf("unsupported tar entry type %d for %q", hdr.Typeflag, hdr.Name)
+			return 0, fmt.Errorf("unsupported tar entry type %d for %q", hdr.Typeflag, hdr.Name)
 		}
 	}
-	return nil
+	return entries, nil
 }

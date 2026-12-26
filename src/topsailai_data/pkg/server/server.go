@@ -21,16 +21,18 @@ import (
 	"github.com/topsailai/topsailai_data/pkg/adapters"
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
+	"github.com/topsailai/topsailai_data/pkg/gitstore"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
 
 // Server is the HTTP server for topsailai-data.
 type Server struct {
-	resolver   SpaceResolver
-	token      string
-	maxBody    int64
-	httpServer *http.Server
+	resolver             SpaceResolver
+	token                string
+	maxBody              int64
+	requireTransferClean bool
+	httpServer           *http.Server
 }
 
 // SpaceResolver returns the backend that serves a caller's space. The server
@@ -52,22 +54,23 @@ func (f fixedResolver) Close() error                            { return nil }
 
 // Config holds server configuration.
 type Config struct {
-	Addr         string
-	Token        string
-	MaxBodyBytes int64
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
-	IdleTimeout  time.Duration
+	Addr                 string
+	Token                string
+	MaxBodyBytes         int64
+	ReadTimeout          time.Duration
+	WriteTimeout         time.Duration
+	IdleTimeout          time.Duration
+	RequireTransferClean bool
 }
 
-// DefaultConfig returns default server configuration.
+// DefaultConfig returns defaults for the standalone server constructor.
 func DefaultConfig() *Config {
 	return &Config{
 		Addr:         "127.0.0.1:8080",
 		Token:        "",
 		MaxBodyBytes: 100 * 1024 * 1024, // 100MB
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		ReadTimeout:  5 * time.Minute,
+		WriteTimeout: 5 * time.Minute,
 		IdleTimeout:  60 * time.Second,
 	}
 }
@@ -84,9 +87,10 @@ func NewWithResolver(resolver SpaceResolver, cfg *Config) *Server {
 		cfg = DefaultConfig()
 	}
 	return &Server{
-		resolver: resolver,
-		token:    cfg.Token,
-		maxBody:  cfg.MaxBodyBytes,
+		resolver:             resolver,
+		token:                cfg.Token,
+		maxBody:              cfg.MaxBodyBytes,
+		requireTransferClean: cfg.RequireTransferClean,
 	}
 }
 
@@ -366,6 +370,8 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request) {
 			s.handleArchive(w, r, objectID)
 		case "transfer":
 			s.handleTransferObject(w, r, objectID)
+		case "transfer-check":
+			s.handleTransferCheck(w, r, objectID)
 		case "stat":
 			s.handleStat(w, r, objectID)
 		case "delete":
@@ -688,6 +694,23 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models
 	}
 }
 
+// handleTransferCheck verifies that the dedicated server-space repository is
+// completely clean before a client uploads a replacement archive.
+func (s *Server) handleTransferCheck(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.Method != http.MethodPost {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	b := s.spaceBackend(r)
+	if s.requireTransferClean {
+		if err := gitstore.RequireClean(r.Context(), b.Root()); err != nil {
+			s.errorResponse(w, http.StatusConflict, err.Error())
+			return
+		}
+	}
+	s.successResponse(w, nil)
+}
+
 // handleTransferObject publishes one complete object version: the payload
 // archive, the description, and the whole tag set, under one object custody and
 // one version precondition.
@@ -701,12 +724,19 @@ func (s *Server) handleTransferObject(w http.ResponseWriter, r *http.Request, id
 		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	if s.requireTransferClean {
+		if err := gitstore.RequireClean(r.Context(), s.spaceBackend(r).Root()); err != nil {
+			s.errorResponse(w, http.StatusConflict, err.Error())
+			return
+		}
+	}
 	var req struct {
 		ExpectedUpdatedAt string   `json:"expected_updated_at"`
 		UpdatedAt         string   `json:"updated_at"`
 		Description       string   `json:"description"`
 		Tags              []string `json:"tags"`
 		Archive           []byte   `json:"archive"`
+		AllowDestructive  bool     `json:"allow_destructive"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		s.errorResponse(w, http.StatusBadRequest, "invalid request body")
@@ -718,9 +748,10 @@ func (s *Server) handleTransferObject(w http.ResponseWriter, r *http.Request, id
 	}
 
 	opts := manager.TransferObjectOptions{
-		Description: req.Description,
-		Tags:        req.Tags,
-		Data:        bytes.NewReader(req.Archive),
+		Description:      req.Description,
+		Tags:             req.Tags,
+		Data:             bytes.NewReader(req.Archive),
+		AllowDestructive: req.AllowDestructive,
 	}
 	if req.ExpectedUpdatedAt != "" {
 		stamp, err := time.Parse(time.RFC3339Nano, req.ExpectedUpdatedAt)

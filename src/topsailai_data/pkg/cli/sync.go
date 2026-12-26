@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/topsailai/topsailai_data/pkg/backend"
+	"github.com/topsailai/topsailai_data/pkg/config"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
@@ -83,9 +84,8 @@ func pushAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 		if isObjectNotFoundError(err) {
 			if dryRun {
 				fmt.Printf("would push object %s to remote server (new object)\n", id)
-				return nil
 			}
-			return pushObject(ctx, b, remoteBackend, localObj)
+			return pushObjectWithOptions(ctx, b, remoteBackend, localObj, force, dryRun)
 		}
 		return fmt.Errorf("push: get remote object: %w", err)
 	}
@@ -94,9 +94,8 @@ func pushAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) || force {
 		if dryRun {
 			fmt.Printf("would push object %s to remote server (local is newer)\n", id)
-			return nil
 		}
-		return pushObject(ctx, b, remoteBackend, localObj)
+		return pushObjectWithOptions(ctx, b, remoteBackend, localObj, force, dryRun)
 	} else if remoteObj.UpdatedAt.After(localObj.UpdatedAt) {
 		return fmt.Errorf("push: remote is newer than local for object %s; use --force to override", id)
 	} else {
@@ -153,9 +152,8 @@ func pullAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 		if isObjectNotFoundError(err) {
 			if dryRun {
 				fmt.Printf("would pull object %s from remote server (new object)\n", id)
-				return nil
 			}
-			return pullObject(ctx, b, remoteBackend, remoteObj)
+			return pullObjectWithOptions(ctx, b, remoteBackend, remoteObj, force, dryRun)
 		}
 		return fmt.Errorf("pull: get local object: %w", err)
 	}
@@ -166,9 +164,8 @@ func pullAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 	if remoteObj.UpdatedAt.After(localObj.UpdatedAt) || force {
 		if dryRun {
 			fmt.Printf("would pull object %s from remote server (remote is newer)\n", id)
-			return nil
 		}
-		return pullObject(ctx, b, remoteBackend, remoteObj)
+		return pullObjectWithOptions(ctx, b, remoteBackend, remoteObj, force, dryRun)
 	}
 	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) {
 		return fmt.Errorf("pull: local is newer than remote for object %s; use --force to override", id)
@@ -229,9 +226,8 @@ func syncAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 		if isObjectNotFoundError(localErr) {
 			if dryRun {
 				fmt.Printf("would pull object %s from remote server (new object)\n", id)
-				return nil
 			}
-			return pullObject(ctx, b, remoteBackend, remoteObj)
+			return pullObjectWithOptions(ctx, b, remoteBackend, remoteObj, force, dryRun)
 		}
 		return fmt.Errorf("sync: get local object: %w", localErr)
 	}
@@ -241,9 +237,8 @@ func syncAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 		if isObjectNotFoundError(remoteErr) {
 			if dryRun {
 				fmt.Printf("would push object %s to remote server (new object)\n", id)
-				return nil
 			}
-			return pushObject(ctx, b, remoteBackend, localObj)
+			return pushObjectWithOptions(ctx, b, remoteBackend, localObj, force, dryRun)
 		}
 		return fmt.Errorf("sync: get remote object: %w", remoteErr)
 	}
@@ -253,16 +248,14 @@ func syncAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 		// Local is newer, push
 		if dryRun {
 			fmt.Printf("would push object %s to remote server (local is newer)\n", id)
-			return nil
 		}
-		return pushObject(ctx, b, remoteBackend, localObj)
+		return pushObjectWithOptions(ctx, b, remoteBackend, localObj, force, dryRun)
 	} else if remoteObj.UpdatedAt.After(localObj.UpdatedAt) {
 		// Remote is newer, pull
 		if dryRun {
 			fmt.Printf("would pull object %s from remote server (remote is newer)\n", id)
-			return nil
 		}
-		return pullObject(ctx, b, remoteBackend, remoteObj)
+		return pullObjectWithOptions(ctx, b, remoteBackend, remoteObj, force, dryRun)
 	}
 
 	// Timestamps are equal, so the timestamp cannot decide the direction.
@@ -273,9 +266,8 @@ func syncAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 		// Force sync: push local to remote
 		if dryRun {
 			fmt.Printf("would push object %s to remote server (force)\n", id)
-			return nil
 		}
-		return pushObject(ctx, b, remoteBackend, localObj)
+		return pushObjectWithOptions(ctx, b, remoteBackend, localObj, force, dryRun)
 	}
 	same, err := sameContent(ctx, b, remoteBackend, localObj, remoteObj)
 	if err != nil {
@@ -284,9 +276,8 @@ func syncAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 	if !same {
 		if dryRun {
 			fmt.Printf("would push object %s to remote server (content differs)\n", id)
-			return nil
 		}
-		return pushObject(ctx, b, remoteBackend, localObj)
+		return pushObjectWithOptions(ctx, b, remoteBackend, localObj, force, dryRun)
 	}
 	fmt.Printf("object %s is already synchronized\n", id)
 	return nil
@@ -335,8 +326,13 @@ func isRetryableTransferError(err error) bool {
 // version precondition, so a concurrent writer cannot interleave its payload
 // with this writer's metadata.
 func pushObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
-	// Determine whether the object already exists on the remote before reading
-	// the payload, so a lookup failure costs nothing.
+	return pushObjectWithOptions(ctx, local, remote, obj, false, false)
+}
+
+// pushObjectWithOptions plans and executes one push. The source archive is read
+// once, while an existing destination archive is read only for the mandatory
+// preflight report and destructive-shrink decision.
+func pushObjectWithOptions(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object, force, dryRun bool) error {
 	remoteObj, err := remote.GetObject(ctx, obj.ID, false)
 	if err != nil && !isObjectNotFoundError(err) {
 		return fmt.Errorf("push: get remote object: %w", err)
@@ -346,6 +342,12 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 	archive, err := readArchiveBytes(ctx, local, obj.ID)
 	if err != nil {
 		return fmt.Errorf("push: read archive: %w", err)
+	}
+	if err := preflightTransfer(ctx, remote, obj.ID, archive, exists, force, dryRun); err != nil {
+		return fmt.Errorf("push: preflight: %w", err)
+	}
+	if dryRun {
+		return nil
 	}
 
 	if !exists {
@@ -370,6 +372,7 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		Tags:              obj.Tags,
 		Data:              bytes.NewReader(archive),
 		UpdatedAt:         &obj.UpdatedAt,
+		AllowDestructive:  force,
 	}); err != nil {
 		return fmt.Errorf("push: transfer remote object: %w", err)
 	}
@@ -387,18 +390,14 @@ func readArchiveBytes(ctx context.Context, b backend.Backend, id models.ObjectID
 	return io.ReadAll(rc)
 }
 
-// pullObject pulls a remote object to the local store. The whole payload
-// archive is transferred, so extra files and subdirectories arrive too. A new
-// local copy keeps the source classify path and the source UpdatedAt, so the
-// two sides compare equal afterwards and a repeated pull is a no-op.
-//
-// An existing local copy is replaced by one transfer that carries the archive,
-// the description, and the whole tag set under one object custody and one
-// version precondition, so a concurrent writer cannot interleave its payload
-// with this writer's metadata.
+// pullObject pulls a remote object to the local store with normal safeguards.
 func pullObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
-	// Determine whether the object already exists locally before reading the
-	// payload, so a lookup failure costs nothing.
+	return pullObjectWithOptions(ctx, local, remote, obj, false, false)
+}
+
+// pullObjectWithOptions plans and executes one pull through the same preflight
+// and explicit destructive authorization used by push and timestamp-led sync.
+func pullObjectWithOptions(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object, force, dryRun bool) error {
 	localObj, err := local.GetObject(ctx, obj.ID, false)
 	if err != nil && !isObjectNotFoundError(err) {
 		return fmt.Errorf("pull: get local object: %w", err)
@@ -408,6 +407,12 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 	archive, err := readArchiveBytes(ctx, remote, obj.ID)
 	if err != nil {
 		return fmt.Errorf("pull: read archive: %w", err)
+	}
+	if err := preflightTransfer(ctx, local, obj.ID, archive, exists, force, dryRun); err != nil {
+		return fmt.Errorf("pull: preflight: %w", err)
+	}
+	if dryRun {
+		return nil
 	}
 
 	if !exists {
@@ -432,11 +437,49 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		Tags:              obj.Tags,
 		Data:              bytes.NewReader(archive),
 		UpdatedAt:         &obj.UpdatedAt,
+		AllowDestructive:  force,
 	}); err != nil {
 		return fmt.Errorf("pull: transfer local object: %w", err)
 	}
 	fmt.Printf("pulled object %s from remote server\n", obj.ID)
 	return nil
+}
+
+// preflightTransfer reports the complete payload effect, refuses an
+// unconfirmed destructive shrink, and checks the destination Git scope before
+// a real write. Dry-run reports the effect without requiring a clean target.
+func preflightTransfer(ctx context.Context, destination backend.Backend, id models.ObjectID, sourceArchive []byte, exists, force, dryRun bool) error {
+	after, err := archiveManifest(sourceArchive)
+	if err != nil {
+		return err
+	}
+	before := make(map[string]transferFile)
+	if exists {
+		destinationArchive, err := readArchiveBytes(ctx, destination, id)
+		if err != nil {
+			return fmt.Errorf("read destination archive: %w", err)
+		}
+		before, err = archiveManifest(destinationArchive)
+		if err != nil {
+			return fmt.Errorf("inspect destination archive: %w", err)
+		}
+	}
+	diff := compareManifests(before, after)
+	fmt.Println(diff.String())
+	if diff.Destructive() && !force {
+		return fmt.Errorf("replacement would delete %d of %d destination files; review the data diff and repeat with --force to authorize it", diff.Deleted, diff.BeforeFiles)
+	}
+	if dryRun {
+		return nil
+	}
+	if !exists {
+		return nil
+	}
+	guard, ok := destination.(backend.TransferGuardBackend)
+	if !ok {
+		return nil
+	}
+	return guard.RequireTransferClean(ctx, id)
 }
 
 // getRemoteBackend returns a backend for the remote server, or nil if not configured.
@@ -448,7 +491,13 @@ func getRemoteBackend() backend.Backend {
 
 	token := os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN")
 	userID := os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID")
-	return backend.NewHTTPBackend(serverURL, token, userID)
+	cfg := &config.Config{HTTPTimeout: config.DefaultHTTPTimeout}
+	if raw := os.Getenv(config.EnvPrefix + "HTTP_TIMEOUT"); raw != "" {
+		if timeout, err := time.ParseDuration(raw); err == nil && timeout > 0 {
+			cfg.HTTPTimeout = timeout
+		}
+	}
+	return backend.NewHTTPBackendWithConfig(serverURL, token, userID, cfg)
 }
 
 // isObjectNotFoundError checks if an error is an object not found error.

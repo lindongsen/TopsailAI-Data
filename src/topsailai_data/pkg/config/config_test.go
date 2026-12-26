@@ -544,3 +544,39 @@ func TestLoadDotEnvFromLocationsMissingDirectoriesAreNotErrors(t *testing.T) {
 		t.Fatalf("expected missing directories to be tolerated, got %v", err)
 	}
 }
+
+func TestLoadTransferTimeoutDefaults(t *testing.T) {
+	t.Setenv(EnvPrefix+"ROOT", t.TempDir())
+	t.Setenv(EnvPrefix+"HTTP_TIMEOUT", "")
+	t.Setenv(EnvPrefix+"SERVER_READ_TIMEOUT", "")
+	t.Setenv(EnvPrefix+"SERVER_WRITE_TIMEOUT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTPTimeout != 5*time.Minute || cfg.ServerReadTimeout != 5*time.Minute || cfg.ServerWriteTimeout != 5*time.Minute {
+		t.Fatalf("timeouts = client %s read %s write %s", cfg.HTTPTimeout, cfg.ServerReadTimeout, cfg.ServerWriteTimeout)
+	}
+}
+
+func TestLoadTransferTimeoutsFromEnvironment(t *testing.T) {
+	t.Setenv(EnvPrefix+"ROOT", t.TempDir())
+	t.Setenv(EnvPrefix+"HTTP_TIMEOUT", "7m")
+	t.Setenv(EnvPrefix+"SERVER_READ_TIMEOUT", "8m")
+	t.Setenv(EnvPrefix+"SERVER_WRITE_TIMEOUT", "9m")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTPTimeout != 7*time.Minute || cfg.ServerReadTimeout != 8*time.Minute || cfg.ServerWriteTimeout != 9*time.Minute {
+		t.Fatalf("timeouts = client %s read %s write %s", cfg.HTTPTimeout, cfg.ServerReadTimeout, cfg.ServerWriteTimeout)
+	}
+}
+
+func TestLoadRejectsInvalidTransferTimeout(t *testing.T) {
+	t.Setenv(EnvPrefix+"ROOT", t.TempDir())
+	t.Setenv(EnvPrefix+"HTTP_TIMEOUT", "0s")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "HTTP_TIMEOUT") {
+		t.Fatalf("Load error = %v, want HTTP_TIMEOUT validation", err)
+	}
+}

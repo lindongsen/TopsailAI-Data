@@ -89,8 +89,35 @@ requests extended it:
 | PRD-M10 | Object payload mutation safety: refuse implicit file replacement and require explicit recursion for non-empty folder deletion | Approved | `pkg/adapters`, `pkg/manager`, `pkg/backend`, `pkg/server`, `pkg/objectfs`, `pkg/filetool`, `pkg/cli` |
 | PRD-M11 | Local Git audit snapshots for client stores and isolated server spaces | Approved | `pkg/gitstore`, `pkg/backend` |
 | PRD-M12 | Cloud-only mode: disable the local store so every command uses the server, with no target flag | Approved | `pkg/config`, `cmd/topsailai-data`, `pkg/cli` |
+| PRD-M13 | Safe whole-object transfer with explicit direction, destructive-change admission, diff reporting, and bounded slow-link support | Approved | `pkg/cli`, `pkg/backend`, `pkg/server`, `pkg/adapters`, `pkg/gitstore` |
 
 A volume absent from this index does not exist.
+
+## PRD-M13: Safe whole-object transfer
+
+### User-visible requirement
+
+- `push` explicitly transfers local to server and `pull` explicitly transfers server to local. `sync` remains compatible but only chooses one of those directions; it never bypasses their safety checks. Help recommends the directional commands whenever the caller knows the intended authority.
+- Before replacing an existing destination, all three commands compare source and destination manifests and print added, renamed, modified, deleted, before/after bytes, and byte delta. Rename reporting is content-hash inference and is not an assertion of user intent.
+- When automatic Git auditing is enabled, a transfer refuses unless the destination Git scope is clean. A local destination checks only the object's payload and metadata paths in its possibly shared repository; a server destination checks its entire dedicated space repository.
+- A transfer that would delete at least 10 files and at least 25 percent of the destination files is refused unless `--force` is explicit. The report is printed before the refusal.
+- An empty incoming archive is refused. Whole-archive publication independently applies the same destructive-shrink threshold, so a caller cannot bypass the transfer command's check.
+- Client and server HTTP transfer timeouts default to five minutes and are configurable, so payloads above 3 MiB can cross links slower than 100 KiB/s without a fixed 30-second failure.
+
+### Acceptance criteria
+
+- A 672-file destination cannot be replaced by a one-file source through `pull`, timestamp-selected `sync`, `push`, or direct archive publication without explicit destructive intent; refusal leaves every old file unchanged.
+- A zero-entry tar, including a zero-filled tar with a syntactically valid trailer, is rejected before publication.
+- With automatic Git auditing enabled, an object-scoped dirty local Git path blocks a pull while unrelated changes elsewhere in the containing repository do not. Any dirty path in a dedicated server-space repository blocks a push.
+- Every transfer plan and successful transfer reports added, renamed, modified, deleted, and signed byte change; dry-run prints the same plan and writes nothing.
+- A greater-than-3-MiB object succeeds over an HTTP transfer lasting longer than 30 seconds under the default timeout.
+- An automatic audit snapshot refuses a candidate commit that deletes at least 10 tracked files and at least 25 percent of the previous tracked files; HEAD remains unchanged and the deletion remains visible for recovery.
+
+### Non-goals
+
+- No automatic authority selection beyond the retained `UpdatedAt` direction choice in `sync`; operators should use `push` or `pull` when direction is known.
+- No cross-device backup scheduler or remote backup retention policy in this unit. Independent periodic archives remain an operator responsibility.
+- No chunked or resumable transfer protocol in this unit; the existing atomic whole-request protocol remains.
 
 ## PRD-M11: Local Git audit snapshots
 

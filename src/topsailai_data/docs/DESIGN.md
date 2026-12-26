@@ -1133,6 +1133,9 @@ wired into the request path and performs no checks by default.
 |----------|----------|---------|-------------|
 | `TOPSAILAI_DATA_SERVER_ADDR` | no | `:8080` | Listen address for `serve`. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | no | unset | Shared admission token. Unset means fail-closed: all data requests are rejected. |
+| `TOPSAILAI_DATA_HTTP_TIMEOUT` | no | `5m` | Maximum duration of one client HTTP request. |
+| `TOPSAILAI_DATA_SERVER_READ_TIMEOUT` | no | `5m` | Maximum duration for reading one server request. |
+| `TOPSAILAI_DATA_SERVER_WRITE_TIMEOUT` | no | `5m` | Maximum duration for writing one server response. |
 | `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` | no | built-in | Maximum request body size. |
 | `TOPSAILAI_DATA_SERVER_URL` | no | unset | Remote server URL for `push`/`pull`/`sync` and the HTTP backend. It only configures the server; `-t/--target server` selects it. |
 | `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as `X-External-User-Id` by remote clients. Required when talking to a multi-space server. |
@@ -1187,9 +1190,10 @@ must know before running them, because each one is silent or surprising:
   `object <id> is up to date locally` and exits `0`, so a script that checks
   only the exit code cannot distinguish a real pull from a skipped one. `sync`
   always lets the newer side win.
-- **What `--force` overrides.** For `push` and `pull` it overrides the refusal
-  or the no-op. For `sync` it applies only when both timestamps are exactly
-  equal, where it pushes local to remote; it never makes the older side win.
+- **What `--force` overrides.** For `push` and `pull` it overrides timestamp
+  refusal or a no-op. For all three commands it also confirms a reviewed
+  replacement that crosses the bulk-deletion threshold. For `sync` on exactly
+  equal timestamps it selects a local-to-remote push.
 
 `TestServerCommandHelpDocumentsTransferScope` guards those statements. Each
 assertion mirrors an observed behaviour, so an implementation change that
@@ -1287,6 +1291,18 @@ transfer time, so its `CreatedAt` is the transfer time. That is the same reason
 the time prefix changes, because the prefix is derived from `CreatedAt`. The
 classify directories are preserved separately, so the destination path keeps its
 classify segments even though the time prefix differs.
+
+**Destructive replacement guard.** Before every existing-destination write, the
+client compares regular-file manifests and reports additions, SHA-256-inferred
+renames, modifications, deletions, file counts, and byte totals. Deleting at
+least 10 files and at least 25 percent of the destination is refused unless
+`--force` carries explicit authorization through the HTTP boundary. The
+adapter repeats the count-based check immediately before atomic publication.
+When automatic Git auditing is enabled, the destination Git scope must be
+clean: a local shared repository checks only the object's payload and hashed
+metadata path, while a server space checks its dedicated repository. A dry run prints the report without requiring cleanliness
+or writing. This guard runs after `sync` chooses the newer side, so timestamp
+freshness alone can never authorize a large shrink.
 
 **Scope and atomicity.** Every transfer command accepts exactly one object id;
 there is no bulk mode and no `--all` flag, so a caller that needs many objects

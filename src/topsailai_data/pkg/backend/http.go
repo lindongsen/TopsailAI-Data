@@ -46,12 +46,16 @@ func NewHTTPBackendWithConfig(baseURL, token, userID string, clientConfig *confi
 		copy.FileNoTruncateExtensions = append([]string(nil), clientConfig.FileNoTruncateExtensions...)
 		cfg = &copy
 	}
+	timeout := config.DefaultHTTPTimeout
+	if cfg != nil && cfg.HTTPTimeout > 0 {
+		timeout = cfg.HTTPTimeout
+	}
 	return &HTTPBackend{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		token:   token,
 		userID:  userID,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: timeout,
 		},
 		config: cfg,
 	}
@@ -295,9 +299,10 @@ func (b *HTTPBackend) TransferObject(ctx context.Context, id models.ObjectID, op
 	}
 
 	reqBody := map[string]interface{}{
-		"description": opts.Description,
-		"tags":        opts.Tags,
-		"archive":     archive,
+		"description":       opts.Description,
+		"tags":              opts.Tags,
+		"archive":           archive,
+		"allow_destructive": opts.AllowDestructive,
 	}
 	if opts.ExpectedUpdatedAt != nil {
 		reqBody["expected_updated_at"] = opts.ExpectedUpdatedAt.Format(time.RFC3339Nano)

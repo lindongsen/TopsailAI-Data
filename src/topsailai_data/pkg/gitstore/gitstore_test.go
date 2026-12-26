@@ -2,6 +2,7 @@ package gitstore
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -530,4 +531,73 @@ func auditHeadExistsForGitstore(t *testing.T, root string) bool {
 		t.Fatalf("git HEAD check exceeded deadline: %v", ctx.Err())
 	}
 	return err == nil
+}
+
+// TestSnapshotRefusesDestructiveBulkDeletion proves an audit snapshot does not
+// legitimize a threshold-crossing deletion by moving HEAD.
+func TestSnapshotRefusesDestructiveBulkDeletion(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(root, "object", "demo")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(payload, fmt.Sprintf("file-%02d", i))
+		if err := os.WriteFile(name, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatalf("initial snapshot: %v", err)
+	}
+	before := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
+	for i := 0; i < 20; i++ {
+		name := filepath.Join(payload, fmt.Sprintf("file-%02d", i))
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Snapshot(context.Background()); err == nil || !strings.Contains(err.Error(), "candidate deletes 20 of") {
+		t.Fatalf("Snapshot error = %v, want bulk deletion refusal", err)
+	}
+	after := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
+	if after != before {
+		t.Fatalf("HEAD moved from %s to %s", before, after)
+	}
+}
+
+// TestSnapshotAllowsSmallDeletion proves ordinary cleanup remains auditable.
+func TestSnapshotAllowsSmallDeletion(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(root, "object", "demo")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		name := filepath.Join(payload, fmt.Sprintf("file-%02d", i))
+		if err := os.WriteFile(name, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(payload, "file-00")); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatalf("small deletion snapshot: %v", err)
+	}
+	show := runTestGit(t, root, "show", "--format=", "--name-status", "HEAD")
+	if !strings.Contains(show, "D\tobject/demo/file-00") {
+		t.Fatalf("small deletion missing from snapshot: %s", show)
+	}
 }
