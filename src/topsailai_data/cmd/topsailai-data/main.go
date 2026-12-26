@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/topsailai/topsailai_data/pkg/backend"
@@ -28,7 +29,7 @@ func main() {
 // Tests replace these with stubs or fakes to exercise error paths without
 // building a real manager.
 type dependencies struct {
-	loadConfig       func() (*config.Config, error)
+	loadConfig       func(config.Overrides) (*config.Config, error)
 	newManager       func(*config.Config) (*manager.Manager, error)
 	newBackend       func(*manager.Manager) backend.Backend
 	newRemoteBackend func(string, string, string, *config.Config) backend.Backend
@@ -38,7 +39,7 @@ type dependencies struct {
 
 func realDependencies() dependencies {
 	return dependencies{
-		loadConfig:       config.Load,
+		loadConfig:       config.LoadWithOverrides,
 		newManager:       manager.New,
 		newBackend:       backend.NewLocalBackend,
 		newRemoteBackend: backend.NewHTTPBackendWithConfig,
@@ -82,21 +83,45 @@ func forceSuccessfulAudit(args []string) bool {
 	return true
 }
 
-// parseTarget extracts the -t/--target flag from args and returns the selected
-// target together with the remaining arguments. The flag is removed so the CLI
+// globalFlags holds the top-level options parsed before dispatch.
+type globalFlags struct {
+	// target is the selected store: local or server.
+	target string
+	// targetSet reports whether -t/--target was given explicitly.
+	targetSet bool
+	// cloudOnly is the --cloud-only selection, or nil when the flag was absent.
+	cloudOnly *bool
+}
+
+// parseGlobalFlags extracts -t/--target and --cloud-only from args and returns
+// them together with the remaining arguments. Both flags are removed so the CLI
 // dispatcher never sees an option it does not define. The default target is
 // "local": configuring TOPSAILAI_DATA_SERVER_* only describes the server, it
 // does not select it.
-func parseTarget(args []string) (string, []string, error) {
-	target := targetLocal
+func parseGlobalFlags(args []string) (globalFlags, []string, error) {
+	flags := globalFlags{target: targetLocal}
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--cloud-only" {
+			value := true
+			flags.cloudOnly = &value
+			continue
+		}
+		if strings.HasPrefix(arg, "--cloud-only=") {
+			raw := strings.TrimPrefix(arg, "--cloud-only=")
+			value, err := strconv.ParseBool(raw)
+			if err != nil {
+				return globalFlags{}, nil, fmt.Errorf("invalid --cloud-only value %q: must be true or false", raw)
+			}
+			flags.cloudOnly = &value
+			continue
+		}
 		var value string
 		switch {
 		case arg == "-t" || arg == "--target":
 			if i+1 >= len(args) {
-				return "", nil, fmt.Errorf("-t/--target requires a value: %s or %s", targetLocal, targetServer)
+				return globalFlags{}, nil, fmt.Errorf("-t/--target requires a value: %s or %s", targetLocal, targetServer)
 			}
 			i++
 			value = args[i]
@@ -109,11 +134,22 @@ func parseTarget(args []string) (string, []string, error) {
 			continue
 		}
 		if value != targetLocal && value != targetServer {
-			return "", nil, fmt.Errorf("invalid -t/--target %q: must be %s or %s", value, targetLocal, targetServer)
+			return globalFlags{}, nil, fmt.Errorf("invalid -t/--target %q: must be %s or %s", value, targetLocal, targetServer)
 		}
-		target = value
+		flags.target = value
+		flags.targetSet = true
 	}
-	return target, rest, nil
+	return flags, rest, nil
+}
+
+// cloudOnlyLocalCommands names the commands that need the local store and are
+// therefore unavailable in cloud-only mode, each with the message that explains
+// why. The message names the command so a caller can tell which rule refused it.
+var cloudOnlyLocalCommands = map[string]string{
+	"serve": `cloud-only mode disables the local store; "serve" exposes the local store and is unavailable`,
+	"push":  `cloud-only mode disables the local store; "push" transfers from the local store to the server and is unavailable`,
+	"pull":  `cloud-only mode disables the local store; "pull" transfers from the server to the local store and is unavailable`,
+	"sync":  `cloud-only mode disables the local store; "sync" transfers between the local store and the server and is unavailable`,
 }
 
 // selectBackend applies the backend selection rule: -t server operates on the
@@ -153,6 +189,75 @@ func localFileOnlyCommand(args []string) bool {
 	return true
 }
 
+// helpOnlyCommand reports whether args only ask for help or usage, so the
+// command needs no store and must not require a server URL.
+func helpOnlyCommand(args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	if args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		return true
+	}
+	return cli.HelpRequested(args)
+}
+
+// cloudOnlyLocalTargetError refuses an explicit -t local while cloud-only mode
+// is active. The flag is never redirected to the server, because a command that
+// believes it writes locally must not write to the cloud.
+func cloudOnlyLocalTargetError(flags globalFlags) error {
+	if flags.targetSet && flags.target == targetLocal {
+		return fmt.Errorf("cloud-only mode is enabled (%sCLOUD_ONLY): the local store is disabled; -t local is not allowed", config.EnvPrefix)
+	}
+	return nil
+}
+
+// cloudOnlyBackend builds the remote backend for cloud-only mode. The local
+// store is never opened, so the client configuration comes from cfg rather than
+// from a manager.
+func cloudOnlyBackend(flags globalFlags, args []string, cfg *config.Config, newRemote func(string, string, string, *config.Config) backend.Backend) (backend.Backend, error) {
+	if err := cloudOnlyLocalTargetError(flags); err != nil {
+		return nil, err
+	}
+	if len(args) > 0 {
+		if message, ok := cloudOnlyLocalCommands[args[0]]; ok {
+			return nil, fmt.Errorf("%s", message)
+		}
+	}
+	serverURL := os.Getenv("TOPSAILAI_DATA_SERVER_URL")
+	if serverURL == "" {
+		return nil, fmt.Errorf("cloud-only mode requires TOPSAILAI_DATA_SERVER_URL to be set")
+	}
+	if newRemote == nil {
+		return nil, fmt.Errorf("cloud-only mode requires a remote backend")
+	}
+	return newRemote(serverURL, os.Getenv("TOPSAILAI_DATA_SERVER_TOKEN"), os.Getenv("TOPSAILAI_DATA_SERVER_USER_ID"), cfg), nil
+}
+
+// runCloudOnly dispatches a command in cloud-only mode. No local store is
+// opened: there is no manager, no adapter initialization, and no Git audit
+// repository. A command that only touches local files still runs, and every
+// other command goes to the server named by TOPSAILAI_DATA_SERVER_URL.
+func runCloudOnly(flags globalFlags, args []string, cfg *config.Config, deps dependencies) int {
+	ctx := context.Background()
+	if localFileOnlyCommand(args) || helpOnlyCommand(args) {
+		if err := deps.runCLI(ctx, nil, args); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	b, err := cloudOnlyBackend(flags, args, cfg, deps.newRemoteBackend)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if err := deps.runCLI(ctx, b, args); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
 // run loads configuration, initializes the manager, and dispatches the CLI.
 // It returns an exit code (0 for success, 1 for any error) so that both main()
 // and unit tests can observe outcomes directly.
@@ -162,7 +267,7 @@ func localFileOnlyCommand(args []string) bool {
 // encrypt or decrypt is dispatched the same way, because it touches only the
 // named local files and must not create or lock a store.
 func run(args []string, deps dependencies) int {
-	target, args, err := parseTarget(args)
+	flags, args, err := parseGlobalFlags(args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
@@ -181,7 +286,7 @@ func run(args []string, deps dependencies) int {
 		}
 		return 0
 	}
-	if target == targetLocal && localFileOnlyCommand(args) {
+	if flags.target == targetLocal && localFileOnlyCommand(args) {
 		if err := deps.runCLI(context.Background(), nil, args); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			return 1
@@ -189,10 +294,13 @@ func run(args []string, deps dependencies) int {
 		return 0
 	}
 
-	cfg, err := deps.loadConfig()
+	cfg, err := deps.loadConfig(config.Overrides{CloudOnly: flags.cloudOnly})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: load configuration: %v\n", err)
 		return 1
+	}
+	if cfg.CloudOnly {
+		return runCloudOnly(flags, args, cfg, deps)
 	}
 
 	mgr, err := deps.newManager(cfg)
@@ -209,7 +317,7 @@ func run(args []string, deps dependencies) int {
 	// Automatic Git audit commits are opt-in. When the switch is off the store
 	// is never initialized as a repository and no audit wrapper is installed,
 	// so a command cannot create a commit or a .gitignore on its own.
-	if cfg.GitAuditAutoCommit && deps.ensureGit != nil && (target == targetLocal || (len(args) > 0 && localOnlyCommands[args[0]])) {
+	if cfg.GitAuditAutoCommit && deps.ensureGit != nil && (flags.target == targetLocal || (len(args) > 0 && localOnlyCommands[args[0]])) {
 		repository, gitErr := deps.ensureGit(ctx, mgr.Root(), false)
 		if gitErr != nil {
 			fmt.Fprintf(os.Stderr, "error: initialize store Git audit: %v\n", gitErr)
@@ -217,7 +325,7 @@ func run(args []string, deps dependencies) int {
 		}
 		local, flushAudit = backend.NewDeferredAuditedBackend(local, repository)
 	}
-	b, err := selectBackend(target, args, local, deps.newRemoteBackend)
+	b, err := selectBackend(flags.target, args, local, deps.newRemoteBackend)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1

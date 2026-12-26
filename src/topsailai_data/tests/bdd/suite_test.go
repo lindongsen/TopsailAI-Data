@@ -177,4 +177,5 @@ func registerSteps(ctx *godog.ScenarioContext) {
 	registerSyncSteps(ctx)
 	registerSyncConcurrencySteps(ctx)
 	registerRemotePayloadSteps(ctx)
+	registerCloudOnlySteps(ctx)
 }

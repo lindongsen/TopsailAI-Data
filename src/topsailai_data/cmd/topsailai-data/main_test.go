@@ -92,7 +92,7 @@ func TestForceSuccessfulAudit(t *testing.T) {
 func TestRunConfigLoadError(t *testing.T) {
 	wantErr := errors.New("config error")
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) { return nil, wantErr },
+		loadConfig: func(config.Overrides) (*config.Config, error) { return nil, wantErr },
 	}
 
 	stderr := captureStderr(t, func() {
@@ -112,7 +112,7 @@ func TestRunConfigLoadError(t *testing.T) {
 func TestRunManagerNewError(t *testing.T) {
 	wantErr := errors.New("manager error")
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) {
+		loadConfig: func(config.Overrides) (*config.Config, error) {
 			return &config.Config{
 				Root:                t.TempDir(),
 				MetadataAdapter:     "local",
@@ -141,7 +141,7 @@ func TestRunCLIError(t *testing.T) {
 	wantErr := errors.New("cli error")
 	root := t.TempDir()
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) {
+		loadConfig: func(config.Overrides) (*config.Config, error) {
 			return &config.Config{
 				Root:                root,
 				MetadataAdapter:     "local",
@@ -180,7 +180,7 @@ func TestRunSkipsGitAuditWhenAutoCommitIsOff(t *testing.T) {
 	root := t.TempDir()
 	calls := 0
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) {
+		loadConfig: func(config.Overrides) (*config.Config, error) {
 			return &config.Config{
 				Root:                root,
 				MetadataAdapter:     "local",
@@ -211,7 +211,7 @@ func TestRunEnablesGitAuditWhenAutoCommitIsOn(t *testing.T) {
 	root := t.TempDir()
 	calls := 0
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) {
+		loadConfig: func(config.Overrides) (*config.Config, error) {
 			return &config.Config{
 				Root:                root,
 				MetadataAdapter:     "local",
@@ -396,7 +396,7 @@ func TestBinaryMissingRootHandled(t *testing.T) {
 func TestRunVersionSkipsConfigurationLoading(t *testing.T) {
 	// A version query must succeed even when configuration loading would fail.
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) { return nil, errors.New("config error") },
+		loadConfig: func(config.Overrides) (*config.Config, error) { return nil, errors.New("config error") },
 	}
 
 	out := captureStdout(t, func() {
@@ -412,7 +412,7 @@ func TestRunVersionSkipsConfigurationLoading(t *testing.T) {
 
 func TestRunVersionFlagSkipsConfigurationLoading(t *testing.T) {
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) { return nil, errors.New("config error") },
+		loadConfig: func(config.Overrides) (*config.Config, error) { return nil, errors.New("config error") },
 	}
 
 	out := captureStdout(t, func() {
@@ -428,7 +428,7 @@ func TestRunVersionFlagSkipsConfigurationLoading(t *testing.T) {
 
 func TestRunVersionReportsInvalidFormat(t *testing.T) {
 	deps := dependencies{
-		loadConfig: func() (*config.Config, error) { return nil, errors.New("config error") },
+		loadConfig: func(config.Overrides) (*config.Config, error) { return nil, errors.New("config error") },
 	}
 
 	stderr := captureStderr(t, func() {

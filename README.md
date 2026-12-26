@@ -181,6 +181,11 @@ company's — and who may reach which one, is decided outside the tool. The tool
 only keeps the stores apart; it does not decide what they mean or who belongs
 to which.
 
+You can also choose to keep nothing on your own computer. Turn on cloud-only
+and every action goes to the shared service instead, with no local copy to
+manage and nothing to tidy up afterwards. There is only one place to look, so
+you never have to say which one you meant.
+
 Keeping the contents in cloud storage is designed but not released. It describes
 intended behaviour and is not a promise of the current build. Because the
 description and the contents are already kept apart, adding it does not change

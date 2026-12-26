@@ -365,7 +365,7 @@ func registeredCommands() []Command {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: topsailai-data [--target local|server] <command> [arguments]")
+	fmt.Fprintln(w, "Usage: topsailai-data [--target local|server] [--cloud-only] <command> [arguments]")
 	fmt.Fprintln(w, "       topsailai-data <command> -h     show the flags of one command")
 	fmt.Fprintln(w)
 
@@ -377,6 +377,12 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "                               before or after the command name.")
 	fmt.Fprintln(w, "                               serve, push, pull, and sync ignore it and always")
 	fmt.Fprintln(w, "                               use the local store.")
+	fmt.Fprintln(w, "      --cloud-only             disable the local store and use only the server")
+	fmt.Fprintln(w, "                               (default: off; also TOPSAILAI_DATA_CLOUD_ONLY)")
+	fmt.Fprintln(w, "                               With it the target defaults to server, so -t is")
+	fmt.Fprintln(w, "                               not needed, and -t local is refused.")
+	fmt.Fprintln(w, "                               serve, push, pull, and sync need the local store")
+	fmt.Fprintln(w, "                               and are refused.")
 	fmt.Fprintln(w)
 
 	// Separate commands into regular and server groups
@@ -419,6 +425,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Environment variables:")
 	for _, row := range [][2]string{
 		{"TOPSAILAI_DATA_ROOT", "local store root (default: ~/.topsailai/data)"},
+		{"TOPSAILAI_DATA_CLOUD_ONLY", "disable the local store, use only the server (default: false)"},
 		{"TOPSAILAI_DATA_METADATA_ADAPTER", "metadata adapter (default: local)"},
 		{"TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER", "actual-data adapter (default: local)"},
 		{"TOPSAILAI_DATA_READ_LOCK", "lock reads too (default: 0)"},
@@ -442,6 +449,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  SERVER_URL, SERVER_TOKEN, and SERVER_USER_ID only describe a server;")
 	fmt.Fprintln(w, "  they do not select it. Without -t server every command still operates")
 	fmt.Fprintln(w, "  on the local store.")
+	fmt.Fprintln(w, "  CLOUD_ONLY disables the local store, so every command uses the server and")
+	fmt.Fprintln(w, "  -t is not needed; -t local is refused, and TOPSAILAI_DATA_ROOT is ignored.")
 	fmt.Fprintln(w)
 
 	fmt.Fprintln(w, "Environment variable precedence (highest first):")
@@ -499,6 +508,10 @@ func PrintCommandUsage(w io.Writer, cmd Command) {
 	fmt.Fprintln(w, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
 	fmt.Fprintln(w, "                               Also accepted as -t=server and --target=server, and")
 	fmt.Fprintln(w, "                               before or after the command name.")
+	fmt.Fprintln(w, "      --cloud-only             disable the local store and use only the server")
+	fmt.Fprintln(w, "                               (default: off; also TOPSAILAI_DATA_CLOUD_ONLY)")
+	fmt.Fprintln(w, "                               With it the target defaults to server, so -t is")
+	fmt.Fprintln(w, "                               not needed, and -t local is refused.")
 }
 
 // printCommandUsage writes the help of one registered command.

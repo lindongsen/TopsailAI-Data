@@ -22,6 +22,7 @@ type scenarioContext struct {
 	recordedStat      string
 	server            *testServer
 	disableServer     bool
+	cloudOnly         bool
 	lastStatus        int
 	serverToken       string
 	concurrentResults []cliOutcome

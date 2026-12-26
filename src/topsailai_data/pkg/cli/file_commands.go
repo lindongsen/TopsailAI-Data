@@ -178,6 +178,10 @@ func printFileUsage(w io.Writer) {
 	fmt.Fprintln(w, "                               server  the server named by TOPSAILAI_DATA_SERVER_URL")
 	fmt.Fprintln(w, "                               Also accepted as -t=server and --target=server, and")
 	fmt.Fprintln(w, "                               before or after the command name.")
+	fmt.Fprintln(w, "      --cloud-only             disable the local store and use only the server")
+	fmt.Fprintln(w, "                               (default: off; also TOPSAILAI_DATA_CLOUD_ONLY)")
+	fmt.Fprintln(w, "                               With it the target defaults to server, so -t is")
+	fmt.Fprintln(w, "                               not needed, and -t local is refused.")
 }
 
 // declareFileReadFlags declares the flags of "file read".

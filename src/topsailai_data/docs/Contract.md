@@ -89,6 +89,12 @@ The product has four principal boundaries:
 - **Whole-archive read custody**: a whole-archive read holds shared object
   custody for the lifetime of the stream, so a publish that swaps the payload
   directory is never observed half-applied.
+- **Cloud-only has no local store**: when cloud-only mode is on, the client
+  opens no local store, creates no store directory, and initializes no Git
+  audit repository. Every command that needs a store reaches the server named
+  by `TOPSAILAI_DATA_SERVER_URL`; a missing URL fails closed, and an explicit
+  `-t local` is refused rather than redirected. The mode adds no seam: the
+  client still crosses S-01 exactly as before.
 
 ## Forbidden crossings
 

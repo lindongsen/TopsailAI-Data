@@ -1199,6 +1199,39 @@ contradicts the help fails the test instead of misleading a reader.
 the local store and reach the peer through `TOPSAILAI_DATA_SERVER_URL`
 themselves, so the target flag does not change them.
 
+### 21.6.1 Cloud-Only Mode
+
+Cloud-only mode disables the local store, so the server is the only store and
+`-t/--target` needs no value. It is off by default and is turned on by
+`TOPSAILAI_DATA_CLOUD_ONLY` (environment or dotenv file) or by the global
+`--cloud-only` flag for one invocation. `--cloud-only=false` turns it off for
+one invocation even when the variable is set, so the flag wins over the
+environment in both directions.
+
+`config.LoadWithOverrides` applies the flag after the environment and dotenv
+sources, and `Config.Validate` skips the root requirement when the mode is on:
+no local store is opened, so `TOPSAILAI_DATA_ROOT` is neither required nor
+resolved and an unset `HOME` cannot stop the command.
+
+`parseGlobalFlags` in `cmd/topsailai-data/main.go` extracts both `-t/--target`
+and `--cloud-only` before dispatch. When the mode is on, `run` branches to
+`runCloudOnly`, which never calls `newManager` and never calls `gitstore.Ensure`,
+so no store directory, adapter, or audit repository is created. Commands that
+touch only local files (`encrypt`, `decrypt` without `--object`) and help
+requests are dispatched with a nil backend; every other command builds the
+remote backend from `TOPSAILAI_DATA_SERVER_URL`, `TOPSAILAI_DATA_SERVER_TOKEN`,
+and `TOPSAILAI_DATA_SERVER_USER_ID`.
+
+An explicit `-t local` is refused with a message naming the mode, never
+redirected to the server, because a command that believes it writes locally must
+not write to the cloud. A missing `TOPSAILAI_DATA_SERVER_URL` fails closed for
+the same reason `-t server` does. `serve`, `push`, `pull`, and `sync` need the
+local store and are refused with a message naming the command.
+
+The mode adds no seam and changes no server behaviour. It also interacts with
+the local Git audit (S-05) by absence: a cloud-only client has no local store to
+audit, so `TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT` has nothing to act on and the
+server keeps auditing its own spaces.
 
 ### 21.7 Transfer Semantics of push, pull, and sync
 

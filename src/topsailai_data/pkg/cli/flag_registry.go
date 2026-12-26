@@ -75,6 +75,7 @@ var globalFlagDeclarers = []flagDeclarer{
 // version scan must still know that --target consumes a value.
 func declareGlobalFlags(fs *pflag.FlagSet) {
 	fs.String("target", "local", "which store to operate on: local or server")
+	fs.Bool("cloud-only", false, "disable the local store and use only the server")
 	fs.Bool("json", false, "print structured output")
 }
 

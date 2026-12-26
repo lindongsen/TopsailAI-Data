@@ -88,6 +88,7 @@ requests extended it:
 | PRD-M09 | Object-scoped file organization: move one file safely and list/count immediate folder files in bounded name order | Approved | `pkg/filetool`, `pkg/objectfs`, `pkg/manager`, `pkg/backend`, `pkg/cli` |
 | PRD-M10 | Object payload mutation safety: refuse implicit file replacement and require explicit recursion for non-empty folder deletion | Approved | `pkg/adapters`, `pkg/manager`, `pkg/backend`, `pkg/server`, `pkg/objectfs`, `pkg/filetool`, `pkg/cli` |
 | PRD-M11 | Local Git audit snapshots for client stores and isolated server spaces | Approved | `pkg/gitstore`, `pkg/backend` |
+| PRD-M12 | Cloud-only mode: disable the local store so every command uses the server, with no target flag | Approved | `pkg/config`, `cmd/topsailai-data`, `pkg/cli` |
 
 A volume absent from this index does not exist.
 
@@ -136,6 +137,43 @@ transaction across payload, description, and tags and does not replace the
 separate synchronization-concurrency repair. The switch does not make append
 writes atomic, does not add a cross-process mutex, and does not stop audit
 commits from landing in a repository that has a remote.
+
+## PRD-M12: Cloud-only mode
+
+### User-visible requirement
+
+- A user can turn on a mode that disables the local store, so every command
+  reads and writes the cloud server named by `TOPSAILAI_DATA_SERVER_URL`.
+- The mode is off by default. It is turned on by `TOPSAILAI_DATA_CLOUD_ONLY`
+  (environment or dotenv file) or by the global `--cloud-only` flag for one
+  invocation; the flag wins over the environment.
+- With the mode on, the target defaults to the server, so `-t/--target` needs no
+  value because only the cloud exists.
+- An explicit `-t local` is refused with a message naming the mode, never
+  silently redirected to the server.
+- The mode fails closed when no server URL is configured.
+- Commands that need the local store (`serve`, `push`, `pull`, `sync`) are
+  refused with a message naming the command. Commands that touch only local
+  files (`encrypt`, `decrypt` on local paths) and help keep working.
+- No local store is created, opened, or audited in this mode, and
+  `TOPSAILAI_DATA_ROOT` is ignored. The local Git audit switch
+  (`TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT`) has nothing to act on, because there
+  is no local store to audit.
+
+### Acceptance criteria
+
+- A command run with the mode on and no target flag reaches the server, and the
+  local store root stays empty.
+- `-t local` fails and the error names cloud-only mode.
+- A missing `TOPSAILAI_DATA_SERVER_URL` fails and the error names the variable.
+- `sync` fails and the error names the command.
+- Local file encryption still writes its output and creates no store.
+
+### Non-goals
+
+The mode does not add a second server, a fallback to the local store, or a
+per-command target override. It does not change the server API or the meaning of
+the `TOPSAILAI_DATA_SERVER_*` variables.
 
 ## PRD-M10: Object payload mutation safety
 

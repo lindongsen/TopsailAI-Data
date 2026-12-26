@@ -82,6 +82,7 @@ to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
 | Variable | Default | Effect |
 |---|---|---|
 | `TOPSAILAI_DATA_ROOT` | `${HOME}/.topsailai/data` | Store container holding the sibling `object/` and `meta/` trees. A relative value is resolved against the working directory and stored as an absolute path. |
+| `TOPSAILAI_DATA_CLOUD_ONLY` | `false` | When true, the local store is disabled: every command uses the server named by `TOPSAILAI_DATA_SERVER_URL`, `-t/--target` needs no value, an explicit `-t local` is refused, and `TOPSAILAI_DATA_ROOT` is ignored. The global `--cloud-only` flag overrides this variable for one invocation in both directions. |
 | `TOPSAILAI_DATA_METADATA_ADAPTER` | `local` | Metadata adapter name passed to the adapter factory. |
 | `TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER` | `local` | Actual-data adapter name passed to the adapter factory. |
 | `TOPSAILAI_DATA_READ_LOCK` | `false` | When true, read operations acquire the advisory object lock. A whole-archive read always holds shared object custody for the lifetime of the stream regardless of this value, because the archive is a multi-file snapshot that must not be observed half-applied. |
@@ -95,7 +96,7 @@ to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
 | `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` | `65536` | Maximum serialized size of `search-content` output. A larger result is truncated with complete shown and total line counts. Must be at least 1024 bytes. |
 | `TOPSAILAI_DATA_FILE_WHITE_LIST_NO_TRUNCATE_EXT` | built-in list | Comma-separated extension override for the no-truncate whitelist. `*` disables truncation for every extension and `!*` forces truncation for every extension. |
 | `TOPSAILAI_DATA_ADAPTER_<KEY>` | none | Adapter-specific setting. The suffix is lower-cased and placed in the adapter configuration map. Unknown keys are accepted without validation. |
-| `TOPSAILAI_DATA_SERVER_URL` | unset | Base URL of a remote store, for example `http://127.0.0.1:8080`. It only configures the address; `-t/--target server` is what selects the remote store. |
+| `TOPSAILAI_DATA_SERVER_URL` | unset | Base URL of a remote store, for example `http://127.0.0.1:8080`. It only configures the address; `-t/--target server` or cloud-only mode is what selects the remote store. |
 | `TOPSAILAI_DATA_SERVER_TOKEN` | unset | Shared secret sent as the bearer token by a remote client, and the default token for `serve`. |
 | `TOPSAILAI_DATA_SERVER_USER_ID` | unset | Space id sent as the `X-External-User-Id` header by a remote client. A server in multi-space mode rejects a data request without it. |
 | `TOPSAILAI_DATA_SERVER_ADDR` | `127.0.0.1:8080` | Default listen address for `serve`. |

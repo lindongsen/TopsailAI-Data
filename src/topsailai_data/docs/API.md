@@ -55,6 +55,30 @@ topsailai-data --target server show demo   # remote server
 - `serve`, `push`, `pull`, and `sync` always operate on the local store and
   reach the peer through `TOPSAILAI_DATA_SERVER_URL` themselves.
 
+### Cloud-only mode
+
+Cloud-only mode disables the local store, so the server is the only store and
+`-t/--target` needs no value. It is off by default and is turned on by
+`TOPSAILAI_DATA_CLOUD_ONLY` or by the global `--cloud-only` flag for one
+invocation; `--cloud-only=false` turns it off for one invocation even when the
+variable is set.
+
+```
+topsailai-data --cloud-only list            # remote server, no target flag
+TOPSAILAI_DATA_CLOUD_ONLY=1 topsailai-data show demo
+```
+
+- With the mode on, the default target is `server`.
+- An explicit `-t local` is refused with an error naming cloud-only mode; it is
+  never redirected to the server.
+- A missing `TOPSAILAI_DATA_SERVER_URL` fails closed, as it does for
+  `-t server`.
+- `serve`, `push`, `pull`, and `sync` need the local store and are refused with
+  an error naming the command.
+- No local store is created, opened, or audited, and `TOPSAILAI_DATA_ROOT` is
+  ignored. Commands that touch only local files (`encrypt`, `decrypt` on local
+  paths) and help keep working.
+
 This section describes the client. The server API below is unchanged: it still
 requires the `Authorization` and `X-External-User-Id` headers on every data
 request.

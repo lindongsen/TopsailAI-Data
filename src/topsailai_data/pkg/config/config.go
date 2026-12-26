@@ -34,8 +34,13 @@ const (
 
 // Config holds the runtime configuration for topsailai_data.
 type Config struct {
-	// Root is the root directory for local storage adapters.
+	// Root is the root directory for local storage adapters. It is ignored and
+	// may stay empty when CloudOnly is true, because no local store is opened.
 	Root string
+
+	// CloudOnly disables the local store: every command operates on the server
+	// named by TOPSAILAI_DATA_SERVER_URL and -t/--target needs no value.
+	CloudOnly bool
 
 	// MetadataAdapter is the name of the registered metadata adapter.
 	MetadataAdapter string
@@ -82,12 +87,26 @@ type Config struct {
 	AdapterConfig map[string]string
 }
 
+// Overrides carries command-line selections that take precedence over the
+// environment and dotenv files. A nil field means the flag was not given.
+type Overrides struct {
+	// CloudOnly forces cloud-only mode on or off when non-nil.
+	CloudOnly *bool
+}
+
 // Load reads configuration from environment variables and optional .env files.
 func Load() (*Config, error) {
+	return LoadWithOverrides(Overrides{})
+}
+
+// LoadWithOverrides reads configuration like Load and then applies the
+// command-line selections in o, which win over every environment source.
+func LoadWithOverrides(o Overrides) (*Config, error) {
 	_ = loadDotEnv()
 
 	cfg := &Config{
 		Root:                  os.Getenv(EnvPrefix + "ROOT"),
+		CloudOnly:             parseBool(os.Getenv(EnvPrefix + "CLOUD_ONLY")),
 		MetadataAdapter:       os.Getenv(EnvPrefix + "METADATA_ADAPTER"),
 		ActualDataAdapter:     os.Getenv(EnvPrefix + "ACTUAL_DATA_ADAPTER"),
 		CeasedRetentionDays:   DefaultCeasedRetentionDays,
@@ -98,8 +117,13 @@ func Load() (*Config, error) {
 		SearchContentMaxBytes: DefaultSearchContentMaxBytes,
 		AdapterConfig:         make(map[string]string),
 	}
+	if o.CloudOnly != nil {
+		cfg.CloudOnly = *o.CloudOnly
+	}
 
-	if cfg.Root == "" {
+	// Cloud-only mode opens no local store, so the default root is not needed
+	// and an unset HOME must not stop the command.
+	if cfg.Root == "" && !cfg.CloudOnly {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return nil, fmt.Errorf("cannot determine home directory for default %sROOT: %w", EnvPrefix, err)
@@ -178,8 +202,12 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
-// Validate checks that the configuration is usable.
+// Validate checks that the configuration is usable. In cloud-only mode no
+// local store is opened, so the root is neither required nor resolved.
 func (c *Config) Validate() error {
+	if c.CloudOnly {
+		return c.validateAdapters()
+	}
 	if c.Root == "" {
 		return fmt.Errorf("%sROOT is required", EnvPrefix)
 	}
@@ -188,7 +216,11 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("invalid %sROOT: %w", EnvPrefix, err)
 	}
 	c.Root = absRoot
+	return c.validateAdapters()
+}
 
+// validateAdapters checks the settings that apply to every mode.
+func (c *Config) validateAdapters() error {
 	if c.MetadataAdapter == "" {
 		return fmt.Errorf("%sMETADATA_ADAPTER is required", EnvPrefix)
 	}

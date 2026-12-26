@@ -24,34 +24,48 @@ type configBackend struct {
 
 func (b configBackend) Config() *config.Config { return b.config }
 
-// TestParseTarget verifies that -t/--target selects the target, is removed from
-// the remaining arguments, and defaults to local.
-func TestParseTarget(t *testing.T) {
+// TestParseGlobalFlags verifies that -t/--target selects the target, is removed
+// from the remaining arguments, and defaults to local, and that --cloud-only is
+// parsed into a tri-state selection.
+func TestParseGlobalFlags(t *testing.T) {
 	cases := []struct {
-		name     string
-		args     []string
-		want     string
-		wantRest []string
+		name          string
+		args          []string
+		want          string
+		wantSet       bool
+		wantCloudOnly *bool
+		wantRest      []string
 	}{
 		{name: "no arguments defaults to local", args: nil, want: "local", wantRest: []string{}},
 		{name: "plain command defaults to local", args: []string{"list"}, want: "local", wantRest: []string{"list"}},
-		{name: "short flag with separate value", args: []string{"-t", "server", "list"}, want: "server", wantRest: []string{"list"}},
-		{name: "long flag with separate value", args: []string{"--target", "server", "list"}, want: "server", wantRest: []string{"list"}},
-		{name: "short flag with equals", args: []string{"-t=server", "list"}, want: "server", wantRest: []string{"list"}},
-		{name: "long flag with equals", args: []string{"--target=server", "list"}, want: "server", wantRest: []string{"list"}},
-		{name: "explicit local", args: []string{"-t", "local", "list"}, want: "local", wantRest: []string{"list"}},
-		{name: "flag after subcommand", args: []string{"list", "-t", "server"}, want: "server", wantRest: []string{"list"}},
-		{name: "flag only", args: []string{"-t", "server"}, want: "server", wantRest: []string{}},
+		{name: "short flag with separate value", args: []string{"-t", "server", "list"}, want: "server", wantSet: true, wantRest: []string{"list"}},
+		{name: "long flag with separate value", args: []string{"--target", "server", "list"}, want: "server", wantSet: true, wantRest: []string{"list"}},
+		{name: "short flag with equals", args: []string{"-t=server", "list"}, want: "server", wantSet: true, wantRest: []string{"list"}},
+		{name: "long flag with equals", args: []string{"--target=server", "list"}, want: "server", wantSet: true, wantRest: []string{"list"}},
+		{name: "explicit local", args: []string{"-t", "local", "list"}, want: "local", wantSet: true, wantRest: []string{"list"}},
+		{name: "flag after subcommand", args: []string{"list", "-t", "server"}, want: "server", wantSet: true, wantRest: []string{"list"}},
+		{name: "flag only", args: []string{"-t", "server"}, want: "server", wantSet: true, wantRest: []string{}},
+		{name: "cloud-only flag", args: []string{"--cloud-only", "list"}, want: "local", wantCloudOnly: boolPtr(true), wantRest: []string{"list"}},
+		{name: "cloud-only flag with false", args: []string{"--cloud-only=false", "list"}, want: "local", wantCloudOnly: boolPtr(false), wantRest: []string{"list"}},
+		{name: "cloud-only flag with true", args: []string{"--cloud-only=true", "list"}, want: "local", wantCloudOnly: boolPtr(true), wantRest: []string{"list"}},
+		{name: "cloud-only flag after subcommand", args: []string{"list", "--cloud-only"}, want: "local", wantCloudOnly: boolPtr(true), wantRest: []string{"list"}},
+		{name: "cloud-only flag with target", args: []string{"--cloud-only", "-t", "server", "list"}, want: "server", wantSet: true, wantCloudOnly: boolPtr(true), wantRest: []string{"list"}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, rest, err := parseTarget(tc.args)
+			got, rest, err := parseGlobalFlags(tc.args)
 			if err != nil {
-				t.Fatalf("parseTarget() error = %v", err)
+				t.Fatalf("parseGlobalFlags() error = %v", err)
 			}
-			if got != tc.want {
-				t.Fatalf("target = %q, want %q", got, tc.want)
+			if got.target != tc.want {
+				t.Fatalf("target = %q, want %q", got.target, tc.want)
+			}
+			if got.targetSet != tc.wantSet {
+				t.Fatalf("targetSet = %v, want %v", got.targetSet, tc.wantSet)
+			}
+			if !equalBoolPtr(got.cloudOnly, tc.wantCloudOnly) {
+				t.Fatalf("cloudOnly = %v, want %v", derefBoolPtr(got.cloudOnly), derefBoolPtr(tc.wantCloudOnly))
 			}
 			if !reflect.DeepEqual(rest, tc.wantRest) {
 				t.Fatalf("rest = %v, want %v", rest, tc.wantRest)
@@ -60,9 +74,32 @@ func TestParseTarget(t *testing.T) {
 	}
 }
 
-// TestParseTargetRejectsInvalid verifies that a missing or unknown target value
-// is rejected instead of silently falling back to local.
-func TestParseTargetRejectsInvalid(t *testing.T) {
+// boolPtr returns a pointer to v, for the tri-state cloud-only expectation.
+func boolPtr(v bool) *bool { return &v }
+
+// equalBoolPtr reports whether two optional booleans hold the same state.
+func equalBoolPtr(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// derefBoolPtr renders an optional boolean for a failure message.
+func derefBoolPtr(v *bool) string {
+	if v == nil {
+		return "unset"
+	}
+	if *v {
+		return "true"
+	}
+	return "false"
+}
+
+// TestParseGlobalFlagsRejectsInvalid verifies that a missing or unknown target
+// value and an unparsable cloud-only value are rejected instead of silently
+// falling back to a default.
+func TestParseGlobalFlagsRejectsInvalid(t *testing.T) {
 	cases := []struct {
 		name string
 		args []string
@@ -72,12 +109,13 @@ func TestParseTargetRejectsInvalid(t *testing.T) {
 		{name: "unknown value", args: []string{"-t", "remote", "list"}},
 		{name: "empty value", args: []string{"--target=", "list"}},
 		{name: "wrong case", args: []string{"-t", "SERVER"}},
+		{name: "invalid cloud-only value", args: []string{"--cloud-only=maybe", "list"}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := parseTarget(tc.args); err == nil {
-				t.Fatalf("parseTarget(%v) error = nil, want an error", tc.args)
+			if _, _, err := parseGlobalFlags(tc.args); err == nil {
+				t.Fatalf("parseGlobalFlags(%v) error = nil, want an error", tc.args)
 			}
 		})
 	}
