@@ -303,7 +303,7 @@ func (r *Repository) refuseDestructiveSnapshot(ctx context.Context, oldTree, new
 	}
 	before := countNULPaths(beforeOut)
 	deleted := countNULPaths(deletedOut)
-	if adapters.DestructiveDeletion(before, deleted) {
+	if adapters.BulkDeletion(deleted) {
 		return fmt.Errorf("refuse Git audit snapshot: candidate deletes %d of %d tracked store files", deleted, before)
 	}
 	return nil

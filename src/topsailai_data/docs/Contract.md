@@ -88,7 +88,7 @@ The product has four principal boundaries:
   description.
 - **Destructive transfer admission**: whole-object replacement requires a clean destination Git scope when automatic Git auditing is enabled and refuses deletion of at least 10 files and 25 percent of destination files unless explicit destructive intent is carried through the boundary. Empty archives are never publishable.
 - **Observable transfer effect**: push, pull, and sync compare content manifests before writing and report additions, hash-inferred renames, modifications, deletions, and byte delta.
-- **Audit deletion ceiling**: automatic audit publication refuses a candidate tree that deletes at least 10 tracked files and 25 percent of the previous tree.
+- **Audit deletion ceiling**: automatic audit publication refuses a candidate tree that deletes at least 10 tracked files.
 - **Whole-archive read custody**: a whole-archive read holds shared object
   custody for the lifetime of the stream, so a publish that swaps the payload
   directory is never observed half-applied.

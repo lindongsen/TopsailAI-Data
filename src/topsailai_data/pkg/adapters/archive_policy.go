@@ -26,8 +26,14 @@ func DestructiveArchiveAllowed(ctx context.Context) bool {
 	return allowed
 }
 
-// DestructiveDeletion reports whether deleting deleted files from a destination
-// containing before files crosses both the absolute and percentage thresholds.
+// BulkDeletion reports whether one operation removes enough files to require
+// separate operator review even when the containing store is very large.
+func BulkDeletion(deleted int) bool {
+	return deleted >= DestructiveDeleteMinFiles
+}
+
+// DestructiveDeletion reports whether deleting deleted files from one payload
+// crosses both the absolute and percentage thresholds.
 func DestructiveDeletion(before, deleted int) bool {
 	if before <= 0 || deleted < DestructiveDeleteMinFiles {
 		return false
