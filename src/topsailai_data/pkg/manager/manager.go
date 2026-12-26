@@ -485,23 +485,23 @@ func (m *Manager) readActualFileUnderCustody(ctx context.Context, obj *models.Ob
 }
 
 // ReadActualArchive returns a tar archive stream of the object's actual data.
+//
+// The archive is a multi-file snapshot, so shared custody is always held for
+// the life of the stream regardless of TOPSAILAI_DATA_READ_LOCK. A concurrent
+// publish therefore either completes before the snapshot starts or makes this
+// read fail with ErrObjectLocked, instead of returning a mixed archive.
 func (m *Manager) ReadActualArchive(ctx context.Context, id models.ObjectID) (io.ReadCloser, error) {
-	obj, lock, err := m.readActiveObject(ctx, id)
+	obj, lock, err := m.readActiveObjectWithCustody(ctx, id, true)
 	if err != nil {
 		return nil, err
 	}
 	reader, err := m.actual.ReadArchive(ctx, obj.DataRef)
 	if err != nil {
-		if lock != nil {
-			releaseNamespaceLock(lock)
-		}
+		releaseNamespaceLock(lock)
 		return nil, err
 	}
 	m.recordRead(ctx, obj, lock)
-	if lock != nil {
-		return &lockedReadCloser{ReadCloser: reader, lock: lock}, nil
-	}
-	return reader, nil
+	return &lockedReadCloser{ReadCloser: reader, lock: lock}, nil
 }
 
 // ReadActualFile returns a stream for a single file from the object's actual data.

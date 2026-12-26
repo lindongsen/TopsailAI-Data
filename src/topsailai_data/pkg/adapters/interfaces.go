@@ -66,6 +66,11 @@ type MetadataAdapter interface {
 	// RemoveTag removes a tag from an object's metadata.
 	RemoveTag(ctx context.Context, id models.ObjectID, tag string) error
 
+	// SetTags replaces an object's whole tag set in one operation. A transfer
+	// reconciles tags with it, so an interrupted reconciliation cannot leave a
+	// partial set: the previous set stays until the replacement is published.
+	SetTags(ctx context.Context, id models.ObjectID, tags []string) error
+
 	// Recover lists objects that are in the "creating" state so that a manager
 	// can clean them up. The recover CLI command no longer resumes creating
 	// objects; this method is retained for the gc command.

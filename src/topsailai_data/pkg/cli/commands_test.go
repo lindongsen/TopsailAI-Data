@@ -1542,12 +1542,13 @@ func TestServerCommandHelpDocumentsTransferScope(t *testing.T) {
 			"the whole payload archive, the description, the tags, and the",
 			"classify path",
 			"--dry-run prints the decision without changing either side.",
-			// The transfer scope and the non-transactional write order are part
-			// of the contract, so a reader must not have to infer them.
+			// The transfer scope and the single-transfer write are part of the
+			// contract, so a reader must not have to infer them.
 			"usage",
 			"CreatedAt",
 			"exactly one object id per call; there is no bulk mode and no --all.",
-			"a failure part-way leaves a partial update rather than",
+			"one transfer guarded by the",
+			"409",
 		} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("%s -h missing %q: %s", name, want, out)

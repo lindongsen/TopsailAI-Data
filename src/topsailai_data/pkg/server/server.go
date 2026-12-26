@@ -296,6 +296,8 @@ func mapErrorToStatus(err error) (int, string) {
 		return http.StatusConflict, "object_exists"
 	case errors.Is(err, apperrors.ErrObjectLocked):
 		return http.StatusConflict, "object_locked"
+	case errors.Is(err, apperrors.ErrVersionConflict):
+		return http.StatusConflict, "version_conflict"
 	case errors.Is(err, apperrors.ErrObjectNotActive):
 		return http.StatusConflict, "object_not_active"
 	case errors.Is(err, apperrors.ErrInvalidName):
@@ -362,6 +364,8 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request) {
 			s.handleActualData(w, r, objectID)
 		case "archive":
 			s.handleArchive(w, r, objectID)
+		case "transfer":
+			s.handleTransferObject(w, r, objectID)
 		case "stat":
 			s.handleStat(w, r, objectID)
 		case "delete":
@@ -679,6 +683,65 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models
 	default:
 		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+// handleTransferObject publishes one complete object version: the payload
+// archive, the description, and the whole tag set, under one object custody and
+// one version precondition.
+//
+// The body is JSON and carries the archive as base64, the same encoding the
+// create endpoint uses for its data field. A transfer is one request because
+// three separate requests would let two concurrent transfers interleave one
+// writer's payload with another writer's description or tags.
+func (s *Server) handleTransferObject(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.Method != http.MethodPost {
+		s.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		ExpectedUpdatedAt string   `json:"expected_updated_at"`
+		UpdatedAt         string   `json:"updated_at"`
+		Description       string   `json:"description"`
+		Tags              []string `json:"tags"`
+		Archive           []byte   `json:"archive"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.errorResponse(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(req.Archive) == 0 {
+		s.errorResponse(w, http.StatusBadRequest, "archive required")
+		return
+	}
+
+	opts := manager.TransferObjectOptions{
+		Description: req.Description,
+		Tags:        req.Tags,
+		Data:        bytes.NewReader(req.Archive),
+	}
+	if req.ExpectedUpdatedAt != "" {
+		stamp, err := time.Parse(time.RFC3339Nano, req.ExpectedUpdatedAt)
+		if err != nil {
+			s.errorResponse(w, http.StatusBadRequest, "invalid expected_updated_at: must be RFC3339")
+			return
+		}
+		opts.ExpectedUpdatedAt = &stamp
+	}
+	if req.UpdatedAt != "" {
+		stamp, err := time.Parse(time.RFC3339Nano, req.UpdatedAt)
+		if err != nil {
+			s.errorResponse(w, http.StatusBadRequest, "invalid updated_at: must be RFC3339")
+			return
+		}
+		opts.UpdatedAt = &stamp
+	}
+
+	obj, err := s.spaceBackend(r).TransferObject(r.Context(), id, opts)
+	if err != nil {
+		s.errorResponseFor(w, err)
+		return
+	}
+	s.successResponse(w, obj)
 }
 
 // handleStat handles stat operations.

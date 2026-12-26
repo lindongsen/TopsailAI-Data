@@ -81,12 +81,14 @@ type fakeBackend struct {
 	removeTagErr  error
 	archiveErr    error
 	updateDataErr error
+	transferErr   error
 
-	created []string
-	written []string
-	updated []string
-	added   []string
-	removed []string
+	created     []string
+	written     []string
+	updated     []string
+	added       []string
+	removed     []string
+	transferred []string
 }
 
 // newFakeBackend returns an empty in-memory backend.
@@ -354,6 +356,56 @@ func (f *fakeBackend) UpdateObject(_ context.Context, id models.ObjectID, opts m
 		obj.UpdatedAt = time.Now()
 	}
 	f.updated = append(f.updated, string(id))
+
+	clone := *obj
+	clone.Tags = append([]string(nil), obj.Tags...)
+	return &clone, nil
+}
+
+// TransferObject publishes one complete object version: the payload archive,
+// the description, and the whole tag set, under one version precondition. A
+// stale expected version is refused with ErrVersionConflict, mirroring the
+// server, so the retry path can be exercised.
+func (f *fakeBackend) TransferObject(_ context.Context, id models.ObjectID, opts manager.TransferObjectOptions) (*models.Object, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.transferErr != nil {
+		return nil, f.transferErr
+	}
+	obj, ok := f.objects[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", apperrors.ErrObjectNotFound, id)
+	}
+	if opts.ExpectedUpdatedAt != nil && !obj.UpdatedAt.Equal(*opts.ExpectedUpdatedAt) {
+		return nil, fmt.Errorf("%w: %s", apperrors.ErrVersionConflict, id)
+	}
+	if opts.Data == nil {
+		return nil, apperrors.ErrMissingMarkdown
+	}
+	data, err := io.ReadAll(opts.Data)
+	if err != nil {
+		return nil, err
+	}
+	files, err := readTarFiles(data)
+	if err != nil {
+		return nil, err
+	}
+	for key := range f.files {
+		if strings.HasPrefix(key, string(id)+"/") {
+			delete(f.files, key)
+		}
+	}
+	for filename, content := range files {
+		f.files[fileKey(id, filename)] = content
+	}
+	obj.Description = opts.Description
+	obj.Tags = append([]string(nil), opts.Tags...)
+	if opts.UpdatedAt != nil {
+		obj.UpdatedAt = *opts.UpdatedAt
+	} else {
+		obj.UpdatedAt = time.Now()
+	}
+	f.transferred = append(f.transferred, string(id))
 
 	clone := *obj
 	clone.Tags = append([]string(nil), obj.Tags...)
@@ -1389,57 +1441,72 @@ func TestPushObjectCreateFailure(t *testing.T) {
 	}
 }
 
-// TestPushObjectUpdateFailure proves a remote payload write failure is
-// reported and leaves the remote payload untouched.
-func TestPushObjectUpdateFailure(t *testing.T) {
+// TestPushObjectTransferFailure proves a remote transfer failure is reported
+// and leaves the remote payload, description, and tags untouched.
+func TestPushObjectTransferFailure(t *testing.T) {
 	local := newFakeBackend()
-	local.seed("obj", "# local\n", nil, time.Now())
+	local.seed("obj", "# local\n", []string{"fresh"}, time.Now())
 
 	// The remote fake already holds the object, so pushObject takes the update
-	// path and the injected write failure is the one under test.
+	// path and the injected transfer failure is the one under test.
 	remote := newFakeBackend()
-	remote.seed("obj", "# remote\n", nil, time.Now())
-	remote.updateDataErr = errors.New("write exploded")
+	remote.seed("obj", "# remote\n", []string{"keep"}, time.Now())
+	remote.transferErr = errors.New("transfer exploded")
 
 	err := pushObject(context.Background(), local, remote, local.object("obj"))
-	requireErrorContains(t, err, "push: write remote archive", "write exploded")
+	requireErrorContains(t, err, "push: transfer remote object", "transfer exploded")
 
 	if content := remote.file("obj", "obj.md"); content != "# remote\n" {
-		t.Fatalf("a failed write changed the remote markdown to %q", content)
+		t.Fatalf("a failed transfer changed the remote markdown to %q", content)
 	}
+	requireTags(t, remote.object("obj").Tags, []string{"keep"})
 }
 
-// TestPushObjectUpdateDescriptionFailure proves a remote description failure is
-// reported after the markdown was already written.
-func TestPushObjectUpdateDescriptionFailure(t *testing.T) {
+// TestPushObjectTransferCarriesTheWholeObject proves one push publishes the
+// payload, the description, and the whole tag set together, so a stale remote
+// tag is dropped in the same operation that adds the new one.
+func TestPushObjectTransferCarriesTheWholeObject(t *testing.T) {
 	local := newFakeBackend()
-	local.seed("obj", "# local\n", nil, time.Now())
+	local.seed("obj", "# local\n", []string{"keep", "fresh"}, time.Now())
 
 	remote := newFakeBackend()
-	remote.seed("obj", "# remote\n", nil, time.Now())
-	remote.updateErr = errors.New("update exploded")
+	remote.seed("obj", "# remote\n", []string{"keep", "stale"}, time.Now().Add(-time.Hour))
 
-	err := pushObject(context.Background(), local, remote, local.object("obj"))
-	requireErrorContains(t, err, "push: update remote description", "update exploded")
+	if err := pushObject(context.Background(), local, remote, local.object("obj")); err != nil {
+		t.Fatalf("pushObject: %v", err)
+	}
 
-	// The markdown write already happened, so the remote is left partially
-	// updated. This documents the absence of a transaction.
+	got := remote.object("obj")
+	requireTags(t, got.Tags, []string{"keep", "fresh"})
+	if got.Description != "local obj" {
+		t.Fatalf("description = %q", got.Description)
+	}
 	if content := remote.file("obj", "obj.md"); content != "# local\n" {
-		t.Fatalf("remote markdown = %q, want the already-written local content", content)
+		t.Fatalf("remote markdown = %q", content)
+	}
+	if len(remote.transferred) != 1 {
+		t.Fatalf("transferred = %v, want one transfer", remote.transferred)
 	}
 }
 
-// TestPushObjectTagSyncFailure proves a remote tag failure is reported.
-func TestPushObjectTagSyncFailure(t *testing.T) {
+// TestPushObjectRefusesAStaleRemoteVersion proves a push decided against an
+// older remote version changes nothing, so a newer remote copy is never
+// overwritten.
+func TestPushObjectRefusesAStaleRemoteVersion(t *testing.T) {
 	local := newFakeBackend()
 	local.seed("obj", "# local\n", []string{"fresh"}, time.Now())
 
 	remote := newFakeBackend()
-	remote.seed("obj", "# remote\n", nil, time.Now())
-	remote.addTagErr = errors.New("tag exploded")
+	remote.seed("obj", "# remote\n", []string{"keep"}, time.Now())
+	remote.transferErr = fmt.Errorf("%w: obj", apperrors.ErrVersionConflict)
 
 	err := pushObject(context.Background(), local, remote, local.object("obj"))
-	requireErrorContains(t, err, "push: sync remote tags", "tag exploded")
+	requireErrorContains(t, err, "push: transfer remote object", "version conflict")
+
+	if content := remote.file("obj", "obj.md"); content != "# remote\n" {
+		t.Fatalf("a refused transfer changed the remote markdown to %q", content)
+	}
+	requireTags(t, remote.object("obj").Tags, []string{"keep"})
 }
 
 // TestPullObjectReadArchiveFailure proves a remote archive read failure is
@@ -1484,25 +1551,9 @@ func TestPullObjectCreateFailure(t *testing.T) {
 	requireErrorContains(t, err, "pull: create local object", "create exploded")
 }
 
-// TestPullObjectUpdateFailure proves a local update failure is reported.
-func TestPullObjectUpdateFailure(t *testing.T) {
-	remoteMgr, url := newRemoteServer(t)
-	pointClientAtServer(t, url)
-
-	ctx := context.Background()
-	seedRemoteObject(t, remoteMgr, ctx, "obj", "# remote\n", nil)
-
-	fake := newFakeBackend()
-	fake.seed("obj", "# local\n", nil, time.Now().Add(-time.Hour))
-	fake.updateErr = errors.New("update exploded")
-
-	obj := remoteObject(t, remoteMgr, ctx, "obj")
-	err := pullObject(ctx, fake, getRemoteBackend(), obj)
-	requireErrorContains(t, err, "pull: update local description", "update exploded")
-}
-
-// TestPullObjectTagSyncFailure proves a local tag failure is reported.
-func TestPullObjectTagSyncFailure(t *testing.T) {
+// TestPullObjectTransferFailure proves a local transfer failure is reported
+// and leaves the local payload, description, and tags untouched.
+func TestPullObjectTransferFailure(t *testing.T) {
 	remoteMgr, url := newRemoteServer(t)
 	pointClientAtServer(t, url)
 
@@ -1510,82 +1561,173 @@ func TestPullObjectTagSyncFailure(t *testing.T) {
 	seedRemoteObject(t, remoteMgr, ctx, "obj", "# remote\n", []string{"fresh"})
 
 	fake := newFakeBackend()
-	fake.seed("obj", "# local\n", nil, time.Now().Add(-time.Hour))
-	fake.addTagErr = errors.New("tag exploded")
+	fake.seed("obj", "# local\n", []string{"keep"}, time.Now().Add(-time.Hour))
+	fake.transferErr = errors.New("transfer exploded")
 
 	obj := remoteObject(t, remoteMgr, ctx, "obj")
 	err := pullObject(ctx, fake, getRemoteBackend(), obj)
-	requireErrorContains(t, err, "pull: sync local tags", "tag exploded")
+	requireErrorContains(t, err, "pull: transfer local object", "transfer exploded")
+
+	if content := fake.file("obj", "obj.md"); content != "# local\n" {
+		t.Fatalf("a failed transfer changed the local markdown to %q", content)
+	}
+	requireTags(t, fake.object("obj").Tags, []string{"keep"})
 }
 
-// ---------------------------------------------------------------------------
-// syncTags
-// ---------------------------------------------------------------------------
+// TestPullObjectTransferCarriesTheWholeObject proves one pull publishes the
+// payload, the description, and the whole tag set together, so a stale local
+// tag is dropped in the same operation that adds the new one.
+func TestPullObjectTransferCarriesTheWholeObject(t *testing.T) {
+	remoteMgr, url := newRemoteServer(t)
+	pointClientAtServer(t, url)
 
-// TestSyncTagsReconcilesTheTagSet proves tags are added and removed so the
-// result equals the desired set.
-func TestSyncTagsReconcilesTheTagSet(t *testing.T) {
-	cases := []struct {
-		name    string
-		current []string
-		desired []string
-		want    []string
-	}{
-		{"add only", []string{"keep"}, []string{"keep", "fresh"}, []string{"keep", "fresh"}},
-		{"remove only", []string{"keep", "stale"}, []string{"keep"}, []string{"keep"}},
-		{"mixed", []string{"keep", "stale"}, []string{"keep", "fresh"}, []string{"keep", "fresh"}},
-		{"no change", []string{"keep"}, []string{"keep"}, []string{"keep"}},
-		{"replace all", []string{"a", "b"}, []string{"c"}, []string{"c"}},
-		{"empty desired", []string{"a"}, nil, nil},
+	ctx := context.Background()
+	seedRemoteObject(t, remoteMgr, ctx, "obj", "# remote\n", []string{"keep", "fresh"})
+
+	fake := newFakeBackend()
+	fake.seed("obj", "# local\n", []string{"keep", "stale"}, time.Now().Add(-time.Hour))
+
+	obj := remoteObject(t, remoteMgr, ctx, "obj")
+	if err := pullObject(ctx, fake, getRemoteBackend(), obj); err != nil {
+		t.Fatalf("pullObject: %v", err)
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			fake := newFakeBackend()
-			fake.seed("obj", "# obj\n", tc.current, time.Now())
-
-			if err := syncTags(context.Background(), fake, models.ObjectID("obj"), tc.current, tc.desired); err != nil {
-				t.Fatalf("syncTags: %v", err)
-			}
-
-			requireTags(t, fake.object("obj").Tags, tc.want)
-		})
+	got := fake.object("obj")
+	requireTags(t, got.Tags, []string{"keep", "fresh"})
+	if content := fake.file("obj", "obj.md"); content != "# remote\n" {
+		t.Fatalf("local markdown = %q", content)
+	}
+	if len(fake.transferred) != 1 {
+		t.Fatalf("transferred = %v, want one transfer", fake.transferred)
 	}
 }
 
-// TestSyncTagsRemoveFailureIsReported proves a removal failure stops the
-// reconciliation and is returned.
-func TestSyncTagsRemoveFailureIsReported(t *testing.T) {
-	fake := newFakeBackend()
-	fake.seed("obj", "# obj\n", []string{"stale"}, time.Now())
-	fake.removeTagErr = errors.New("remove exploded")
+// ---------------------------------------------------------------------------
+// transfer retry
+// ---------------------------------------------------------------------------
 
-	err := syncTags(context.Background(), fake, models.ObjectID("obj"), []string{"stale"}, nil)
-	requireErrorContains(t, err, "remove exploded")
+// TestRetryTransferRepeatsOnVersionConflict proves a version conflict is
+// retried and the transfer succeeds once the destination stops refusing.
+func TestRetryTransferRepeatsOnVersionConflict(t *testing.T) {
+	attempts := 0
+	err := retryTransfer(context.Background(), func() error {
+		attempts++
+		if attempts < 3 {
+			return fmt.Errorf("%w: stale", apperrors.ErrVersionConflict)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("retryTransfer: %v", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("attempts = %d, want 3", attempts)
+	}
 }
 
-// TestSyncTagsAddFailureIsReported proves an addition failure is returned.
-func TestSyncTagsAddFailureIsReported(t *testing.T) {
-	fake := newFakeBackend()
-	fake.seed("obj", "# obj\n", nil, time.Now())
-	fake.addTagErr = errors.New("add exploded")
-
-	err := syncTags(context.Background(), fake, models.ObjectID("obj"), nil, []string{"fresh"})
-	requireErrorContains(t, err, "add exploded")
+// TestRetryTransferRepeatsOnObjectLocked proves a held object lock is retried
+// too, because it means another writer got there first.
+func TestRetryTransferRepeatsOnObjectLocked(t *testing.T) {
+	attempts := 0
+	err := retryTransfer(context.Background(), func() error {
+		attempts++
+		if attempts < 2 {
+			return fmt.Errorf("%w: busy", apperrors.ErrObjectLocked)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("retryTransfer: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
+	}
 }
 
-// TestSyncTagsRemovesBeforeAdding documents the current order: removals run
-// before additions, so a failure during the add phase leaves the object with
-// fewer tags than either the original or the desired set.
-func TestSyncTagsRemovesBeforeAdding(t *testing.T) {
+// TestRetryTransferStopsAfterMaxAttempts proves the retry is bounded: a
+// destination that keeps refusing surfaces the conflict instead of looping.
+func TestRetryTransferStopsAfterMaxAttempts(t *testing.T) {
+	attempts := 0
+	err := retryTransfer(context.Background(), func() error {
+		attempts++
+		return fmt.Errorf("%w: stale", apperrors.ErrVersionConflict)
+	})
+	requireErrorContains(t, err, "stale")
+	if attempts != transferMaxAttempts {
+		t.Fatalf("attempts = %d, want %d", attempts, transferMaxAttempts)
+	}
+}
+
+// TestRetryTransferDoesNotRepeatAFinalError proves an error that is not a
+// refusal is returned at once, so a real failure is not hidden behind retries.
+func TestRetryTransferDoesNotRepeatAFinalError(t *testing.T) {
+	attempts := 0
+	err := retryTransfer(context.Background(), func() error {
+		attempts++
+		return errors.New("boom")
+	})
+	requireErrorContains(t, err, "boom")
+	if attempts != 1 {
+		t.Fatalf("attempts = %d, want 1", attempts)
+	}
+}
+
+// TestTransferReplacesTheWholeTagSet proves one transfer publishes the payload,
+// the description, and the whole tag set together, so a stale tag is dropped
+// and a new one is added in the same operation.
+func TestTransferReplacesTheWholeTagSet(t *testing.T) {
 	fake := newFakeBackend()
-	fake.seed("obj", "# obj\n", []string{"stale"}, time.Now())
-	fake.addTagErr = errors.New("add exploded")
+	fake.seed("obj", "# obj\n", []string{"keep", "stale"}, time.Now())
 
-	err := syncTags(context.Background(), fake, models.ObjectID("obj"), []string{"stale"}, []string{"fresh"})
-	requireErrorContains(t, err, "add exploded")
+	obj := fake.object("obj")
+	expected := obj.UpdatedAt
+	if _, err := fake.TransferObject(context.Background(), obj.ID, manager.TransferObjectOptions{
+		ExpectedUpdatedAt: &expected,
+		Description:       "new description",
+		Tags:              []string{"keep", "fresh"},
+		Data:              bytes.NewReader(archiveBytes(t, "obj.md", "# new\n")),
+		UpdatedAt:         &obj.UpdatedAt,
+	}); err != nil {
+		t.Fatalf("TransferObject: %v", err)
+	}
 
-	requireTags(t, fake.object("obj").Tags, nil)
+	got := fake.object("obj")
+	requireTags(t, got.Tags, []string{"keep", "fresh"})
+	if got.Description != "new description" {
+		t.Fatalf("description = %q", got.Description)
+	}
+	if content := fake.file("obj", "obj.md"); content != "# new\n" {
+		t.Fatalf("markdown = %q", content)
+	}
+	if len(fake.transferred) != 1 {
+		t.Fatalf("transferred = %v, want one transfer", fake.transferred)
+	}
+}
+
+// TestTransferRefusesAStaleVersion proves a transfer decided against an older
+// version changes nothing, so the newer copy is never overwritten.
+func TestTransferRefusesAStaleVersion(t *testing.T) {
+	fake := newFakeBackend()
+	fake.seed("obj", "# obj\n", []string{"keep"}, time.Now())
+
+	obj := fake.object("obj")
+	stale := obj.UpdatedAt.Add(-time.Hour)
+	_, err := fake.TransferObject(context.Background(), obj.ID, manager.TransferObjectOptions{
+		ExpectedUpdatedAt: &stale,
+		Description:       "stale",
+		Tags:              []string{"stale"},
+		Data:              bytes.NewReader(archiveBytes(t, "obj.md", "# stale\n")),
+	})
+	requireErrorContains(t, err, "version conflict")
+
+	got := fake.object("obj")
+	if got.Description != "local obj" {
+		t.Fatalf("description = %q, want the previous one", got.Description)
+	}
+	requireTags(t, got.Tags, []string{"keep"})
+	if content := fake.file("obj", "obj.md"); content != "# obj\n" {
+		t.Fatalf("markdown = %q, want the previous payload", content)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1860,22 +2002,24 @@ func TestPullObjectLocalLookupFailure(t *testing.T) {
 	requireErrorContains(t, err, "pull: get local object", "lookup exploded")
 }
 
-// TestPullObjectWriteFailure proves a local payload write failure is reported
-// and leaves the local payload untouched.
-func TestPullObjectWriteFailure(t *testing.T) {
+// TestPullObjectRefusesAStaleLocalVersion proves a pull decided against an
+// older local version changes nothing, so a newer local copy is never
+// overwritten.
+func TestPullObjectRefusesAStaleLocalVersion(t *testing.T) {
 	remote := newFakeBackend()
-	remote.seed("obj", "# remote\n", nil, time.Now())
+	remote.seed("obj", "# remote\n", []string{"fresh"}, time.Now())
 
 	local := newFakeBackend()
-	local.seed("obj", "# local\n", nil, time.Now())
-	local.updateDataErr = errors.New("write exploded")
+	local.seed("obj", "# local\n", []string{"keep"}, time.Now())
+	local.transferErr = fmt.Errorf("%w: obj", apperrors.ErrVersionConflict)
 
 	err := pullObject(context.Background(), local, remote, remote.object("obj"))
-	requireErrorContains(t, err, "pull: write local archive", "write exploded")
+	requireErrorContains(t, err, "pull: transfer local object", "version conflict")
 
 	if content := local.file("obj", "obj.md"); content != "# local\n" {
-		t.Fatalf("a failed write changed the local markdown to %q", content)
+		t.Fatalf("a refused transfer changed the local markdown to %q", content)
 	}
+	requireTags(t, local.object("obj").Tags, []string{"keep"})
 }
 
 // TestRunSyncRemoteLookupFailureIsReported proves a non-404 remote failure is

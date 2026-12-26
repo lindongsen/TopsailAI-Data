@@ -37,6 +37,16 @@ func (m *mockBackend) UpdateObject(ctx context.Context, id models.ObjectID, opts
 	return &models.Object{ID: id, Name: string(id)}, nil
 }
 
+// TransferObject reports a version conflict for the "stale" object so the
+// 409 version_conflict mapping can be exercised, and otherwise echoes the
+// published object.
+func (m *mockBackend) TransferObject(ctx context.Context, id models.ObjectID, opts manager.TransferObjectOptions) (*models.Object, error) {
+	if id == "stale" {
+		return nil, apperrors.ErrVersionConflict
+	}
+	return &models.Object{ID: id, Name: string(id), Description: opts.Description, Tags: opts.Tags}, nil
+}
+
 func (m *mockBackend) ListObjects(ctx context.Context, opts models.ListOptions) ([]*models.Object, error) {
 	return []*models.Object{}, nil
 }

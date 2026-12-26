@@ -40,20 +40,28 @@ func (m *Manager) lockActiveObject(ctx context.Context, id models.ObjectID) (*mo
 
 // readActiveObject optionally retains shared custody until the returned stream closes.
 func (m *Manager) readActiveObject(ctx context.Context, id models.ObjectID) (*models.Object, *local.Lock, error) {
+	return m.readActiveObjectWithCustody(ctx, id, m.cfg.ReadLock)
+}
+
+// readActiveObjectWithCustody retains shared custody when lock is true. A
+// whole-archive read passes true unconditionally: the archive is a multi-file
+// snapshot, so a publish that swaps the payload directory must not be observed
+// half-applied.
+func (m *Manager) readActiveObjectWithCustody(ctx context.Context, id models.ObjectID, lock bool) (*models.Object, *local.Lock, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	var lock *local.Lock
-	if m.cfg.ReadLock {
+	var held *local.Lock
+	if lock {
 		var err error
-		lock, err = m.acquireExistingObjectLock(id, false)
+		held, err = m.acquireExistingObjectLock(id, false)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	obj, err := m.requireActive(ctx, id)
-	if err != nil && lock != nil {
-		releaseNamespaceLock(lock)
+	if err != nil && held != nil {
+		releaseNamespaceLock(held)
 	}
-	return obj, lock, err
+	return obj, held, err
 }

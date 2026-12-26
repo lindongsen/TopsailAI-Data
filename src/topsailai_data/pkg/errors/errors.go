@@ -25,6 +25,11 @@ var (
 
 	// ErrObjectCreating is returned when an operation is not allowed on a creating object.
 	ErrObjectCreating = errors.New("object is still being created")
+
+	// ErrVersionConflict is returned when a transfer names a destination
+	// version that is no longer the stored one. The caller must re-read the
+	// destination and decide again instead of overwriting a newer copy.
+	ErrVersionConflict = errors.New("object version conflict")
 )
 
 // Validation errors.

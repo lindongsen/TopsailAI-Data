@@ -471,6 +471,25 @@ func (a *MetadataAdapter) RemoveTag(ctx context.Context, id models.ObjectID, tag
 	return a.Update(ctx, obj)
 }
 
+// SetTags replaces the whole tag set of an active object in one atomic write.
+// The caller holds object custody, so the read-modify-write of the tag file
+// cannot interleave with another writer.
+func (a *MetadataAdapter) SetTags(ctx context.Context, id models.ObjectID, tags []string) error {
+	for _, tag := range tags {
+		if err := validateStoredTag(tag); err != nil {
+			return err
+		}
+	}
+	obj, dir, err := a.findObject(id)
+	if err != nil {
+		return err
+	}
+	if obj.Status != models.ObjectStatusActive {
+		return fmt.Errorf("%w: object %s is %s", errors.ErrObjectNotActive, id, obj.Status)
+	}
+	return writeObjectTags(dir, tags)
+}
+
 // Close is a no-op for the local metadata adapter.
 func (a *MetadataAdapter) Close() error {
 	return nil

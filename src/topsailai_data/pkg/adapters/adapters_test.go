@@ -36,6 +36,9 @@ func (s *stubMetadataAdapter) AddTag(ctx context.Context, id models.ObjectID, ta
 func (s *stubMetadataAdapter) RemoveTag(ctx context.Context, id models.ObjectID, tag string) error {
 	return nil
 }
+func (s *stubMetadataAdapter) SetTags(ctx context.Context, id models.ObjectID, tags []string) error {
+	return nil
+}
 func (s *stubMetadataAdapter) Recover(ctx context.Context) ([]*models.Object, error) { return nil, nil }
 func (s *stubMetadataAdapter) Restore(ctx context.Context, id models.ObjectID) error { return nil }
 func (s *stubMetadataAdapter) GC(ctx context.Context, retention time.Duration, force bool) ([]*models.Object, error) {
