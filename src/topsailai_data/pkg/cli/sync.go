@@ -179,7 +179,7 @@ func pullAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 
 // declareSyncFlags declares the flags of the "sync" command.
 func declareSyncFlags(fs *pflag.FlagSet) (force, dryRun *bool) {
-	return fs.Bool("force", false, "force sync even if timestamps are equal"),
+	return fs.Bool("force", false, "force sync even when both sides hold the same content"),
 		fs.Bool("dry-run", false, "show what would be synced without making changes")
 }
 
@@ -263,19 +263,33 @@ func syncAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.B
 			return nil
 		}
 		return pullObject(ctx, b, remoteBackend, remoteObj)
-	} else {
-		// Timestamps are equal
-		if force {
-			// Force sync: push local to remote
-			if dryRun {
-				fmt.Printf("would push object %s to remote server (force)\n", id)
-				return nil
-			}
-			return pushObject(ctx, b, remoteBackend, localObj)
-		}
-		fmt.Printf("object %s is already synchronized\n", id)
-		return nil
 	}
+
+	// Timestamps are equal, so the timestamp cannot decide the direction.
+	// --force pushes without looking at the content; otherwise the content
+	// decides, because a change that leaves UpdatedAt unchanged would
+	// otherwise be skipped silently.
+	if force {
+		// Force sync: push local to remote
+		if dryRun {
+			fmt.Printf("would push object %s to remote server (force)\n", id)
+			return nil
+		}
+		return pushObject(ctx, b, remoteBackend, localObj)
+	}
+	same, err := sameContent(ctx, b, remoteBackend, localObj, remoteObj)
+	if err != nil {
+		return fmt.Errorf("sync: compare content: %w", err)
+	}
+	if !same {
+		if dryRun {
+			fmt.Printf("would push object %s to remote server (content differs)\n", id)
+			return nil
+		}
+		return pushObject(ctx, b, remoteBackend, localObj)
+	}
+	fmt.Printf("object %s is already synchronized\n", id)
+	return nil
 }
 
 // retryTransfer runs one transfer decision, repeating it with bounded

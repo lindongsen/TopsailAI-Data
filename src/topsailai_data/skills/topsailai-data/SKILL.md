@@ -1644,8 +1644,9 @@ This command always uses the local store; -t/--target has no effect.
 
 `push -h` and `sync -h` follow the same shape. `push` states that it fails
 when the remote copy is newer, `pull` states the mirror-image refusal, and
-`sync` states that the newer side always wins and `--force` applies only when
-both timestamps are equal.
+`sync` states that the newer side always wins, that an equal timestamp is
+decided by comparing content, and that `--force` pushes even when the content
+matches.
 
 `TOPSAILAI_DATA_SERVER_USER_ID` is **required** when the server runs in
 multi-space mode. The CLI sends it as the `X-External-User-Id` header, and the
@@ -1663,7 +1664,9 @@ regardless of `-t/--target`; they reach the peer through
 
 `push <id>` uploads a local object to the remote server. `pull <id>`
 downloads one. `sync <id>` compares `UpdatedAt` on both sides and pushes or
-pulls whichever side is newer.
+pulls whichever side is newer; when both timestamps are exactly equal it
+compares the description, the tag set, and the payload, and pushes the local
+copy when they differ.
 
 ```
 bin/topsailai-data push my-note
@@ -1686,14 +1689,14 @@ side.
 | `pull` | **Fails** with `local is newer than remote for object <id>; use --force to override` | Pulls anyway, overwriting the newer local copy |
 | `sync` | The newer side always wins, regardless of `--force` | Applies only when both timestamps are exactly equal, where it pushes local to remote |
 
-When both timestamps are exactly equal, all three commands skip the transfer
-and exit `0`, but they print different lines:
+When both timestamps are exactly equal, `push` and `pull` skip the transfer and
+exit `0`, while `sync` compares content first:
 
 | Command | Equal timestamps, no `--force` | Equal timestamps, `--force` |
 |---------|--------------------------------|-----------------------------|
 | `push` | `object <id> is up to date on remote server`, nothing written | Pushes |
 | `pull` | `object <id> is up to date locally`, nothing written | Pulls |
-| `sync` | `object <id> is already synchronized`, nothing written | Pushes local to remote |
+| `sync` | Content differs: pushes local to remote. Content matches: `object <id> is already synchronized`, nothing written | Pushes local to remote |
 
 A skipped transfer is not an error, so a script that checks only the exit code
 cannot tell a real transfer from a skipped one; compare the printed line or the

@@ -595,6 +595,9 @@ func (b *HTTPBackend) UpdateActualFile(ctx context.Context, id models.ObjectID, 
 
 func (b *HTTPBackend) ReadActualArchive(ctx context.Context, id models.ObjectID) (io.ReadCloser, error) {
 	path := fmt.Sprintf("/api/v1/objects/%s/archive", id)
+	if manager.ReadTrackingDisabled(ctx) {
+		path += "?track_read=false"
+	}
 	resp, err := b.doRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err

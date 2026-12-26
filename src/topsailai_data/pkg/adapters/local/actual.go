@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	writeTempPrefix = ".topsailai-data-write-"
+	writeTempPrefix = adapters.WriteTempPrefix
 	writeTempMaxAge = 24 * time.Hour
 )
 
@@ -1221,7 +1221,7 @@ func (a *actualDataAdapter) Close() error {
 
 // isMetadataMarker identifies only reserved internal replacement files.
 func isMetadataMarker(name string) bool {
-	return strings.HasPrefix(name, writeTempPrefix)
+	return adapters.IsMetadataMarker(name)
 }
 
 // validateActualFilename checks that filename is a safe relative path inside

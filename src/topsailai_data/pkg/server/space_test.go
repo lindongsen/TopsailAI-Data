@@ -183,3 +183,56 @@ func TestServer_QuietReadSkipsReadStatistic(t *testing.T) {
 		t.Fatalf("default read did not record a read: %d -> %d", before.ReadCount, counted.ReadCount)
 	}
 }
+
+// TestServer_ArchiveReadTrackingSuppression verifies the archive endpoint
+// honours track_read=false, which the CLI's sync content comparison relies on
+// so comparing two copies does not record a read statistic.
+func TestServer_ArchiveReadTrackingSuppression(t *testing.T) {
+	srv, ts := spaceTestServer(t)
+	defer ts.Close()
+
+	aliceBackend, err := srv.resolver.Resolve("alice")
+	if err != nil {
+		t.Fatalf("resolve alice: %v", err)
+	}
+	if _, err := aliceBackend.CreateObject(context.Background(), "demo", manager.CreateObjectOptions{
+		Data: spaceObjectData("demo", "secret"),
+	}); err != nil {
+		t.Fatalf("create demo: %v", err)
+	}
+	before, err := aliceBackend.GetObjectStat(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("stat before: %v", err)
+	}
+
+	get := func(url string) {
+		t.Helper()
+		resp, err := http.DefaultClient.Do(spaceReq(http.MethodGet, url, "alice"))
+		if err != nil {
+			t.Fatalf("get %s: %v", url, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("get %s: status %d", url, resp.StatusCode)
+		}
+	}
+	get(ts.URL + "/api/v1/objects/demo/archive?track_read=false")
+
+	after, err := aliceBackend.GetObjectStat(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("stat after: %v", err)
+	}
+	if after.ReadCount != before.ReadCount {
+		t.Fatalf("suppressed archive read changed read_count: %d -> %d", before.ReadCount, after.ReadCount)
+	}
+
+	// The default form must keep the historical counting behaviour.
+	get(ts.URL + "/api/v1/objects/demo/archive")
+	counted, err := aliceBackend.GetObjectStat(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("stat counted: %v", err)
+	}
+	if counted.ReadCount <= before.ReadCount {
+		t.Fatalf("default archive read did not record a read: %d -> %d", before.ReadCount, counted.ReadCount)
+	}
+}

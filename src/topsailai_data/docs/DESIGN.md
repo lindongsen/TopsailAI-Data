@@ -1200,12 +1200,18 @@ neither direction can silently discard the newer side. Both messages name
 and `--force` applies only to the exactly-equal case, where it pushes local to
 remote.
 
-**Equal timestamps.** All three commands skip the transfer and exit zero, but
-each prints its own line: `push` prints `object <id> is up to date on remote
-server`, `pull` prints `object <id> is up to date locally`, and `sync` prints
-`object <id> is already synchronized`. `--force` turns each of those no-ops
-into a transfer, and for `sync` the equal case is the only situation where
-`--force` has any effect.
+**Equal timestamps.** `push` and `pull` skip the transfer and exit zero, printing
+`object <id> is up to date on remote server` and `object <id> is up to date
+locally` respectively; `--force` turns each of those no-ops into a transfer.
+`sync` does not trust the timestamp alone, because a content change can leave
+`UpdatedAt` unchanged: when both timestamps are exactly equal it compares the
+description, the tag set, and a canonical digest of the payload archive (sorted
+entry names with per-file SHA-256, ignoring tar header metadata and the
+adapter's reserved metadata markers). A difference pushes the local copy to the
+server; only when the content also matches does it print `object <id> is already
+synchronized` and change nothing. `--force` pushes in that case too. The
+comparison reads the archive without read tracking, so it does not change
+`read_count`.
 
 **Idempotence.** Because the destination receives the source `UpdatedAt`, an
 immediate second `push`, `pull`, or `sync` on an unchanged object reports the
