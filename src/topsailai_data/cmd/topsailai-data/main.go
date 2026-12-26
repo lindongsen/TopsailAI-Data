@@ -68,7 +68,8 @@ var localOnlyCommands = map[string]bool{
 // forceSuccessfulAudit reports whether a successful store command should check
 // for pending local changes even when it did not call a mutating backend method.
 // This makes ordinary CLI use a periodic audit opportunity. Dry runs never
-// create audit commits.
+// create audit commits. The check only runs when the automatic audit switch is
+// on, because the flush function is installed only then.
 func forceSuccessfulAudit(args []string) bool {
 	if len(args) == 0 {
 		return false
@@ -202,11 +203,13 @@ func run(args []string, deps dependencies) int {
 	defer func() {
 		_ = mgr.Close()
 	}()
-
 	ctx := context.Background()
 	local := deps.newBackend(mgr)
 	var flushAudit func(context.Context, bool)
-	if deps.ensureGit != nil && (target == targetLocal || (len(args) > 0 && localOnlyCommands[args[0]])) {
+	// Automatic Git audit commits are opt-in. When the switch is off the store
+	// is never initialized as a repository and no audit wrapper is installed,
+	// so a command cannot create a commit or a .gitignore on its own.
+	if cfg.GitAuditAutoCommit && deps.ensureGit != nil && (target == targetLocal || (len(args) > 0 && localOnlyCommands[args[0]])) {
 		repository, gitErr := deps.ensureGit(ctx, mgr.Root(), false)
 		if gitErr != nil {
 			fmt.Fprintf(os.Stderr, "error: initialize store Git audit: %v\n", gitErr)

@@ -25,6 +25,7 @@ type scenarioContext struct {
 	lastStatus        int
 	serverToken       string
 	concurrentResults []cliOutcome
+	extraEnv          []string
 }
 
 type commandResult struct {
@@ -91,6 +92,7 @@ func runCLI(ctx context.Context, state *scenarioContext, args []string, input io
 		"TOPSAILAI_DATA_TRACK_STAT=1",
 		"TOPSAILAI_DATA_CEASED_RETENTION_DAYS=30",
 	)
+	env = append(env, state.extraEnv...)
 	cmd := exec.Command(suiteBinary, args...)
 	cmd.Env = env
 	cmd.Stdin = input

@@ -89,6 +89,7 @@ to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
 | `TOPSAILAI_DATA_CEASED_RETENTION_DAYS` | `30` | Days a `ceased` object is retained before default `gc` removes it. Must be a non-negative integer. |
 | `TOPSAILAI_DATA_TRACK_STAT` | `true` | When false, successful operations stop updating the object usage counters. |
 | `TOPSAILAI_DATA_STAT_FLUSH` | `sync` | Accepted values are `sync` and `async`. The value is validated, but the current implementation always writes statistics synchronously, so `async` behaves like `sync`. |
+| `TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT` | `false` | When true, a successful mutation creates a store-scoped local Git audit commit and the store initializes or reuses a repository. When false (the default) no repository, `.gitignore`, permission repair, or audit wrapper is installed. |
 | `TOPSAILAI_DATA_LOG_LEVEL` | `INFO` | Accepted and upper-cased, but the current implementation does not apply it to the logger, so the level has no effect on output. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | `30000` | Byte limit applied when reading a file whose extension is not whitelisted. Must be a positive integer. |
 | `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` | `65536` | Maximum serialized size of `search-content` output. A larger result is truncated with complete shown and total line counts. Must be at least 1024 bytes. |

@@ -10,13 +10,19 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
-const ignoreBlock = `# topsailai-data managed audit exclusions
+// ignoreMarker identifies the managed exclusion block inside a store
+// .gitignore. The block is replaced in place when it differs, so an existing
+// store receives new rules instead of keeping the block it was created with.
+const ignoreMarker = "# topsailai-data managed audit exclusions"
+
+const ignoreBlock = ignoreMarker + `
 /.topsailai-data-namespace.lock
 /meta/**/lock
 /meta/**/stat.lock
@@ -24,7 +30,15 @@ const ignoreBlock = `# topsailai-data managed audit exclusions
 /.env
 /.env.*
 /object/**/.topsailai-data-write-*
+/**/.metadata-*.tmp
+/**/.tags-*.tmp
+/**/.stat-*.tmp
+/**/.layout-marker-*.tmp
+/**/.topsailai-*
 `
+
+// zeroSHA is the all-zero object name Git uses to mean "no object".
+const zeroSHA = "0000000000000000000000000000000000000000"
 
 var repositoryLocks sync.Map
 
@@ -78,10 +92,35 @@ func Ensure(ctx context.Context, root string, own bool) (*Repository, error) {
 	return &Repository{Root: resolved, TopLevel: topLevel}, nil
 }
 
-// Snapshot records pending changes below the store root. It never pushes and
-// never includes paths outside Root, even when TopLevel is a containing repo.
-// Explicit exclusions also protect paths that an existing repository tracked
-// before the managed .gitignore rules were installed.
+// snapshotPathspec returns the store-scoped pathspec used for both the staged
+// change check and staging. The leading "." keeps every path below the store
+// root, and the exclusions protect runtime paths that an existing repository
+// may have tracked before the managed .gitignore rules were installed.
+func snapshotPathspec() []string {
+	return []string{
+		".",
+		":(exclude,glob)**/.metadata-*.tmp",
+		":(exclude,glob)**/.tags-*.tmp",
+		":(exclude,glob)**/.stat-*.tmp",
+		":(exclude,glob)**/.layout-marker-*.tmp",
+		":(exclude,glob)**/.topsailai-*",
+		":(exclude,glob)meta/**/lock",
+		":(exclude,glob)meta/**/stat.lock",
+		":(exclude,glob)meta/**/stat.json",
+		":(exclude,glob).en[v]",
+		":(exclude,glob).env.*",
+	}
+}
+
+// Snapshot records pending changes below the store root in one audit commit.
+// It never pushes and never includes paths outside Root, even when TopLevel is
+// a containing repository.
+//
+// Both the staged-change check and the commit are store-scoped: staged work
+// outside the store belongs to another owner, so it neither blocks the audit
+// nor enters the audit commit. The commit is built in a private index and
+// published with a compare-and-swap on HEAD, so another process staging a
+// store path during the window cannot be swept into the commit.
 func (r *Repository) Snapshot(ctx context.Context) error {
 	if r == nil {
 		return nil
@@ -91,34 +130,42 @@ func (r *Repository) Snapshot(ctx context.Context) error {
 	lock.Lock()
 	defer lock.Unlock()
 
-	pathspec := []string{".", ":(exclude,glob).topsailai-data-namespace.loc[k]", ":(exclude,glob)meta/**/lock", ":(exclude,glob)meta/**/stat.lock", ":(exclude,glob)meta/**/stat.json", ":(exclude,glob).en[v]", ":(exclude,glob).env.*", ":(exclude,glob)object/**/.topsailai-data-write-*"}
-	out, err := runGit(ctx, r.Root, "diff", "--cached", "--quiet")
+	pathspec := snapshotPathspec()
+	if err := r.refuseStagedStoreChanges(ctx, pathspec); err != nil {
+		return err
+	}
+	oldCommit, unborn, err := r.headCommit(ctx)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return fmt.Errorf("repository has staged changes; refusing to mix them into the store audit commit")
+		return err
+	}
+	prefix, err := r.showPrefix(ctx)
+	if err != nil {
+		return err
+	}
+	indexPath, tree, err := r.buildSnapshotTree(ctx, pathspec, unborn, prefix)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(filepath.Dir(indexPath))
+
+	oldTree := ""
+	if !unborn {
+		oldTree, err = r.treeOf(ctx, oldCommit)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("inspect staged repository changes: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	addArgs := append([]string{"add", "-A", "--"}, pathspec...)
-	if _, err := runGit(ctx, r.Root, addArgs...); err != nil {
-		return fmt.Errorf("stage store audit snapshot: %w", err)
-	}
-	cachedDiffArgs := append([]string{"diff", "--cached", "--quiet", "--"}, pathspec...)
-	out, err = runGit(ctx, r.Root, cachedDiffArgs...)
-	if err == nil {
+	if tree == oldTree {
 		return nil
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		return fmt.Errorf("inspect store audit snapshot: %w: %s", err, strings.TrimSpace(string(out)))
+	newCommit, err := r.commitTree(ctx, tree, oldCommit, unborn)
+	if err != nil {
+		return err
 	}
-	message := "topsailai-data: snapshot " + time.Now().Format("20060102150405")
-	commitArgs := []string{"-c", "user.name=topsailai-data", "-c", "user.email=topsailai-data@localhost", "commit", "--quiet", "-m", message}
-	if _, err := runGit(ctx, r.Root, commitArgs...); err != nil {
-		return fmt.Errorf("commit store audit snapshot: %w", err)
+	if err := r.publishCommit(ctx, newCommit, oldCommit, unborn); err != nil {
+		return err
 	}
-	return nil
+	return r.syncSharedIndex(ctx, pathspec, oldTree, tree, prefix)
 }
 
 // SnapshotBestEffort logs a Git audit failure without changing the outcome of
@@ -127,6 +174,276 @@ func (r *Repository) SnapshotBestEffort(ctx context.Context) {
 	if err := r.Snapshot(ctx); err != nil {
 		slog.Warn("store Git audit snapshot failed", "error", err)
 	}
+}
+
+// refuseStagedStoreChanges rejects a snapshot only when the store itself has
+// staged changes. Staged paths outside the store are another owner's work.
+func (r *Repository) refuseStagedStoreChanges(ctx context.Context, pathspec []string) error {
+	args := append([]string{"diff", "--cached", "--quiet", "--"}, pathspec...)
+	out, err := runGit(ctx, r.Root, args...)
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return fmt.Errorf("store has staged changes; refusing to mix them into the store audit commit")
+	}
+	return fmt.Errorf("inspect staged store changes: %w: %s", err, strings.TrimSpace(string(out)))
+}
+
+// headCommit returns the current HEAD commit, or unborn=true when the
+// repository has no commit yet.
+func (r *Repository) headCommit(ctx context.Context) (string, bool, error) {
+	out, err := runGit(ctx, r.Root, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return "", true, nil
+		}
+		return "", false, fmt.Errorf("resolve store audit HEAD: %w", err)
+	}
+	return strings.TrimSpace(string(out)), false, nil
+}
+
+// showPrefix returns the store path relative to the repository root, with a
+// trailing slash, or an empty string when the store is the repository root.
+// Git index commands interpret paths relative to the repository root, so the
+// prefix is required whenever the store sits below TopLevel.
+func (r *Repository) showPrefix(ctx context.Context) (string, error) {
+	out, err := runGit(ctx, r.Root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", fmt.Errorf("resolve store path inside repository: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// treeOf returns the tree object of a commit.
+func (r *Repository) treeOf(ctx context.Context, commit string) (string, error) {
+	out, err := runGit(ctx, r.Root, "rev-parse", commit+"^{tree}")
+	if err != nil {
+		return "", fmt.Errorf("resolve store audit tree: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// buildSnapshotTree stages the store into a private index and returns that
+// index path together with the tree it describes. The shared index is never
+// used, so another process staging a store path cannot change the result.
+func (r *Repository) buildSnapshotTree(ctx context.Context, pathspec []string, unborn bool, prefix string) (string, string, error) {
+	dir, err := os.MkdirTemp("", "topsailai-data-audit-")
+	if err != nil {
+		return "", "", fmt.Errorf("create audit index directory: %w", err)
+	}
+	indexPath := filepath.Join(dir, "index")
+	env := []string{"GIT_INDEX_FILE=" + indexPath}
+
+	readArgs := []string{"read-tree", "HEAD"}
+	if unborn {
+		readArgs = []string{"read-tree", "--empty"}
+	}
+	if _, err := runGitEnv(ctx, r.Root, env, readArgs...); err != nil {
+		os.RemoveAll(dir)
+		return "", "", fmt.Errorf("seed audit index: %w", err)
+	}
+	addArgs := append([]string{"add", "-A", "--"}, pathspec...)
+	if _, err := runGitEnv(ctx, r.Root, env, addArgs...); err != nil {
+		os.RemoveAll(dir)
+		return "", "", fmt.Errorf("stage store audit snapshot: %w", err)
+	}
+	if err := r.dropPayloadLocks(ctx, env, prefix); err != nil {
+		os.RemoveAll(dir)
+		return "", "", err
+	}
+	out, err := runGitEnv(ctx, r.Root, env, "write-tree")
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", "", fmt.Errorf("write store audit tree: %w", err)
+	}
+	return indexPath, strings.TrimSpace(string(out)), nil
+}
+
+// dropPayloadLocks removes runtime payload lock files from the audit index.
+// Their shape is <object>/<name>/<name>.lock, which .gitignore cannot express,
+// and a blanket *.lock rule would hide legitimate payload files.
+func (r *Repository) dropPayloadLocks(ctx context.Context, env []string, prefix string) error {
+	out, err := runGitEnv(ctx, r.Root, env, "ls-files", "-s", "-z")
+	if err != nil {
+		return fmt.Errorf("list staged store paths: %w", err)
+	}
+	var lines []string
+	for p := range parseLsFiles(out) {
+		if isPayloadLockPath(p) {
+			lines = append(lines, "0 "+zeroSHA+"\t"+prefix+p)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return r.applyIndexInfo(ctx, env, lines)
+}
+
+// commitTree creates the audit commit object for a tree without moving HEAD.
+func (r *Repository) commitTree(ctx context.Context, tree, parent string, unborn bool) (string, error) {
+	message := "topsailai-data: snapshot " + time.Now().Format("20060102150405")
+	args := []string{"-c", "user.name=topsailai-data", "-c", "user.email=topsailai-data@localhost", "commit-tree", tree}
+	if !unborn {
+		args = append(args, "-p", parent)
+	}
+	args = append(args, "-m", message)
+	out, err := runGit(ctx, r.Root, args...)
+	if err != nil {
+		return "", fmt.Errorf("commit store audit snapshot: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// publishCommit moves HEAD to the new commit only when it still points at the
+// commit the snapshot started from, so a concurrent commit is never discarded.
+func (r *Repository) publishCommit(ctx context.Context, newCommit, oldCommit string, unborn bool) error {
+	expected := oldCommit
+	if unborn {
+		expected = zeroSHA
+	}
+	if _, err := runGit(ctx, r.Root, "update-ref", "HEAD", newCommit, expected); err != nil {
+		return fmt.Errorf("publish store audit snapshot: %w", err)
+	}
+	return nil
+}
+
+// syncSharedIndex brings the shared index up to date for the paths this
+// snapshot committed. A path another process staged after the snapshot began
+// keeps its staged entry, so the audit never discards someone else's work.
+func (r *Repository) syncSharedIndex(ctx context.Context, pathspec []string, oldTree, newTree, prefix string) error {
+	sharedOut, err := runGit(ctx, r.Root, append([]string{"ls-files", "-s", "-z", "--"}, pathspec...)...)
+	if err != nil {
+		return fmt.Errorf("read shared index: %w", err)
+	}
+	shared := parseLsFiles(sharedOut)
+
+	oldEntries := map[string]indexEntry{}
+	if oldTree != "" {
+		out, err := runGit(ctx, r.Root, "ls-tree", "-r", "-z", oldTree, "--", ".")
+		if err != nil {
+			return fmt.Errorf("read previous audit tree: %w", err)
+		}
+		oldEntries = parseLsTree(out)
+	}
+	newOut, err := runGit(ctx, r.Root, "ls-tree", "-r", "-z", newTree, "--", ".")
+	if err != nil {
+		return fmt.Errorf("read new audit tree: %w", err)
+	}
+	newEntries := parseLsTree(newOut)
+
+	var lines []string
+	for _, p := range unionPaths(oldEntries, newEntries) {
+		if shared[p].key() != oldEntries[p].key() {
+			continue
+		}
+		if entry, ok := newEntries[p]; ok {
+			lines = append(lines, entry.key()+" 0\t"+prefix+p)
+		} else {
+			lines = append(lines, "0 "+zeroSHA+"\t"+prefix+p)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return r.applyIndexInfo(ctx, nil, lines)
+}
+
+// applyIndexInfo feeds index entries to `git update-index --index-info`.
+func (r *Repository) applyIndexInfo(ctx context.Context, env []string, lines []string) error {
+	cmd := exec.CommandContext(ctx, "git", "-C", r.Root, "update-index", "--index-info")
+	cmd.Dir = r.Root
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("update audit index: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// indexEntry is one index or tree entry reduced to the fields the audit needs.
+type indexEntry struct {
+	mode string
+	sha  string
+}
+
+// key renders the entry as the "mode sha" pair used to compare index state.
+func (e indexEntry) key() string {
+	if e.mode == "" && e.sha == "" {
+		return ""
+	}
+	return e.mode + " " + e.sha
+}
+
+// parseLsFiles parses `git ls-files -s -z` output.
+func parseLsFiles(out []byte) map[string]indexEntry {
+	entries := make(map[string]indexEntry)
+	for _, record := range bytes.Split(out, []byte{0}) {
+		if len(record) == 0 {
+			continue
+		}
+		meta, p, ok := strings.Cut(string(record), "\t")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) < 2 {
+			continue
+		}
+		entries[p] = indexEntry{mode: fields[0], sha: fields[1]}
+	}
+	return entries
+}
+
+// parseLsTree parses `git ls-tree -r -z` output.
+func parseLsTree(out []byte) map[string]indexEntry {
+	entries := make(map[string]indexEntry)
+	for _, record := range bytes.Split(out, []byte{0}) {
+		if len(record) == 0 {
+			continue
+		}
+		meta, p, ok := strings.Cut(string(record), "\t")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) < 3 {
+			continue
+		}
+		entries[p] = indexEntry{mode: fields[0], sha: fields[2]}
+	}
+	return entries
+}
+
+// unionPaths returns every path present in either map.
+func unionPaths(a, b map[string]indexEntry) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for p := range a {
+		seen[p] = true
+		out = append(out, p)
+	}
+	for p := range b {
+		if !seen[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// isPayloadLockPath reports whether a store-relative path is a runtime payload
+// lock file: <object>/<name>/<name>.lock.
+func isPayloadLockPath(p string) bool {
+	if !strings.HasPrefix(p, "object/") {
+		return false
+	}
+	return path.Base(p) == path.Base(path.Dir(p))+".lock"
 }
 
 // RepairMetadataPermissions restores owner-only access after a Git checkout,
@@ -181,31 +498,72 @@ func repositoryTopLevel(ctx context.Context, root string) (string, error) {
 	return filepath.Clean(topLevel), nil
 }
 
+// installIgnoreRules writes the managed exclusion block into the store
+// .gitignore, replacing an existing block in place when it differs so an
+// existing store receives new rules.
 func installIgnoreRules(root string) error {
 	path := filepath.Join(root, ".gitignore")
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read store .gitignore: %w", err)
 	}
-	if bytes.Contains(data, []byte("# topsailai-data managed audit exclusions")) {
+	updated := replaceIgnoreBlock(string(data))
+	if updated == string(data) {
 		return nil
 	}
-	if len(data) > 0 && data[len(data)-1] != '\n' {
-		data = append(data, '\n')
-	}
-	data = append(data, []byte(ignoreBlock)...)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
 		return fmt.Errorf("write store .gitignore: %w", err)
 	}
 	return nil
 }
 
+// replaceIgnoreBlock returns content with the managed exclusion block replaced
+// in place, or appended when the block is absent. The block runs from the
+// marker line through the following non-empty lines, so rules a user added
+// after a blank line are preserved.
+func replaceIgnoreBlock(content string) string {
+	block := strings.Split(strings.TrimRight(ignoreBlock, "\n"), "\n")
+	trimmed := strings.TrimRight(content, "\n")
+	var lines []string
+	if trimmed != "" {
+		lines = strings.Split(trimmed, "\n")
+	}
+	start := -1
+	for i, line := range lines {
+		if line == ignoreMarker {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		merged := append(append([]string{}, lines...), block...)
+		return strings.Join(merged, "\n") + "\n"
+	}
+	end := start
+	for end < len(lines) && lines[end] != "" {
+		end++
+	}
+	merged := append([]string{}, lines[:start]...)
+	merged = append(merged, block...)
+	merged = append(merged, lines[end:]...)
+	return strings.Join(merged, "\n") + "\n"
+}
+
 // runGit applies both location safeguards required by the store contract: the
 // child process cwd and Git's own -C target independently name the store root.
 func runGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	return runGitEnv(ctx, root, nil, args...)
+}
+
+// runGitEnv runs Git with extra environment entries, used to point Git at a
+// private index file instead of the shared one.
+func runGitEnv(ctx context.Context, root string, env []string, args ...string) ([]byte, error) {
 	gitArgs := append([]string{"-C", root}, args...)
 	cmd := exec.CommandContext(ctx, "git", gitArgs...)
 	cmd.Dir = root
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

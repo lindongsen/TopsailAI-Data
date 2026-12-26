@@ -21,7 +21,12 @@ import (
 func registerLayoutStatSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the store layout is initialized$`, storeLayoutInitialized)
 	ctx.Step(`^the scenario root is an existing Git repository$`, scenarioRootIsGitRepository)
+	ctx.Step(`^the store Git audit auto-commit switch is enabled$`, storeGitAuditAutoCommitEnabled)
 	ctx.Step(`^the store Git audit reuses the containing repository with safe exclusions$`, storeGitAuditReusesContainingRepository)
+	ctx.Step(`^the store has no Git repository and no audit commit$`, storeHasNoGitRepository)
+	ctx.Step(`^a staged file "([^"]+)" outside the store$`, stagedFileOutsideStore)
+	ctx.Step(`^the store audit commit contains only store paths$`, storeAuditCommitContainsOnlyStorePaths)
+	ctx.Step(`^the staged file "([^"]+)" outside the store is still staged$`, stagedFileOutsideStoreStillStaged)
 	ctx.Step(`^a store root containing an unrelated file "([^"]+)"$`, storeRootWithUnrelatedFile)
 	ctx.Step(`^object "([^"]+)" metadata is stored under a hashed directory with a separate tags file$`, metadataHashedWithSeparateTags)
 	ctx.Step(`^the data reference of object "([^"]+)" is relative to the object tree$`, dataRefIsRelative)
@@ -90,6 +95,18 @@ func scenarioRootIsGitRepository(ctx context.Context) error {
 	return nil
 }
 
+// storeGitAuditAutoCommitEnabled opts the scenario into automatic audit
+// commits. The switch is off by default, so a scenario that expects a
+// repository must enable it explicitly.
+func storeGitAuditAutoCommitEnabled(ctx context.Context) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	state.extraEnv = append(state.extraEnv, "TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT=1")
+	return nil
+}
+
 // storeGitAuditReusesContainingRepository verifies a store below the scenario
 // repository does not create a nested repository and receives safe exclusions.
 func storeGitAuditReusesContainingRepository(ctx context.Context) error {
@@ -118,7 +135,18 @@ func storeGitAuditReusesContainingRepository(ctx context.Context) error {
 		return fmt.Errorf("read store Git exclusions: %w", err)
 	}
 	text := string(data)
-	for _, rule := range []string{"/meta/**/lock", "/meta/**/stat.lock", "/meta/**/stat.json", "/.env", "/.env.*", "/object/**/.topsailai-data-write-*"} {
+	for _, rule := range []string{
+		"/meta/**/lock",
+		"/meta/**/stat.lock",
+		"/meta/**/stat.json",
+		"/.env",
+		"/.env.*",
+		"/object/**/.topsailai-data-write-*",
+		"/**/.metadata-*.tmp",
+		"/**/.tags-*.tmp",
+		"/**/.stat-*.tmp",
+		"/**/.layout-marker-*.tmp",
+	} {
 		if !strings.Contains(text, rule) {
 			return fmt.Errorf("store Git exclusions missing %q", rule)
 		}
@@ -129,6 +157,97 @@ func storeGitAuditReusesContainingRepository(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// storeHasNoGitRepository verifies the default: with the switch off a store
+// keeps no repository, no managed exclusions, and no audit commit.
+func storeHasNoGitRepository(ctx context.Context) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(state.dataRoot, ".git")); !os.IsNotExist(err) {
+		return fmt.Errorf("store created a Git repository with auto-commit off: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(state.dataRoot, ".gitignore")); !os.IsNotExist(err) {
+		return fmt.Errorf("store installed .gitignore with auto-commit off: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", state.root, "rev-parse", "--verify", "--quiet", "HEAD")
+	cmd.Dir = state.root
+	if out, err := cmd.CombinedOutput(); err == nil {
+		return fmt.Errorf("scenario repository has an audit commit with auto-commit off: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// stagedFileOutsideStore stages a file that belongs to another owner, so the
+// store-scoped audit must neither refuse nor commit it.
+func stagedFileOutsideStore(ctx context.Context, name string) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(state.root, name), []byte("outside\n"), 0o644); err != nil {
+		return fmt.Errorf("write staged file %q: %w", name, err)
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", state.root, "add", "--", name)
+	cmd.Dir = state.root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("stage file %q: %w: %s", name, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// storeAuditCommitContainsOnlyStorePaths verifies the audit commit carries the
+// store snapshot and nothing staged outside the store.
+func storeAuditCommitContainsOnlyStorePaths(ctx context.Context) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", state.root, "show", "--name-only", "--pretty=format:", "HEAD")
+	cmd.Dir = state.root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("inspect audit commit: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	prefix := "data/"
+	storePaths := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, prefix) {
+			return fmt.Errorf("audit commit contains path outside the store: %q", line)
+		}
+		storePaths++
+	}
+	if storePaths == 0 {
+		return fmt.Errorf("audit commit contains no store path")
+	}
+	return nil
+}
+
+// stagedFileOutsideStoreStillStaged verifies the audit never discards another
+// owner's staged work.
+func stagedFileOutsideStoreStillStaged(ctx context.Context, name string) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", state.root, "diff", "--cached", "--name-only")
+	cmd.Dir = state.root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("inspect staged paths: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == name {
+			return nil
+		}
+	}
+	return fmt.Errorf("staged file %q is no longer staged: %s", name, strings.TrimSpace(string(out)))
 }
 
 // storeRootWithUnrelatedFile makes the store root non-empty before initialization.

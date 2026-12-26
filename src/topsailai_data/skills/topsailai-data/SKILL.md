@@ -1460,6 +1460,7 @@ source declares it, the built-in default is used as the third location.
 | `TOPSAILAI_DATA_CEASED_RETENTION_DAYS` | no | `30` | Retention window for ceased metadata. |
 | `TOPSAILAI_DATA_TRACK_STAT` | no | `true` | Set to `0` or `false` to stop updating usage statistics. |
 | `TOPSAILAI_DATA_STAT_FLUSH` | no | `sync` | Accepted values are `sync` and `async`. Validated, but statistics are always written synchronously. |
+| `TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT` | no | `false` | Set to `1` or `true` to enable store-scoped local Git audit commits. Off by default: no repository, `.gitignore`, or audit wrapper is installed. |
 | `TOPSAILAI_DATA_LOG_LEVEL` | no | `INFO` | Accepted and upper-cased, but not yet applied to the logger, so it has no effect on output. |
 | `TOPSAILAI_DATA_FILE_MAX_BYTES` | no | `30000` | Byte limit for reading a file whose extension is not whitelisted. |
 | `TOPSAILAI_DATA_SEARCH_CONTENT_MAX_BYTES` | no | `65536` | Maximum serialized `search-content` output size; must be at least 1024 bytes. |

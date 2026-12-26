@@ -61,6 +61,12 @@ type Config struct {
 	// StatFlush controls object-stat persistence and accepts sync or async.
 	StatFlush string
 
+	// GitAuditAutoCommit enables automatic local Git audit commits after
+	// successful mutations. It is off by default: an automatic commit is only
+	// safe when the store can guarantee the snapshot contains no half-written
+	// or foreign work, so operators opt in explicitly.
+	GitAuditAutoCommit bool
+
 	// FileMaxBytes is the message size limit applied when reading a file whose
 	// extension is not whitelisted.
 	FileMaxBytes int
@@ -132,6 +138,9 @@ func Load() (*Config, error) {
 	}
 	if v := os.Getenv(EnvPrefix + "STAT_FLUSH"); v != "" {
 		cfg.StatFlush = strings.ToLower(strings.TrimSpace(v))
+	}
+	if v := os.Getenv(EnvPrefix + "GIT_AUDIT_AUTO_COMMIT"); v != "" {
+		cfg.GitAuditAutoCommit = parseBool(v)
 	}
 	if v := os.Getenv(EnvPrefix + "FILE_MAX_BYTES"); v != "" {
 		limit, err := strconv.Atoi(strings.TrimSpace(v))

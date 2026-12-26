@@ -23,13 +23,48 @@ func TestEnsureInitializesFreshStoreAndInstallsRules(t *testing.T) {
 		t.Fatalf("fresh store .git missing: %v", err)
 	}
 	ignore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rule := range []string{"/.topsailai-data-namespace.lock", "/meta/**/lock", "/meta/**/stat.lock", "/meta/**/stat.json", "/.env", "/.env.*", "/object/**/.topsailai-data-write-*"} {
+	for _, rule := range []string{
+		"/.topsailai-data-namespace.lock",
+		"/meta/**/lock",
+		"/meta/**/stat.lock",
+		"/meta/**/stat.json",
+		"/.env",
+		"/.env.*",
+		"/object/**/.topsailai-data-write-*",
+		"/**/.metadata-*.tmp",
+		"/**/.tags-*.tmp",
+		"/**/.stat-*.tmp",
+		"/**/.layout-marker-*.tmp",
+		"/**/.topsailai-*",
+	} {
 		if !strings.Contains(string(ignore), rule) {
 			t.Errorf(".gitignore missing %q: %s", rule, ignore)
 		}
+	}
+}
+
+func TestEnsureUpgradesExistingIgnoreBlockInPlace(t *testing.T) {
+	root := newStoreRoot(t)
+	old := "# user rule\n*.bak\n\n# topsailai-data managed audit exclusions\n/.env\n\n# trailing user rule\nkeep.txt\n"
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Ensure(context.Background(), root, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "/**/.metadata-*.tmp") {
+		t.Fatalf("managed block was not upgraded: %s", text)
+	}
+	if !strings.Contains(text, "*.bak") || !strings.Contains(text, "keep.txt") {
+		t.Fatalf("user rules were lost: %s", text)
+	}
+	if strings.Count(text, ignoreMarker) != 1 {
+		t.Fatalf("managed block duplicated: %s", text)
 	}
 }
 
@@ -165,7 +200,7 @@ func TestSnapshotDoesNotCommitOutsideStoreOrAlreadyTrackedSecrets(t *testing.T) 
 		t.Fatalf("snapshot omitted store metadata: %s", show)
 	}
 }
-func TestSnapshotPreservesStagedChangesOutsideSharedStore(t *testing.T) {
+func TestSnapshotIgnoresStagedChangesOutsideStore(t *testing.T) {
 	parent := t.TempDir()
 	runTestGit(t, parent, "init", "--quiet")
 	runTestGit(t, parent, "config", "user.name", "test")
@@ -190,18 +225,22 @@ func TestSnapshotPreservesStagedChangesOutsideSharedStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Snapshot(context.Background()); err == nil || !strings.Contains(err.Error(), "repository has staged changes") {
-		t.Fatalf("snapshot error = %v, want shared repository staged changes refusal", err)
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatalf("snapshot error = %v, want success with staged work outside the store", err)
 	}
 	if got := runTestGit(t, parent, "diff", "--cached", "--name-only"); got != "outside\n" {
 		t.Fatalf("staged paths = %q, want only outside", got)
 	}
-	if auditHeadExistsForGitstore(t, parent) {
-		t.Fatal("snapshot committed pre-existing staged change outside store")
+	show := runTestGit(t, parent, "show", "--format=", "--name-only", "HEAD")
+	if strings.Contains(show, "outside") {
+		t.Fatalf("snapshot committed staged change outside store: %s", show)
+	}
+	if !strings.Contains(show, "store/object/note.md") {
+		t.Fatalf("snapshot omitted store change: %s", show)
 	}
 }
 
-func TestSnapshotPreservesExistingStagedStoreVersion(t *testing.T) {
+func TestSnapshotRefusesStagedStoreChanges(t *testing.T) {
 	parent := t.TempDir()
 	runTestGit(t, parent, "init", "--quiet")
 	runTestGit(t, parent, "config", "user.name", "test")
@@ -231,8 +270,8 @@ func TestSnapshotPreservesExistingStagedStoreVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Snapshot(context.Background()); err == nil || !strings.Contains(err.Error(), "staged changes") {
-		t.Fatalf("snapshot error = %v, want staged changes refusal", err)
+	if err := repo.Snapshot(context.Background()); err == nil || !strings.Contains(err.Error(), "store has staged changes") {
+		t.Fatalf("snapshot error = %v, want store staged changes refusal", err)
 	}
 	staged := runTestGit(t, parent, "show", ":store/object/note.md")
 	if staged != "staged\n" {
@@ -240,6 +279,157 @@ func TestSnapshotPreservesExistingStagedStoreVersion(t *testing.T) {
 	}
 	if got := runTestGit(t, parent, "log", "-1", "--format=%s"); got != "base\n" {
 		t.Fatalf("HEAD subject = %q, want base", got)
+	}
+}
+
+func TestSnapshotExcludesTempFilesAndPayloadLocks(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(root, "meta", "aa")
+	payload := filepath.Join(root, "object", "demo")
+	if err := os.MkdirAll(meta, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		filepath.Join(meta, ".metadata-123.tmp"):          "half written metadata",
+		filepath.Join(meta, ".tags-123.tmp"):              "half written tags",
+		filepath.Join(meta, ".stat-123.tmp"):              "half written stat",
+		filepath.Join(root, ".layout-marker-123.tmp"):     "half written marker",
+		filepath.Join(payload, ".topsailai-file-write-1"): "half written payload",
+		filepath.Join(payload, "demo.lock"):               "runtime payload lock",
+		filepath.Join(payload, "note.md"):                 "payload note",
+		filepath.Join(payload, "other.lock"):              "payload file named lock",
+	}
+	for path, content := range files {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tracked := strings.Fields(runTestGit(t, root, "ls-tree", "-r", "--name-only", "HEAD"))
+	got := make(map[string]bool, len(tracked))
+	for _, name := range tracked {
+		got[name] = true
+	}
+	for _, name := range []string{"object/demo/note.md", "object/demo/other.lock"} {
+		if !got[name] {
+			t.Errorf("tracked paths missing %q: %v", name, tracked)
+		}
+	}
+	for _, name := range []string{
+		"meta/aa/.metadata-123.tmp",
+		"meta/aa/.tags-123.tmp",
+		"meta/aa/.stat-123.tmp",
+		".layout-marker-123.tmp",
+		"object/demo/.topsailai-file-write-1",
+		"object/demo/demo.lock",
+	} {
+		if got[name] {
+			t.Errorf("runtime path %q was tracked", name)
+		}
+	}
+}
+
+func TestSnapshotDoesNotSweepConcurrentlyStagedStorePath(t *testing.T) {
+	parent := t.TempDir()
+	runTestGit(t, parent, "init", "--quiet")
+	runTestGit(t, parent, "config", "user.name", "test")
+	runTestGit(t, parent, "config", "user.email", "test@example.invalid")
+	root := filepath.Join(parent, "store")
+	if err := os.MkdirAll(filepath.Join(root, "object"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "meta"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(root, "object", "base.md")
+	if err := os.WriteFile(base, []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, parent, "add", "-A")
+	runTestGit(t, parent, "commit", "--quiet", "-m", "base")
+
+	// Another process stages a store path while the snapshot is about to run.
+	foreign := filepath.Join(root, "object", "foreign.md")
+	if err := os.WriteFile(foreign, []byte("foreign staged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, parent, "add", "store/object/foreign.md")
+	if err := os.WriteFile(base, []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err == nil {
+		t.Fatal("snapshot succeeded although the store had staged changes")
+	}
+	if got := runTestGit(t, parent, "show", ":store/object/foreign.md"); got != "foreign staged\n" {
+		t.Fatalf("foreign staged content = %q, want preserved", got)
+	}
+}
+
+func TestSnapshotCommitsUnbornRepository(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "object", "first.md"), []byte("first\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !auditHeadExistsForGitstore(t, root) {
+		t.Fatal("snapshot did not create the first audit commit")
+	}
+	show := runTestGit(t, root, "show", "--format=", "--name-only", "HEAD")
+	if !strings.Contains(show, "object/first.md") {
+		t.Fatalf("first audit commit omitted store path: %s", show)
+	}
+}
+
+func TestSnapshotLeavesSharedIndexCleanForCommittedPaths(t *testing.T) {
+	parent := t.TempDir()
+	runTestGit(t, parent, "init", "--quiet")
+	runTestGit(t, parent, "config", "user.name", "test")
+	runTestGit(t, parent, "config", "user.email", "test@example.invalid")
+	root := filepath.Join(parent, "store")
+	if err := os.MkdirAll(filepath.Join(root, "object"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "meta"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "object", "note.md")
+	if err := os.WriteFile(path, []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, parent, "add", "-A")
+	runTestGit(t, parent, "commit", "--quiet", "-m", "base")
+	if err := os.WriteFile(path, []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := runTestGit(t, parent, "status", "--porcelain", "--", "store"); got != "" {
+		t.Fatalf("store status after snapshot = %q, want clean", got)
 	}
 }
 

@@ -298,15 +298,22 @@ The following table maps each object status to the operations that may be perfor
 
 ## Local Git audit history
 
-After the local layout exists, `pkg/gitstore` resolves symlinks and asks Git for
-the containing repository. A client store reuses that repository and initializes
-one at the store root only when no containing repository exists. The server
-forces a separate repository at every `spaces/<user-id>` root.
+Automatic audit commits are opt-in. `TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT`
+defaults to `false`, and while it is off no repository is initialized, no
+`.gitignore` is installed, no permission repair runs, and no audit wrapper is
+installed, so a command cannot create a commit on its own. An operator turns the
+switch on when the store can guarantee a safe snapshot.
+
+With the switch on, `pkg/gitstore` resolves symlinks and asks Git for the
+containing repository. A client store reuses that repository and initializes one
+at the store root only when no containing repository exists. The server forces a
+separate repository at every `spaces/<user-id>` root.
 
 Every Git subprocess sets the store as its process working directory and also
-passes `git -C <store>`. Snapshot pathspecs remain store-scoped even when the
-repository root is above the store. The managed `.gitignore` excludes only
-runtime paths:
+passes `git -C <store>`. Both the staged-change check and the commit are
+store-scoped: staged work outside the store belongs to another owner, so it
+neither blocks the audit nor enters the audit commit. The managed `.gitignore`
+excludes only runtime paths:
 
 ```gitignore
 /.topsailai-data-namespace.lock
@@ -316,7 +323,27 @@ runtime paths:
 /.env
 /.env.*
 /object/**/.topsailai-data-write-*
+/**/.metadata-*.tmp
+/**/.tags-*.tmp
+/**/.stat-*.tmp
+/**/.layout-marker-*.tmp
+/**/.topsailai-*
 ```
+
+The managed block is replaced in place when it differs, so an existing store
+receives new rules instead of keeping the block it was created with. A payload
+lock file shaped `<object>/<name>/<name>.lock` cannot be expressed in
+`.gitignore` without hiding legitimate payload files, so the snapshot drops it
+from the audit index by shape.
+
+A snapshot refuses only when the store itself has staged changes, because mixing
+someone else's staged work into an audit commit would corrupt both. The commit
+is built in a private index (`GIT_INDEX_FILE`) seeded from `HEAD`, staged with
+`git add -A -- <store pathspec>`, written with `write-tree`, and created with
+`commit-tree`; it is published with `update-ref HEAD <new> <old>` as a
+compare-and-swap, so a concurrent commit is never discarded. The shared index is
+then synced for the committed paths only, so a path another process staged
+during the window keeps its staged entry.
 
 Successful mutations request a best-effort commit. Initialization errors stop
 opening the store, but a later commit failure is logged rather than changing the
@@ -331,7 +358,10 @@ This history is only for diff, audit, and rollback. It has no CAS, storage lock,
 or transaction spanning payload, description, and tags; it is not part of sync
 conflict prevention. `TOPSAILAI_DATA_TRACK_STAT=false` is recommended for stores
 whose operators also want to suppress statistic churn, while path exclusions
-remain the primary protection.
+remain the primary protection. The switch does not make append writes atomic,
+does not add a cross-process mutex, and does not stop audit commits from landing
+in a repository that has a remote; an operator who enables it accepts those
+limits.
 
 ## 8. CLI Commands
 

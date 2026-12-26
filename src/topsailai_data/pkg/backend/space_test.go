@@ -95,12 +95,30 @@ func TestSpaceFactory_ResolveCreatesRootedBackend(t *testing.T) {
 		t.Errorf("space root = %q, want %q", b.Root(), wantRoot)
 	}
 
-	// The space store directories and its private Git repository are created on
-	// first resolve, even when the server root is inside another repository.
-	for _, sub := range []string{"object", "meta", ".git"} {
+	// The space store directories are created on first resolve. Automatic Git
+	// audit is off by default, so no repository is created inside the space.
+	for _, sub := range []string{"object", "meta"} {
 		if _, err := os.Stat(filepath.Join(wantRoot, sub)); err != nil {
 			t.Errorf("expected %s directory to exist: %v", sub, err)
 		}
+	}
+	if _, err := os.Lstat(filepath.Join(wantRoot, ".git")); !os.IsNotExist(err) {
+		t.Errorf("space created a Git repository although auto-commit is off: %v", err)
+	}
+}
+
+func TestSpaceFactory_ResolveCreatesSpaceRepositoryWhenAutoCommitEnabled(t *testing.T) {
+	cfg := newSpaceTestConfig(t)
+	cfg.GitAuditAutoCommit = true
+	factory := NewSpaceFactory(cfg)
+	defer func() { _ = factory.Close() }()
+
+	if _, err := factory.Resolve("alice"); err != nil {
+		t.Fatalf("resolve alice: %v", err)
+	}
+	wantRoot := filepath.Join(cfg.Root, "spaces", "alice")
+	if info, err := os.Stat(filepath.Join(wantRoot, ".git")); err != nil || !info.IsDir() {
+		t.Fatalf("space Git repository missing with auto-commit enabled: %v", err)
 	}
 }
 

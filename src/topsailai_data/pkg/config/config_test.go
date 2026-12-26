@@ -20,6 +20,7 @@ func TestLoadDefaults(t *testing.T) {
 		EnvPrefix + "LOG_LEVEL",
 		EnvPrefix + "TRACK_STAT",
 		EnvPrefix + "STAT_FLUSH",
+		EnvPrefix + "GIT_AUDIT_AUTO_COMMIT",
 	} {
 		t.Setenv(key, "")
 	}
@@ -53,6 +54,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.StatFlush != DefaultStatFlush {
 		t.Fatalf("expected default stat flush %q, got %q", DefaultStatFlush, cfg.StatFlush)
 	}
+	if cfg.GitAuditAutoCommit {
+		t.Fatal("expected GitAuditAutoCommit to be false by default")
+	}
 
 	home, _ := os.UserHomeDir()
 	wantRoot := filepath.Join(home, ".topsailai", "data")
@@ -72,6 +76,7 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv(EnvPrefix+"LOG_LEVEL", "debug")
 	t.Setenv(EnvPrefix+"TRACK_STAT", "0")
 	t.Setenv(EnvPrefix+"STAT_FLUSH", "ASYNC")
+	t.Setenv(EnvPrefix+"GIT_AUDIT_AUTO_COMMIT", "true")
 	t.Setenv(EnvPrefix+"ADAPTER_BUCKET", "my-bucket")
 	t.Setenv(EnvPrefix+"ADAPTER_DSN", "postgres://localhost")
 
@@ -106,6 +111,9 @@ func TestLoadFromEnv(t *testing.T) {
 	}
 	if cfg.StatFlush != "async" {
 		t.Fatalf("expected stat flush async, got %q", cfg.StatFlush)
+	}
+	if !cfg.GitAuditAutoCommit {
+		t.Fatal("expected GitAuditAutoCommit to be true when set")
 	}
 	if cfg.AdapterConfig["bucket"] != "my-bucket" {
 		t.Fatalf("expected adapter bucket my-bucket, got %q", cfg.AdapterConfig["bucket"])

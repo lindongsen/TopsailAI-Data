@@ -13,6 +13,7 @@ import (
 
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/config"
+	"github.com/topsailai/topsailai_data/pkg/gitstore"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 )
 
@@ -173,6 +174,68 @@ func TestRunSuccess(t *testing.T) {
 	}
 }
 
+// TestRunSkipsGitAuditWhenAutoCommitIsOff verifies the default: a successful
+// command never initializes a repository or installs an audit wrapper.
+func TestRunSkipsGitAuditWhenAutoCommitIsOff(t *testing.T) {
+	root := t.TempDir()
+	calls := 0
+	deps := dependencies{
+		loadConfig: func() (*config.Config, error) {
+			return &config.Config{
+				Root:                root,
+				MetadataAdapter:     "local",
+				ActualDataAdapter:   "local",
+				CeasedRetentionDays: 30,
+			}, nil
+		},
+		newManager: manager.New,
+		newBackend: backend.NewLocalBackend,
+		ensureGit: func(context.Context, string, bool) (*gitstore.Repository, error) {
+			calls++
+			return nil, errors.New("must not be called")
+		},
+		runCLI: func(context.Context, backend.Backend, []string) error { return nil },
+	}
+
+	if got := run([]string{"list"}, deps); got != 0 {
+		t.Fatalf("expected exit code 0, got %d", got)
+	}
+	if calls != 0 {
+		t.Fatalf("ensureGit called %d times with auto-commit off, want 0", calls)
+	}
+}
+
+// TestRunEnablesGitAuditWhenAutoCommitIsOn verifies the opt-in path still
+// initializes the repository and flushes the audit after a successful command.
+func TestRunEnablesGitAuditWhenAutoCommitIsOn(t *testing.T) {
+	root := t.TempDir()
+	calls := 0
+	deps := dependencies{
+		loadConfig: func() (*config.Config, error) {
+			return &config.Config{
+				Root:                root,
+				MetadataAdapter:     "local",
+				ActualDataAdapter:   "local",
+				CeasedRetentionDays: 30,
+				GitAuditAutoCommit:  true,
+			}, nil
+		},
+		newManager: manager.New,
+		newBackend: backend.NewLocalBackend,
+		ensureGit: func(context.Context, string, bool) (*gitstore.Repository, error) {
+			calls++
+			return nil, nil
+		},
+		runCLI: func(context.Context, backend.Backend, []string) error { return nil },
+	}
+
+	if got := run([]string{"list"}, deps); got != 0 {
+		t.Fatalf("expected exit code 0, got %d", got)
+	}
+	if calls != 1 {
+		t.Fatalf("ensureGit called %d times with auto-commit on, want 1", calls)
+	}
+}
 func TestRunHelp(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("TOPSAILAI_DATA_ROOT", root)

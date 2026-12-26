@@ -97,13 +97,20 @@ func (f *SpaceFactory) Resolve(spaceID string) (Backend, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize space %q: %w", spaceID, err)
 	}
-	repository, err := gitstore.Ensure(context.Background(), mgr.Root(), true)
-	if err != nil {
-		_ = mgr.Close()
-		return nil, fmt.Errorf("initialize space %q Git audit: %w", spaceID, err)
+	// Automatic Git audit commits are opt-in. When the switch is off a space
+	// keeps no repository and no audit wrapper, so serving a request cannot
+	// create a commit or a .gitignore inside the space.
+	var spaceBackend Backend = NewLocalBackend(mgr)
+	if spaceCfg.GitAuditAutoCommit {
+		repository, gitErr := gitstore.Ensure(context.Background(), mgr.Root(), true)
+		if gitErr != nil {
+			_ = mgr.Close()
+			return nil, fmt.Errorf("initialize space %q Git audit: %w", spaceID, gitErr)
+		}
+		spaceBackend = NewAuditedBackend(spaceBackend, repository)
 	}
 
-	entry := &spaceEntry{backend: NewAuditedBackend(NewLocalBackend(mgr), repository), mgr: mgr}
+	entry := &spaceEntry{backend: spaceBackend, mgr: mgr}
 	f.cache[spaceID] = entry
 	return entry.backend, nil
 }

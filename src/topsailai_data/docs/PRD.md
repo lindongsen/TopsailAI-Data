@@ -95,21 +95,35 @@ A volume absent from this index does not exist.
 
 ### User-visible requirement
 
-- Every local store keeps a local Git history for after-the-fact diff, audit,
-  and rollback. A store already inside a Git repository reuses that repository;
-  otherwise the store initializes its own repository.
+- Automatic audit commits are a switch, `TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT`,
+  and it is off by default. While it is off a store keeps no repository, installs
+  no `.gitignore`, and creates no commit.
+- When the switch is on, every local store keeps a local Git history for
+  after-the-fact diff, audit, and rollback. A store already inside a Git
+  repository reuses that repository; otherwise the store initializes its own
+  repository.
 - Every server space keeps an independent repository rooted at
   `spaces/<user-id>` so one caller's history cannot include another caller's
   data.
+- The audit is store-scoped: staged work outside the store neither blocks the
+  audit nor enters the audit commit, and the audit never discards another
+  owner's staged work.
 - Successful mutations create best-effort snapshots. Git audit failure is
   logged but cannot turn a completed durable object write into a failed write.
 - Store repositories are local-only and the product never pushes them.
 
 ### Acceptance criteria
 
-- Runtime locks, statistics, environment files, and replacement staging files
-  are excluded by store-relative paths, while payload files named
+- With the switch off, a command creates no `.git` directory, no `.gitignore`,
+  and no audit commit.
+- Runtime locks, statistics, environment files, replacement staging files, and
+  payload lock files are excluded from the audit, while payload files named
   `metadata.json`, `*.lock`, or `*.tags` remain trackable.
+- A snapshot refuses only when the store itself has staged changes; staged work
+  outside the store is preserved and never committed.
+- The audit commit is built in a private index and published with a
+  compare-and-swap on `HEAD`, so a path another process stages during the window
+  is not swept into the commit.
 - Each Git subprocess independently sets the target store as its working
   directory and passes the same target through `git -C`.
 - Permission recovery restores metadata records, tags, and metadata lock files
@@ -119,7 +133,9 @@ A volume absent from this index does not exist.
 
 Git is not a synchronization safety gate. It provides no CAS, storage lock, or
 transaction across payload, description, and tags and does not replace the
-separate synchronization-concurrency repair.
+separate synchronization-concurrency repair. The switch does not make append
+writes atomic, does not add a cross-process mutex, and does not stop audit
+commits from landing in a repository that has a remote.
 
 ## PRD-M10: Object payload mutation safety
 
