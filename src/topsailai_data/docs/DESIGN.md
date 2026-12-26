@@ -266,7 +266,7 @@ Future adapters may store payloads as single blobs or object-storage keys.
 
 ### 7.9 Object Locking
 
-Each object uses the `lock` file in its Hash metadata leaf. Locks coordinate cooperating processes only. Namespace custody serializes creation, relocation, and metadata-leaf removal; lock order is namespace then object. Mutations re-read the record after acquiring custody.
+Each object uses the `lock` file in its Hash metadata leaf. Locks coordinate cooperating processes only. Namespace custody serializes relocation, metadata-leaf removal, and only the namespace-changing prefix of creation (destination boundary check, ceased-predecessor purge, payload boundary reservation, and the creating record); lock order is namespace then object. Creation releases the namespace gate before writing the payload archive, so a large payload write does not refuse an unrelated object's operation. Mutations re-read the record after acquiring custody.
 
 - Writes, soft deletion, finalization, recovery, and GC acquire object custody.
 - Optional read locking retains shared custody until the returned stream is closed.
@@ -558,10 +558,9 @@ The `Manager` is responsible for orchestrating metadata and actual data adapters
 
 1. Validate the name, tags, classify path, mandatory Markdown, and description before publication.
 2. Acquire namespace custody and check the destination boundary and existing ID. Active, creating, and deleted IDs cannot be replaced; a ceased ID is purged under custody before replacement.
-3. Acquire the Hash object lock and reserve the payload directory with its same-name Markdown boundary.
-4. Publish creating metadata with relative `Path`/`DataRef`, then write the archive.
-5. Publish active metadata and record the write statistic. Failures after creating publication retain the creating record and partial payload for GC; errors are returned, not converted to success. Failure before record publication can leave a boundary or Hash leaf without a record; it is not automatically a normal GC candidate.
-6. Release custody.
+3. Acquire the Hash object lock, reserve the payload directory with its same-name Markdown boundary, and publish creating metadata with relative `Path`/`DataRef`. The namespace gate is released here, before the payload is written.
+4. Under object custody alone, write the archive, publish active metadata, and record the write statistic. Failures after creating publication retain the creating record and partial payload for GC; errors are returned, not converted to success. Failure before record publication can leave a boundary or Hash leaf without a record; it is not automatically a normal GC candidate.
+5. Release object custody.
 
 Creation inspects the archive in memory before persistence, so memory use is proportional to archive size.
 
@@ -1228,21 +1227,34 @@ classify segments even though the time prefix differs.
 
 **Scope and atomicity.** Every transfer command accepts exactly one object id;
 there is no bulk mode and no `--all` flag, so a caller that needs many objects
-must loop over `list --format json` and check each exit code. A transfer writes
-the payload archive, then the description, then the tags. The payload archive
-write is atomic: the server extracts the archive into a reserved staging
-directory beside the object directory and publishes it by rename only after the
-whole stream, including the tar trailer, has arrived and the mandatory Markdown
-is verified, so a client timeout or a truncated upload leaves the previous
-payload intact and a retry is safe. The description and tag writes are
-individually atomic, but the three are not one transaction, so a failure
-part-way leaves the destination with the new payload and the old description or
-tags and the command reports the error without rolling back. `syncTags` is
-likewise not atomic: it removes the tags that should disappear one by one and
-then adds the missing ones one by one, so a failure in the middle leaves a
-partial tag set. Because the successful payload write already published the
-source `UpdatedAt`, a plain re-run reports the no-op line; the retry needs
-`--force`.
+must loop over `list --format json` and check each exit code. An existing
+destination is replaced by **one** transfer request that carries the payload
+archive, the description, and the whole tag set under one exclusive object
+custody and one version precondition, so two concurrent transfers can never
+publish one writer's payload beside another writer's description or tags. The
+tag set is replaced as a single operation rather than by removing and adding
+tags one at a time, so a failure cannot leave a partial tag set.
+
+The payload archive write is atomic: the server extracts the archive into a
+reserved staging directory beside the object directory and publishes it by
+rename only after the whole stream, including the tar trailer, has arrived and
+the mandatory Markdown is verified, so a client timeout or a truncated upload
+leaves the previous payload intact and a retry is safe.
+
+The version precondition is the destination `UpdatedAt` the caller observed. A
+stored timestamp that differs refuses the transfer with `409 version_conflict`
+instead of overwriting a version the caller has not seen. The client repeats the
+whole decision with bounded exponential backoff (five attempts, 20 ms base) on
+`version_conflict` and `object_locked`, re-reading both sides before each
+attempt, so two concurrent syncs converge instead of one failing. A refusal that
+is neither of those is final and is reported at once.
+
+The three writes are still not one transaction: a crash between them leaves the
+new payload beside the previous description. What the single custody and the
+precondition guarantee is that no cooperating writer can interleave, and that a
+transfer decided against a stale version is refused rather than applied. A
+whole-archive read holds shared object custody for the lifetime of the stream,
+so a publish that swaps the payload directory is never observed half-applied.
 
 **One-sided objects.** `runSync` treats a missing object on either side as a
 copy instruction: missing locally pulls, missing remotely pushes. `runPush` and

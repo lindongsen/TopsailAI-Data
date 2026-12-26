@@ -152,6 +152,7 @@ The HTTP status is the reliable signal. The `code` string is diagnostic.
 | 409 | `Conflict` | The destination already exists (create over an existing object) |
 | 409 | `object_exists` | The object already exists |
 | 409 | `object_locked` | Another writer holds the object lock |
+| 409 | `version_conflict` | A transfer's `expected_updated_at` does not match the stored `UpdatedAt` |
 | 409 | `object_not_active` | The operation requires `active` status |
 | 413 | `Request Entity Too Large` | The request body exceeds the configured limit |
 | 500 | `internal_error` | Unrecognized failure |
@@ -189,6 +190,7 @@ Every route the server registers. A path not listed here returns `404` with
 | DELETE | `/api/v1/objects/{id}/data/{path}` | Remove a file or empty folder; `recursive=true` permits a non-empty folder. |
 | GET | `/api/v1/objects/{id}/archive` | Export the payload as a tar stream. |
 | PUT | `/api/v1/objects/{id}/archive` | Replace the payload from a tar stream. |
+| POST | `/api/v1/objects/{id}/transfer` | Replace payload, description, and the whole tag set in one request under a version precondition. |
 | GET | `/api/v1/objects/{id}/files` | List payload file names. |
 | POST | `/api/v1/objects/{id}/files/move` | Move or rename one payload file atomically within the object. |
 | GET | `/api/v1/objects/{id}/stat` | Read one object's usage statistics. |
@@ -723,6 +725,49 @@ Response:
 }
 ```
 
+#### Transfer Object
+
+```
+POST /api/v1/objects/{id}/transfer
+```
+
+Request body: JSON carrying the payload archive as base64, the description, the
+whole tag set, and the version precondition.
+
+```json
+{
+  "expected_updated_at": "2026-12-26T10:00:00Z",
+  "updated_at": "2026-12-26T10:05:00Z",
+  "description": "new description",
+  "tags": ["alpha", "beta"],
+  "archive": "<base64 tar archive>"
+}
+```
+
+`expected_updated_at` is the destination `UpdatedAt` the caller observed. When
+the stored timestamp differs the request is refused with `409` and `code`
+`version_conflict`, and nothing is written. Omit it to transfer unconditionally.
+`updated_at` is the timestamp the destination should publish; omit it to keep
+the current one. `archive` is required and must end with the standard tar
+trailer.
+
+The payload, the description, and the whole tag set are published under one
+exclusive object custody, so two concurrent transfers cannot interleave one
+writer's payload with another writer's description or tags. The tag set is
+replaced as a single operation rather than by removing and adding tags one at a
+time. The payload write keeps the atomic staging-and-rename behavior of
+`PUT /api/v1/objects/{id}/archive`.
+
+Response: the updated object.
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": { "id": "example", "description": "new description", "tags": ["alpha", "beta"] }
+}
+```
+
 #### List Files
 
 ```
@@ -1008,10 +1053,18 @@ difference pushes the local copy to the server; only matching content reports
 `already synchronized` and changes nothing. `push` and `pull` remain
 timestamp-only.
 
-The payload, description, and tags are written sequentially rather than as one
-transaction. If a later step fails, retry with `--force` after correcting the
-cause because the successful payload write may already have published the
-source timestamp.
+An existing destination is replaced by one `POST /api/v1/objects/{id}/transfer`
+request that carries the payload archive, the description, and the whole tag set
+under one exclusive object custody and one version precondition, so two
+concurrent transfers cannot interleave one writer's payload with another
+writer's description or tags. The precondition is the destination `UpdatedAt`
+the caller observed; a mismatch answers `409 version_conflict` and writes
+nothing. The client repeats the whole decision with bounded exponential backoff
+(five attempts, 20 ms base) on `version_conflict` and `object_locked`,
+re-reading both sides before each attempt, so two concurrent syncs converge
+instead of one failing. A refusal that is neither of those is final and is
+reported at once. The three writes are still not one transaction: a crash
+between them leaves the new payload beside the previous description.
 
 ## Rate Limiting
 

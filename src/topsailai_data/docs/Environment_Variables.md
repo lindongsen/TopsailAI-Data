@@ -84,7 +84,7 @@ to a non-integer or negative `CEASED_RETENTION_DAYS`, a non-positive
 | `TOPSAILAI_DATA_ROOT` | `${HOME}/.topsailai/data` | Store container holding the sibling `object/` and `meta/` trees. A relative value is resolved against the working directory and stored as an absolute path. |
 | `TOPSAILAI_DATA_METADATA_ADAPTER` | `local` | Metadata adapter name passed to the adapter factory. |
 | `TOPSAILAI_DATA_ACTUAL_DATA_ADAPTER` | `local` | Actual-data adapter name passed to the adapter factory. |
-| `TOPSAILAI_DATA_READ_LOCK` | `false` | When true, read operations acquire the advisory object lock. |
+| `TOPSAILAI_DATA_READ_LOCK` | `false` | When true, read operations acquire the advisory object lock. A whole-archive read always holds shared object custody for the lifetime of the stream regardless of this value, because the archive is a multi-file snapshot that must not be observed half-applied. |
 | `TOPSAILAI_DATA_INCLUDE_DELETED` | `false` | When true, `list` and `search` include `deleted` and `ceased` objects. |
 | `TOPSAILAI_DATA_CEASED_RETENTION_DAYS` | `30` | Days a `ceased` object is retained before default `gc` removes it. Must be a non-negative integer. |
 | `TOPSAILAI_DATA_TRACK_STAT` | `true` | When false, successful operations stop updating the object usage counters. |
