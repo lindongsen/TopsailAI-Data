@@ -1801,22 +1801,27 @@ Besides the payload and the classify path, two more fields stay behind:
   creation time. Because the time path is derived from `CreatedAt`, this is
   the same reason the time prefix changes.
 
-### A transfer is not a transaction
+### A transfer is one request, but not one transaction
 
-A transfer writes three things in sequence: the complete payload archive,
-then the description, then the tags. Each write is individually atomic, but the
-three are not one transaction. A failure part-way leaves the destination with
-the new payload and the old description or tags, and the command reports the
-error without rolling back.
+An existing destination is replaced by one transfer request that carries the
+complete payload archive, the description, and the whole tag set under one
+exclusive object custody and one version precondition. Two concurrent transfers
+therefore cannot leave the destination with one writer's payload and another
+writer's description or tags, and the tag set is replaced as a single operation
+rather than by removing and adding tags one at a time.
 
-Tag reconciliation is also not atomic: it removes the tags that should
-disappear one by one, then adds the missing ones one by one, so a failure in
-the middle leaves a partial tag set.
+The precondition is the destination `UpdatedAt` the caller observed. A stored
+timestamp that differs refuses the transfer with `409 version_conflict` and
+writes nothing. The client repeats the whole decision with bounded exponential
+backoff (five attempts, 20 ms base) on `version_conflict` and `object_locked`,
+re-reading both sides before each attempt, so two concurrent syncs converge
+instead of one failing. Any other refusal is final and is reported at once.
 
-Because the successful marker write already bumped the destination
-`UpdatedAt`, a plain re-run is then refused as "remote is newer" (for `push`)
-or skipped as "up to date locally" (for `pull`). Re-run with `--force` after
-fixing the cause.
+The three writes are still not one transaction: a crash between them leaves the
+new payload beside the previous description. Because the successful payload
+write already bumped the destination `UpdatedAt`, a plain re-run is then refused
+as "remote is newer" (for `push`) or skipped as "up to date locally" (for
+`pull`). Re-run with `--force` after fixing the cause.
 
 ### Lifecycle interaction
 

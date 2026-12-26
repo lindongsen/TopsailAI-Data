@@ -37,6 +37,7 @@ The product has four principal boundaries:
 | S-03 | Core ↔ external authorization provider | core → provider | Defined interface seam (no concrete provider this phase) | A future provider would receive a subject/action and return allow/deny | Fail-closed: a missing or erroring provider denies | Provider-defined | Seam only; no provider is wired in this phase | `pkg/server` (seam), future provider (impl) |
 | S-04 | CLI/HTTP client ↔ server payload mutation | client → server | HTTP/JSON | One object-relative path plus explicit overwrite or recursive-delete intent; file move also carries one destination path | Invalid/protected path or non-empty folder without recursion → `400`; missing path → `404`; existing file without overwrite or lock contention → `409`; no client-side mutation fallback | Client-defined; mutation is not retried automatically | Additive intent parameters; omission selects the safe non-overwrite and non-recursive defaults | `pkg/backend`, `pkg/server`, `pkg/manager` |
 | S-05 | Local store/backend ↔ local Git repository | storage → audit | Local process / Git index and objects | Store-scoped snapshots after successful mutations; client stores reuse a containing repository while server spaces own repositories | Initialization failure stops opening the store; later snapshot failure is logged and does not reverse or misreport the durable mutation | No automatic retry; a later mutation or operator commit can capture pending changes | Additive audit history only; object and sync contracts are unchanged | `pkg/gitstore`, `pkg/backend` |
+| S-06 | Sync client ↔ destination store | client → destination | HTTP/JSON or in-process manager call | One complete object version — payload archive, description, whole tag set — plus the destination `UpdatedAt` the caller observed as a version precondition | A stored timestamp that differs → `409 version_conflict` and nothing is written; lock contention → `409 object_locked`; any other refusal is final | Client repeats the whole decision with bounded exponential backoff (five attempts, 20 ms base) on `version_conflict` and `object_locked`, re-reading both sides before each attempt | Additive: the precondition is optional, and omission transfers unconditionally | `pkg/manager`, `pkg/backend`, `pkg/server`, `pkg/cli` |
 
 ## Ownership and write model
 
@@ -78,6 +79,16 @@ The product has four principal boundaries:
   existing destination unless overwrite intent is explicit. A non-empty folder
   is not deleted unless recursive intent is explicit. The decision and mutation
   occur under the same object custody.
+- **One version per transfer**: a sync transfer publishes the payload, the
+  description, and the whole tag set under one exclusive object custody and one
+  version precondition, so two cooperating writers cannot interleave one
+  writer's payload with another writer's description or tags. A transfer decided
+  against a stale version is refused, not applied. The three writes are not one
+  transaction: a crash between them leaves the new payload beside the previous
+  description.
+- **Whole-archive read custody**: a whole-archive read holds shared object
+  custody for the lifetime of the stream, so a publish that swaps the payload
+  directory is never observed half-applied.
 
 ## Forbidden crossings
 
