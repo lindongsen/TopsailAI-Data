@@ -3,10 +3,12 @@ package manager
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/topsailai/topsailai_data/pkg/adapters"
 	"github.com/topsailai/topsailai_data/pkg/adapters/local"
 	apperrors "github.com/topsailai/topsailai_data/pkg/errors"
 )
@@ -73,5 +75,42 @@ func TestNamespaceManagerContention(t *testing.T) {
 	}
 	if err := m.MoveObject(context.Background(), obj.ID, []string{"work"}); !errors.Is(err, apperrors.ErrObjectLocked) {
 		t.Fatalf("move ignored namespace lock: %v", err)
+	}
+}
+
+// namespaceProbeArchive reports whether the namespace gate is free while a
+// creation archive is being written.
+type namespaceProbeArchive struct {
+	adapters.ActualDataAdapter
+	root     string
+	observed *bool
+}
+
+// WriteArchive probes the namespace gate before delegating the archive write.
+func (a namespaceProbeArchive) WriteArchive(ctx context.Context, ref string, r io.Reader) (string, error) {
+	gate, err := local.AcquireNamespaceLock(a.root)
+	if err == nil {
+		*a.observed = true
+		_ = gate.Release()
+	}
+	return a.ActualDataAdapter.WriteArchive(ctx, ref, r)
+}
+
+// TestNamespaceCreationReleasesGateBeforePayload proves the exclusive namespace
+// gate covers only the namespace-changing prefix of creation. A large payload
+// write must not refuse an unrelated object's operation, so the gate is free
+// while the archive is written.
+func TestNamespaceCreationReleasesGateBeforePayload(t *testing.T) {
+	m := newTestManager(t)
+	m.TrackStat = false
+	free := false
+	m.actual = namespaceProbeArchive{ActualDataAdapter: m.actual, root: m.Root(), observed: &free}
+	if _, err := m.CreateObject(context.Background(), "probe", CreateObjectOptions{
+		Data: newMarkdownData(t, "probe", "gate probe"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !free {
+		t.Fatal("namespace gate was still held while the payload archive was written")
 	}
 }
