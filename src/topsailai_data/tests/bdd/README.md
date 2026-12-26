@@ -33,10 +33,11 @@ Generated test artifacts must remain under `.tmp/bdd`.
 | `binary-recovery.feature` | Byte-exact binary round trip through `put` and `get`, `recover --from` with an external archive, and overlap rejection preserving deleted status. |
 | `encoding-fidelity.feature` | UTF-8 content beyond the encoding detection sample: box-drawing characters at and after the boundary, CJK text, every read subcommand, a stray invalid byte, non-UTF-8 detection, and a read-modify-write round trip. |
 | `non_smoke.feature` | Tag selection sanity check for the non-smoke subset. |
+| `sync-concurrency.feature` | Two syncs of one object from one host, two hosts syncing one object, two objects synced together, a truncated archive upload followed by a retry, and a local modification during a sync. |
 
 ## Scenario and step counts
 
-The suite currently runs 179 scenarios and 1204 steps, all passing. Counts are
+The suite currently runs 184 scenarios and 1252 steps, all passing. Counts are
 recorded from an executed run, not estimated.
 
 ## Adding a scenario
@@ -53,7 +54,6 @@ The following behaviors are covered by unit tests or the manual/live plan
 instead of BDD, because they need process-level fault injection, real
 concurrency, or destructive isolation:
 
-- Advisory lock contention and namespace lock serialization.
 - Concurrent statistic updates under load.
 - Filesystem fault injection such as permission denial or a read-only volume.
 - Large-scale listing and search timing.

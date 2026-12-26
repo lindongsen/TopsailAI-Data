@@ -175,5 +175,6 @@ func registerSteps(ctx *godog.ScenarioContext) {
 	registerLayoutStatSteps(ctx)
 	registerServerSteps(ctx)
 	registerSyncSteps(ctx)
+	registerSyncConcurrencySteps(ctx)
 	registerRemotePayloadSteps(ctx)
 }

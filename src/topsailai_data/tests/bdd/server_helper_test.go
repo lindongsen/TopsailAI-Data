@@ -317,3 +317,102 @@ func remoteObjectTags(state *scenarioContext, name string) ([]string, error) {
 	}
 	return resp.Data.Tags, nil
 }
+
+// cliInvocation describes one CLI subprocess in a concurrent batch. An empty
+// dataRoot means the scenario's own store; a non-empty one lets a scenario act
+// as a second host with its own isolated store.
+type cliInvocation struct {
+	args     []string
+	dataRoot string
+}
+
+// cliOutcome is the recorded result of one CLI subprocess.
+type cliOutcome struct {
+	stdout []byte
+	stderr []byte
+	code   int
+	err    error
+}
+
+// concurrentServerEnv builds the environment for a CLI subprocess rooted at
+// dataRoot and pointed at the scenario's remote server.
+func concurrentServerEnv(state *scenarioContext, dataRoot string) []string {
+	env := baseEnv(dataRoot)
+	if state.server != nil && !state.disableServer {
+		env = append(env,
+			"TOPSAILAI_DATA_SERVER_URL="+state.server.url,
+			"TOPSAILAI_DATA_SERVER_TOKEN="+state.server.token,
+			"TOPSAILAI_DATA_SERVER_USER_ID="+bddSpaceID,
+		)
+	}
+	return env
+}
+
+// runCLIConcurrently starts every invocation as its own subprocess before
+// waiting for any of them, so the commands genuinely overlap instead of running
+// one after another. Each invocation runs against its own data root, which is
+// what lets two hosts act at the same time.
+func runCLIConcurrently(state *scenarioContext, invocations []cliInvocation) ([]cliOutcome, error) {
+	outcomes := make([]cliOutcome, len(invocations))
+	cmds := make([]*exec.Cmd, len(invocations))
+	stdouts := make([]bytes.Buffer, len(invocations))
+	stderrs := make([]bytes.Buffer, len(invocations))
+	for i, inv := range invocations {
+		dataRoot := inv.dataRoot
+		if dataRoot == "" {
+			dataRoot = state.dataRoot
+		}
+		cmd := exec.Command(suiteBinary, inv.args...)
+		cmd.Env = concurrentServerEnv(state, dataRoot)
+		cmd.Stdout = &stdouts[i]
+		cmd.Stderr = &stderrs[i]
+		if err := cmd.Start(); err != nil {
+			return nil, fmt.Errorf("start concurrent CLI %v: %w", inv.args, err)
+		}
+		cmds[i] = cmd
+	}
+	for i, cmd := range cmds {
+		err := cmd.Wait()
+		code := 0
+		if err != nil {
+			code = 1
+			if exitErr, ok := err.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			}
+		}
+		outcomes[i] = cliOutcome{stdout: stdouts[i].Bytes(), stderr: stderrs[i].Bytes(), code: code, err: err}
+	}
+	return outcomes, nil
+}
+
+// runCLIAtDataRoot runs the CLI against an explicit data root and returns the
+// outcome without touching state.result, so a scenario can inspect a second
+// host without disturbing the last command result.
+func runCLIAtDataRoot(state *scenarioContext, dataRoot string, args []string, input io.Reader) cliOutcome {
+	cmd := exec.Command(suiteBinary, args...)
+	cmd.Env = concurrentServerEnv(state, dataRoot)
+	cmd.Stdin = input
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		code = 1
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			code = exitErr.ExitCode()
+		}
+	}
+	return cliOutcome{stdout: stdout.Bytes(), stderr: stderr.Bytes(), code: code, err: err}
+}
+
+// hostDataRoot returns the isolated data root for a named host, creating it on
+// first use. Two hosts sharing one scenario is how a scenario proves that two
+// independent stores converge on one remote.
+func hostDataRoot(state *scenarioContext, host string) (string, error) {
+	root := filepath.Join(state.root, "host-"+host, "data")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", fmt.Errorf("create host %q data root: %w", host, err)
+	}
+	return root, nil
+}
