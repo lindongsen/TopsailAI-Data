@@ -87,8 +87,39 @@ requests extended it:
 | PRD-M08 | Multi-file content read: `cat-content` prints the Markdown files of one object with a bounded output | Approved | `pkg/filetool`, `pkg/cli` |
 | PRD-M09 | Object-scoped file organization: move one file safely and list/count immediate folder files in bounded name order | Approved | `pkg/filetool`, `pkg/objectfs`, `pkg/manager`, `pkg/backend`, `pkg/cli` |
 | PRD-M10 | Object payload mutation safety: refuse implicit file replacement and require explicit recursion for non-empty folder deletion | Approved | `pkg/adapters`, `pkg/manager`, `pkg/backend`, `pkg/server`, `pkg/objectfs`, `pkg/filetool`, `pkg/cli` |
+| PRD-M11 | Local Git audit snapshots for client stores and isolated server spaces | Approved | `pkg/gitstore`, `pkg/backend` |
 
 A volume absent from this index does not exist.
+
+## PRD-M11: Local Git audit snapshots
+
+### User-visible requirement
+
+- Every local store keeps a local Git history for after-the-fact diff, audit,
+  and rollback. A store already inside a Git repository reuses that repository;
+  otherwise the store initializes its own repository.
+- Every server space keeps an independent repository rooted at
+  `spaces/<user-id>` so one caller's history cannot include another caller's
+  data.
+- Successful mutations create best-effort snapshots. Git audit failure is
+  logged but cannot turn a completed durable object write into a failed write.
+- Store repositories are local-only and the product never pushes them.
+
+### Acceptance criteria
+
+- Runtime locks, statistics, environment files, and replacement staging files
+  are excluded by store-relative paths, while payload files named
+  `metadata.json`, `*.lock`, or `*.tags` remain trackable.
+- Each Git subprocess independently sets the target store as its working
+  directory and passes the same target through `git -C`.
+- Permission recovery restores metadata records, tags, and metadata lock files
+  to mode `0600` after a checkout.
+
+### Non-goals
+
+Git is not a synchronization safety gate. It provides no CAS, storage lock, or
+transaction across payload, description, and tags and does not replace the
+separate synchronization-concurrency repair.
 
 ## PRD-M10: Object payload mutation safety
 

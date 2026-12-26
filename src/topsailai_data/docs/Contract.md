@@ -17,7 +17,7 @@ lives in `docs/DESIGN.md` and `docs/API.md`.
 
 ## Boundary map
 
-The product has three principal boundaries:
+The product has four principal boundaries:
 
 1. **Client ↔ Server**: an HTTP/JSON REST surface. Admission and space
    selection cross here as request headers.
@@ -25,6 +25,8 @@ The product has three principal boundaries:
    per-caller space store. Isolation crosses here.
 3. **Core ↔ Authorization provider**: the core delegates any authorization
    decision to an external provider. No permission logic lives in the core.
+4. **Store ↔ Local Git audit**: successful storage mutations publish
+   best-effort, local-only history after the durable operation completes.
 
 ## Seams
 
@@ -34,6 +36,7 @@ The product has three principal boundaries:
 | S-02 | `pkg/server` ↔ per-space store (`pkg/backend` local) | server → storage | In-process / filesystem | One resolved space per request; all object operations scoped to that space | Space resolution failure → `5xx`; cross-space access is impossible by construction | N/A | Each space is an independent store root under `{ROOT}/spaces/{user-id}/` | `pkg/server`, `pkg/backend` |
 | S-03 | Core ↔ external authorization provider | core → provider | Defined interface seam (no concrete provider this phase) | A future provider would receive a subject/action and return allow/deny | Fail-closed: a missing or erroring provider denies | Provider-defined | Seam only; no provider is wired in this phase | `pkg/server` (seam), future provider (impl) |
 | S-04 | CLI/HTTP client ↔ server payload mutation | client → server | HTTP/JSON | One object-relative path plus explicit overwrite or recursive-delete intent; file move also carries one destination path | Invalid/protected path or non-empty folder without recursion → `400`; missing path → `404`; existing file without overwrite or lock contention → `409`; no client-side mutation fallback | Client-defined; mutation is not retried automatically | Additive intent parameters; omission selects the safe non-overwrite and non-recursive defaults | `pkg/backend`, `pkg/server`, `pkg/manager` |
+| S-05 | Local store/backend ↔ local Git repository | storage → audit | Local process / Git index and objects | Store-scoped snapshots after successful mutations; client stores reuse a containing repository while server spaces own repositories | Initialization failure stops opening the store; later snapshot failure is logged and does not reverse or misreport the durable mutation | No automatic retry; a later mutation or operator commit can capture pending changes | Additive audit history only; object and sync contracts are unchanged | `pkg/gitstore`, `pkg/backend` |
 
 ## Ownership and write model
 
@@ -50,6 +53,8 @@ The product has three principal boundaries:
   component below the server boundary re-checks the token.
 - **Authorization**: owned by the external provider, never by the core. The
   core holds only the seam (S-03).
+- **Git audit history**: the local repository owns only an audit view of store
+  files. It owns no synchronization decision, lock, CAS check, or transaction.
 
 ## Invariants
 
@@ -85,6 +90,8 @@ The product has three principal boundaries:
   `x-external-user-id`.
 - A space store MUST NOT be constructed from an unvalidated space name.
 - The health endpoint MUST NOT expose object data or require a space.
+- The audit layer MUST NOT push a store repository or participate in sync
+  admission, conflict detection, locking, or rollback of a reported operation.
 
 ## Failure and compatibility principles
 
@@ -104,6 +111,10 @@ The product has three principal boundaries:
   multi-space root.
 - Adding a concrete authorization provider later MUST NOT change core object
   logic; it plugs into S-03 and fails closed when unavailable.
+- A local Git initialization failure prevents the store from opening because
+  audit setup is part of the local storage boundary. After a durable mutation,
+  snapshot failure is logged and the operation remains successful; pending
+  changes can be captured by a later mutation or an operator commit.
 
 ## Non-goals
 

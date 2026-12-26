@@ -13,6 +13,7 @@ import (
 	"github.com/topsailai/topsailai_data/pkg/backend"
 	"github.com/topsailai/topsailai_data/pkg/cli"
 	"github.com/topsailai/topsailai_data/pkg/config"
+	"github.com/topsailai/topsailai_data/pkg/gitstore"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 )
 
@@ -31,6 +32,7 @@ type dependencies struct {
 	newManager       func(*config.Config) (*manager.Manager, error)
 	newBackend       func(*manager.Manager) backend.Backend
 	newRemoteBackend func(string, string, string, *config.Config) backend.Backend
+	ensureGit        func(context.Context, string, bool) (*gitstore.Repository, error)
 	runCLI           func(context.Context, backend.Backend, []string) error
 }
 
@@ -40,6 +42,7 @@ func realDependencies() dependencies {
 		newManager:       manager.New,
 		newBackend:       backend.NewLocalBackend,
 		newRemoteBackend: backend.NewHTTPBackendWithConfig,
+		ensureGit:        gitstore.Ensure,
 		runCLI:           cli.Run,
 	}
 }
@@ -60,6 +63,22 @@ var localOnlyCommands = map[string]bool{
 	"push":  true,
 	"pull":  true,
 	"sync":  true,
+}
+
+// forceSuccessfulAudit reports whether a successful store command should check
+// for pending local changes even when it did not call a mutating backend method.
+// This makes ordinary CLI use a periodic audit opportunity. Dry runs never
+// create audit commits.
+func forceSuccessfulAudit(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, arg := range args[1:] {
+		if arg == "--dry-run" {
+			return false
+		}
+	}
+	return true
 }
 
 // parseTarget extracts the -t/--target flag from args and returns the selected
@@ -184,14 +203,28 @@ func run(args []string, deps dependencies) int {
 		_ = mgr.Close()
 	}()
 
-	b, err := selectBackend(target, args, deps.newBackend(mgr), deps.newRemoteBackend)
+	ctx := context.Background()
+	local := deps.newBackend(mgr)
+	var flushAudit func(context.Context, bool)
+	if deps.ensureGit != nil && (target == targetLocal || (len(args) > 0 && localOnlyCommands[args[0]])) {
+		repository, gitErr := deps.ensureGit(ctx, mgr.Root(), false)
+		if gitErr != nil {
+			fmt.Fprintf(os.Stderr, "error: initialize store Git audit: %v\n", gitErr)
+			return 1
+		}
+		local, flushAudit = backend.NewDeferredAuditedBackend(local, repository)
+	}
+	b, err := selectBackend(target, args, local, deps.newRemoteBackend)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
-	if err := deps.runCLI(context.Background(), b, args); err != nil {
+	if err := deps.runCLI(ctx, b, args); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
+	}
+	if flushAudit != nil {
+		flushAudit(ctx, forceSuccessfulAudit(args))
 	}
 	return 0
 }

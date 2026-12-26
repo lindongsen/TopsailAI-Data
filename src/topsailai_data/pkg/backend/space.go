@@ -5,12 +5,14 @@
 package backend
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/topsailai/topsailai_data/pkg/config"
+	"github.com/topsailai/topsailai_data/pkg/gitstore"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 )
 
@@ -95,8 +97,13 @@ func (f *SpaceFactory) Resolve(spaceID string) (Backend, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize space %q: %w", spaceID, err)
 	}
+	repository, err := gitstore.Ensure(context.Background(), mgr.Root(), true)
+	if err != nil {
+		_ = mgr.Close()
+		return nil, fmt.Errorf("initialize space %q Git audit: %w", spaceID, err)
+	}
 
-	entry := &spaceEntry{backend: NewLocalBackend(mgr), mgr: mgr}
+	entry := &spaceEntry{backend: NewAuditedBackend(NewLocalBackend(mgr), repository), mgr: mgr}
 	f.cache[spaceID] = entry
 	return entry.backend, nil
 }

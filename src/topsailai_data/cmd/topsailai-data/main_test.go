@@ -66,6 +66,28 @@ func captureStdout(t *testing.T, fn func()) string {
 	return buf.String()
 }
 
+func TestForceSuccessfulAudit(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "push", args: []string{"push"}, want: true},
+		{name: "pull", args: []string{"pull"}, want: true},
+		{name: "sync", args: []string{"sync"}, want: true},
+		{name: "dry run", args: []string{"sync", "--dry-run"}, want: false},
+		{name: "ordinary command", args: []string{"list"}, want: true},
+		{name: "empty", args: nil, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := forceSuccessfulAudit(test.args); got != test.want {
+				t.Fatalf("forceSuccessfulAudit(%v) = %v, want %v", test.args, got, test.want)
+			}
+		})
+	}
+}
+
 func TestRunConfigLoadError(t *testing.T) {
 	wantErr := errors.New("config error")
 	deps := dependencies{

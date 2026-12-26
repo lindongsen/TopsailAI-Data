@@ -296,6 +296,43 @@ The following table maps each object status to the operations that may be perfor
 - `deleted` objects retain metadata and actual data, but actual-data reads are refused because reads require `active` status. `recover` restores the object to `active` without requiring `--from`, after which reads work again. `Delete` finalizes the object by removing actual data and transitioning it to `ceased`. `gc --status deleted` finalizes all `deleted` objects.
 - `ceased` objects retain only metadata. No actual-data operations are permitted. They are eligible for cleanup by `gc` after `TOPSAILAI_DATA_CEASED_RETENTION_DAYS`. When `gc --status ceased` is explicitly requested, all `ceased` objects are removed immediately, ignoring the retention window.
 
+## Local Git audit history
+
+After the local layout exists, `pkg/gitstore` resolves symlinks and asks Git for
+the containing repository. A client store reuses that repository and initializes
+one at the store root only when no containing repository exists. The server
+forces a separate repository at every `spaces/<user-id>` root.
+
+Every Git subprocess sets the store as its process working directory and also
+passes `git -C <store>`. Snapshot pathspecs remain store-scoped even when the
+repository root is above the store. The managed `.gitignore` excludes only
+runtime paths:
+
+```gitignore
+/.topsailai-data-namespace.lock
+/meta/**/lock
+/meta/**/stat.lock
+/meta/**/stat.json
+/.env
+/.env.*
+/object/**/.topsailai-data-write-*
+```
+
+Successful mutations request a best-effort commit. Initialization errors stop
+opening the store, but a later commit failure is logged rather than changing the
+result of a durable object operation. The implementation has no push path.
+Because Git records regular files as mode `100644`, initialization repairs
+metadata records, tag authorities, statistics records, metadata locks, and
+statistics locks to mode `0600` after a checkout. Operators using Git rollback
+must run the product once before reading metadata through another tool so this
+repair is applied.
+
+This history is only for diff, audit, and rollback. It has no CAS, storage lock,
+or transaction spanning payload, description, and tags; it is not part of sync
+conflict prevention. `TOPSAILAI_DATA_TRACK_STAT=false` is recommended for stores
+whose operators also want to suppress statistic churn, while path exclusions
+remain the primary protection.
+
 ## 8. CLI Commands
 
 The CLI is named `topsailai-data`. Commands include:

@@ -95,8 +95,9 @@ func TestSpaceFactory_ResolveCreatesRootedBackend(t *testing.T) {
 		t.Errorf("space root = %q, want %q", b.Root(), wantRoot)
 	}
 
-	// The space store directories are created on first resolve.
-	for _, sub := range []string{"object", "meta"} {
+	// The space store directories and its private Git repository are created on
+	// first resolve, even when the server root is inside another repository.
+	for _, sub := range []string{"object", "meta", ".git"} {
 		if _, err := os.Stat(filepath.Join(wantRoot, sub)); err != nil {
 			t.Errorf("expected %s directory to exist: %v", sub, err)
 		}

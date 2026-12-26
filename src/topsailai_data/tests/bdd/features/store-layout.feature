@@ -4,14 +4,16 @@ Feature: Store layout and metadata addressing
   for identity-addressed metadata. A layout marker records the format so an
   unmarked non-empty directory is never mistaken for a fresh store.
 
-  Scenario: A fresh store initializes the layout marker and both trees
+  Scenario: A store inside a repository reuses it for local Git audit
     Given an isolated topsailai-data store
+    And the scenario root is an existing Git repository
     When I run topsailai-data with arguments:
       | list |
       | --format |
       | json |
     Then the command succeeds
     And the store layout is initialized
+    And the store Git audit reuses the containing repository with safe exclusions
 
   Scenario: An unmarked non-empty store root is rejected instead of migrated
     Given an isolated topsailai-data store

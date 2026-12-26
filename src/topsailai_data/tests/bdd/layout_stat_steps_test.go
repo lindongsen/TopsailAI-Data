@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -19,6 +20,8 @@ import (
 // binary fidelity, and archive-based recovery.
 func registerLayoutStatSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the store layout is initialized$`, storeLayoutInitialized)
+	ctx.Step(`^the scenario root is an existing Git repository$`, scenarioRootIsGitRepository)
+	ctx.Step(`^the store Git audit reuses the containing repository with safe exclusions$`, storeGitAuditReusesContainingRepository)
 	ctx.Step(`^a store root containing an unrelated file "([^"]+)"$`, storeRootWithUnrelatedFile)
 	ctx.Step(`^object "([^"]+)" metadata is stored under a hashed directory with a separate tags file$`, metadataHashedWithSeparateTags)
 	ctx.Step(`^the data reference of object "([^"]+)" is relative to the object tree$`, dataRefIsRelative)
@@ -67,6 +70,62 @@ func storeLayoutInitialized(ctx context.Context) error {
 		}
 		if !info.IsDir() {
 			return fmt.Errorf("layout tree %q is not a directory", name)
+		}
+	}
+	return nil
+}
+
+// scenarioRootIsGitRepository creates an explicit containing repository so the
+// scenario never depends on the product checkout that contains the test files.
+func scenarioRootIsGitRepository(ctx context.Context) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", state.root, "init", "--quiet")
+	cmd.Dir = state.root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("initialize scenario Git repository: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// storeGitAuditReusesContainingRepository verifies a store below the scenario
+// repository does not create a nested repository and receives safe exclusions.
+func storeGitAuditReusesContainingRepository(ctx context.Context) error {
+	state, err := scenarioFrom(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(state.dataRoot, ".git")); !os.IsNotExist(err) {
+		return fmt.Errorf("store unexpectedly created a nested Git repository: %v", err)
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", state.dataRoot, "rev-parse", "--show-toplevel")
+	cmd.Dir = state.dataRoot
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("resolve store Git repository: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	wantRoot, err := filepath.EvalSymlinks(state.root)
+	if err != nil {
+		return fmt.Errorf("resolve scenario root: %w", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != wantRoot {
+		return fmt.Errorf("store Git top level = %q, want scenario root %q", got, wantRoot)
+	}
+	data, err := os.ReadFile(filepath.Join(state.dataRoot, ".gitignore"))
+	if err != nil {
+		return fmt.Errorf("read store Git exclusions: %w", err)
+	}
+	text := string(data)
+	for _, rule := range []string{"/meta/**/lock", "/meta/**/stat.lock", "/meta/**/stat.json", "/.env", "/.env.*", "/object/**/.topsailai-data-write-*"} {
+		if !strings.Contains(text, rule) {
+			return fmt.Errorf("store Git exclusions missing %q", rule)
+		}
+	}
+	for _, broadRule := range []string{"metadata.json", "*.lock", "*.tags"} {
+		if strings.Contains(text, broadRule) {
+			return fmt.Errorf("store Git exclusions contain broad payload rule %q", broadRule)
 		}
 	}
 	return nil

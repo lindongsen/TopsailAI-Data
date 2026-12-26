@@ -36,7 +36,7 @@ Generated test artifacts must remain under `.tmp/bdd`.
 
 ## Scenario and step counts
 
-The suite currently runs 176 scenarios and 1174 steps, all passing. Counts are
+The suite currently runs 179 scenarios and 1204 steps, all passing. Counts are
 recorded from an executed run, not estimated.
 
 ## Adding a scenario
