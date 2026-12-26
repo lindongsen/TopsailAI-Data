@@ -36,6 +36,16 @@ func NewDeferredAuditedBackend(b Backend, repository *gitstore.Repository) (Back
 	return audited, audited.flushBestEffort
 }
 
+// ListActualFilesQuiet preserves the wrapped backend's non-counting list seam.
+func (b *auditedBackend) ListActualFilesQuiet(ctx context.Context, id models.ObjectID) ([]string, error) {
+	return ListActualFilesQuiet(ctx, b.Backend, id)
+}
+
+// ReadActualFileQuiet preserves the wrapped backend's non-counting read seam.
+func (b *auditedBackend) ReadActualFileQuiet(ctx context.Context, id models.ObjectID, filename string) (io.ReadCloser, error) {
+	return ReadActualFileQuiet(ctx, b.Backend, id, filename)
+}
+
 func (b *auditedBackend) snapshot(ctx context.Context, err error) error {
 	if err != nil {
 		return err
