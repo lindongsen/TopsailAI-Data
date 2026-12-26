@@ -8,6 +8,17 @@ import (
 	"github.com/topsailai/topsailai_data/pkg/errors"
 )
 
+// WriteTempPrefix is the reserved prefix of the adapter's internal replacement
+// files. An entry whose base name carries it is a metadata marker rather than
+// user content, so extraction skips it and a content comparison must ignore it.
+const WriteTempPrefix = ".topsailai-data-write-"
+
+// IsMetadataMarker reports whether name is one of the adapter's reserved
+// internal replacement files.
+func IsMetadataMarker(name string) bool {
+	return strings.HasPrefix(name, WriteTempPrefix)
+}
+
 // ValidateActualFilename checks that filename is a safe relative path inside an
 // object directory. It rejects an empty name, an absolute path, a Windows
 // separator or drive colon, a control character, and any parent traversal

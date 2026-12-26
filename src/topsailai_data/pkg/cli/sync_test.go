@@ -502,6 +502,20 @@ func seedRemoteObject(t *testing.T, mgr *manager.Manager, ctx context.Context, i
 	return obj
 }
 
+// alignRemoteDescription sets one remote object's description and pins its
+// UpdatedAt back to the given value, so a test can build two copies whose
+// metadata matches while the timestamp stays exactly equal.
+func alignRemoteDescription(t *testing.T, mgr *manager.Manager, ctx context.Context, id, description string, updatedAt time.Time) {
+	t.Helper()
+
+	if _, err := mgr.UpdateObject(ctx, models.ObjectID(id), manager.UpdateObjectOptions{
+		Description: &description,
+		UpdatedAt:   &updatedAt,
+	}); err != nil {
+		t.Fatalf("align remote description %s: %v", id, err)
+	}
+}
+
 // remoteMarkdown reads one file from the remote store through the manager.
 func remoteMarkdown(t *testing.T, mgr *manager.Manager, ctx context.Context, id, filename string) string {
 	t.Helper()
@@ -1251,9 +1265,37 @@ func TestRunSyncRemoteNewerPulls(t *testing.T) {
 	}
 }
 
-// TestRunSyncEqualTimestampsIsANoOp proves equal timestamps report success
-// without transferring anything.
-func TestRunSyncEqualTimestampsIsANoOp(t *testing.T) {
+// TestRunSyncEqualTimestampsSameContentIsANoOp proves equal timestamps with
+// identical content report success without transferring anything.
+func TestRunSyncEqualTimestampsSameContentIsANoOp(t *testing.T) {
+	remoteMgr, url := newRemoteServer(t)
+	pointClientAtServer(t, url)
+
+	ctx := context.Background()
+	remoteObj := seedRemoteObject(t, remoteMgr, ctx, "obj", "# same\n", nil)
+	alignRemoteDescription(t, remoteMgr, ctx, "obj", "local obj", remoteObj.UpdatedAt)
+
+	fake := newFakeBackend()
+	fake.seed("obj", "# same\n", nil, remoteObj.UpdatedAt)
+
+	output := captureStdout(t, func() {
+		if err := runSync(ctx, fake, []string{"obj"}); err != nil {
+			t.Fatalf("runSync: %v", err)
+		}
+	})
+	requireOutputContains(t, output, "object obj is already synchronized")
+
+	if content := remoteMarkdown(t, remoteMgr, ctx, "obj", "obj.md"); content != "# same\n" {
+		t.Fatalf("no-op sync changed the remote markdown to %q", content)
+	}
+	if content := fake.file("obj", "obj.md"); content != "# same\n" {
+		t.Fatalf("no-op sync changed the local markdown to %q", content)
+	}
+}
+
+// TestRunSyncEqualTimestampsContentDiffersPushes proves an equal timestamp
+// does not hide a content difference: the local copy is pushed.
+func TestRunSyncEqualTimestampsContentDiffersPushes(t *testing.T) {
 	remoteMgr, url := newRemoteServer(t)
 	pointClientAtServer(t, url)
 
@@ -1268,13 +1310,59 @@ func TestRunSyncEqualTimestampsIsANoOp(t *testing.T) {
 			t.Fatalf("runSync: %v", err)
 		}
 	})
-	requireOutputContains(t, output, "object obj is already synchronized")
+	requireOutputContains(t, output, "pushed object obj to remote server")
 
-	if content := remoteMarkdown(t, remoteMgr, ctx, "obj", "obj.md"); content != "# remote\n" {
-		t.Fatalf("no-op sync changed the remote markdown to %q", content)
+	if content := remoteMarkdown(t, remoteMgr, ctx, "obj", "obj.md"); content != "# local\n" {
+		t.Fatalf("remote markdown = %q, want %q", content, "# local\n")
 	}
-	if content := fake.file("obj", "obj.md"); content != "# local\n" {
-		t.Fatalf("no-op sync changed the local markdown to %q", content)
+	if got := remoteObject(t, remoteMgr, ctx, "obj"); got == nil || got.Description != "local obj" {
+		t.Fatalf("remote description = %v, want %q", got, "local obj")
+	}
+}
+
+// TestRunSyncEqualTimestampsTagDiffersPushes proves a tag difference at an
+// equal timestamp pushes the local tag set to the server.
+func TestRunSyncEqualTimestampsTagDiffersPushes(t *testing.T) {
+	remoteMgr, url := newRemoteServer(t)
+	pointClientAtServer(t, url)
+
+	ctx := context.Background()
+	remoteObj := seedRemoteObject(t, remoteMgr, ctx, "obj", "# same\n", nil)
+	alignRemoteDescription(t, remoteMgr, ctx, "obj", "local obj", remoteObj.UpdatedAt)
+
+	fake := newFakeBackend()
+	fake.seed("obj", "# same\n", []string{"done"}, remoteObj.UpdatedAt)
+
+	if err := runSync(ctx, fake, []string{"obj"}); err != nil {
+		t.Fatalf("runSync: %v", err)
+	}
+
+	got := remoteObject(t, remoteMgr, ctx, "obj")
+	if got == nil {
+		t.Fatal("remote object disappeared")
+	}
+	requireTags(t, got.Tags, []string{"done"})
+}
+
+// TestRunSyncEqualTimestampsDescriptionDiffersPushes proves a description
+// difference at an equal timestamp pushes the local description.
+func TestRunSyncEqualTimestampsDescriptionDiffersPushes(t *testing.T) {
+	remoteMgr, url := newRemoteServer(t)
+	pointClientAtServer(t, url)
+
+	ctx := context.Background()
+	remoteObj := seedRemoteObject(t, remoteMgr, ctx, "obj", "# same\n", nil)
+
+	fake := newFakeBackend()
+	fake.seed("obj", "# same\n", nil, remoteObj.UpdatedAt)
+
+	if err := runSync(ctx, fake, []string{"obj"}); err != nil {
+		t.Fatalf("runSync: %v", err)
+	}
+
+	got := remoteObject(t, remoteMgr, ctx, "obj")
+	if got == nil || got.Description != "local obj" {
+		t.Fatalf("remote description = %v, want %q", got, "local obj")
 	}
 }
 
@@ -1337,8 +1425,8 @@ func TestRunSyncDryRunCoversEveryBranch(t *testing.T) {
 		{"only local", true, false, 0, "would push object obj to remote server (new object)"},
 		{"local newer", true, true, time.Hour, "would push object obj to remote server (local is newer)"},
 		{"remote newer", true, true, -time.Hour, "would pull object obj from remote server (remote is newer)"},
+		{"equal timestamps content differs", true, true, 0, "would push object obj to remote server (content differs)"},
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			remoteMgr, url := newRemoteServer(t)

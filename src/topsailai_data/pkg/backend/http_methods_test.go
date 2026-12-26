@@ -488,6 +488,37 @@ func TestHTTPBackendCarriesReadTrackingSuppression(t *testing.T) {
 	}
 }
 
+// TestHTTPBackendArchiveCarriesReadTrackingSuppression proves the archive read
+// carries the same suppression as the file reads, so a content comparison does
+// not record a read statistic on the server.
+func TestHTTPBackendArchiveCarriesReadTrackingSuppression(t *testing.T) {
+	queries := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.RawQuery
+		_, _ = io.WriteString(w, "archive")
+	}))
+	defer server.Close()
+
+	b := NewHTTPBackend(server.URL, "", "")
+	rc, err := b.ReadActualArchive(manager.WithoutReadTracking(context.Background()), "demo")
+	if err != nil {
+		t.Fatalf("ReadActualArchive: %v", err)
+	}
+	_ = rc.Close()
+	if got := <-queries; got != "track_read=false" {
+		t.Fatalf("suppressed archive query = %q, want track_read=false", got)
+	}
+
+	rc, err = b.ReadActualArchive(context.Background(), "demo")
+	if err != nil {
+		t.Fatalf("ReadActualArchive default: %v", err)
+	}
+	_ = rc.Close()
+	if got := <-queries; got != "" {
+		t.Fatalf("default archive query = %q, want empty", got)
+	}
+}
+
 // TestHTTPBackend_MoveActualFile verifies one HTTP request carries the source,
 // destination, and explicit overwrite intent.
 func TestHTTPBackend_MoveActualFile(t *testing.T) {

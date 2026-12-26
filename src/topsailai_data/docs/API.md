@@ -693,6 +693,10 @@ GET /api/v1/objects/{id}/archive
 
 Response: Tar archive of object contents
 
+The CLI's `sync` content comparison adds `track_read=false` so comparing two
+copies does not record a read statistic; ordinary callers omit it and retain
+normal read-stat behavior.
+
 #### Write Archive
 
 ```
@@ -996,6 +1000,13 @@ destination gets its own creation time and time prefix, while retaining the
 source classify directories. An existing destination is updated in place and
 keeps its current path. Transfers publish the source `UpdatedAt`, making an
 immediate repeat a no-op.
+
+When both timestamps are exactly equal, `sync` compares the description, the tag
+set, and a canonical digest of the payload archive instead of trusting the
+timestamp alone, because a content change can leave `UpdatedAt` unchanged. A
+difference pushes the local copy to the server; only matching content reports
+`already synchronized` and changes nothing. `push` and `pull` remain
+timestamp-only.
 
 The payload, description, and tags are written sequentially rather than as one
 transaction. If a later step fails, retry with `--force` after correcting the

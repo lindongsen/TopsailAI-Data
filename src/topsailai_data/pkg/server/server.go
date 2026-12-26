@@ -664,6 +664,9 @@ func (s *Server) handleActualData(w http.ResponseWriter, r *http.Request, id mod
 
 // handleArchive handles archive operations.
 func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, id models.ObjectID) {
+	if r.URL.Query().Get("track_read") == "false" {
+		r = r.WithContext(manager.WithoutReadTracking(r.Context()))
+	}
 	switch r.Method {
 	case http.MethodGet:
 		rc, err := s.spaceBackend(r).ReadActualArchive(r.Context(), id)
