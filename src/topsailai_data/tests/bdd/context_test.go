@@ -15,15 +15,16 @@ import (
 )
 
 type scenarioContext struct {
-	root             string
-	dataRoot         string
-	result           commandResult
-	recordedMetadata map[string]any
-	recordedStat     string
-	server           *testServer
-	disableServer    bool
-	lastStatus       int
-	serverToken      string
+	root              string
+	dataRoot          string
+	result            commandResult
+	recordedMetadata  map[string]any
+	recordedStat      string
+	server            *testServer
+	disableServer     bool
+	lastStatus        int
+	serverToken       string
+	concurrentResults []cliOutcome
 }
 
 type commandResult struct {
