@@ -32,6 +32,12 @@ type Backend interface {
 	CreateObject(ctx context.Context, name string, opts manager.CreateObjectOptions) (*models.Object, error)
 	GetObject(ctx context.Context, id models.ObjectID, includeDeleted bool) (*models.Object, error)
 	UpdateObject(ctx context.Context, id models.ObjectID, opts manager.UpdateObjectOptions) (*models.Object, error)
+	// TransferObject publishes one complete object version (payload archive,
+	// description, whole tag set) under one object custody and one version
+	// precondition. It replaces the sequence of independent payload, description
+	// and tag writes, because that sequence lets two concurrent transfers
+	// interleave one writer's payload with another writer's metadata.
+	TransferObject(ctx context.Context, id models.ObjectID, opts manager.TransferObjectOptions) (*models.Object, error)
 	ListObjects(ctx context.Context, opts models.ListOptions) ([]*models.Object, error)
 	SearchObjects(ctx context.Context, terms []string, opts models.ListOptions) ([]*models.Object, error)
 

@@ -1407,6 +1407,9 @@ func (e *errorCloseMetadataAdapter) AddTag(ctx context.Context, id models.Object
 func (e *errorCloseMetadataAdapter) RemoveTag(ctx context.Context, id models.ObjectID, tag string) error {
 	return nil
 }
+func (e *errorCloseMetadataAdapter) SetTags(ctx context.Context, id models.ObjectID, tags []string) error {
+	return nil
+}
 func (e *errorCloseMetadataAdapter) Recover(ctx context.Context) ([]*models.Object, error) {
 	return nil, nil
 }

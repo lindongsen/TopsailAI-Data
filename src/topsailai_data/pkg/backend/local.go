@@ -106,6 +106,12 @@ func (b *LocalBackend) UpdateActualData(ctx context.Context, id models.ObjectID,
 	return b.mgr.UpdateActualData(ctx, id, r)
 }
 
+// TransferObject publishes one complete object version under one object custody
+// and one version precondition.
+func (b *LocalBackend) TransferObject(ctx context.Context, id models.ObjectID, opts manager.TransferObjectOptions) (*models.Object, error) {
+	return b.mgr.TransferObject(ctx, id, opts)
+}
+
 func (b *LocalBackend) StatActualFile(ctx context.Context, id models.ObjectID, filename string) (adapters.FileInfo, error) {
 	return b.mgr.StatActualFile(ctx, id, filename)
 }

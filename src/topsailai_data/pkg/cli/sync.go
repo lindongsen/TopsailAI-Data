@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/spf13/pflag"
 	"github.com/topsailai/topsailai_data/pkg/backend"
@@ -15,6 +16,17 @@ import (
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
+
+// transferMaxAttempts bounds how many times one transfer decision is repeated
+// when the destination refuses the write. A refusal means another writer holds
+// the object or published a newer version, so the decision is taken again from
+// freshly read state instead of overwriting what the caller has not seen.
+const transferMaxAttempts = 5
+
+// transferRetryBaseDelay is the first backoff delay between two attempts. Each
+// further attempt doubles it, so a burst of concurrent writers converges
+// instead of hammering the destination.
+const transferRetryBaseDelay = 20 * time.Millisecond
 
 // declarePushFlags declares the flags of the "push" command. The run function
 // and the version scan both call it, so the set of value-consuming options is
@@ -41,8 +53,7 @@ func runPush(ctx context.Context, b backend.Backend, args []string) error {
 	id := models.ObjectID(remaining[0])
 
 	// Get local object
-	localObj, err := b.GetObject(ctx, id, false)
-	if err != nil {
+	if _, err := b.GetObject(ctx, id, false); err != nil {
 		return fmt.Errorf("push: get local object: %w", err)
 	}
 
@@ -52,12 +63,25 @@ func runPush(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("push: remote server not configured (set TOPSAILAI_DATA_SERVER_URL)")
 	}
 
+	return retryTransfer(ctx, func() error {
+		return pushAttempt(ctx, b, remoteBackend, id, *force, *dryRun)
+	})
+}
+
+// pushAttempt takes one push decision from freshly read state and performs it.
+// A refusal from the destination is returned so the caller can decide again.
+func pushAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.Backend, id models.ObjectID, force, dryRun bool) error {
+	localObj, err := b.GetObject(ctx, id, false)
+	if err != nil {
+		return fmt.Errorf("push: get local object: %w", err)
+	}
+
 	// Get remote object
 	remoteObj, err := remoteBackend.GetObject(ctx, id, false)
 	if err != nil {
 		// Object doesn't exist on remote, create it
 		if isObjectNotFoundError(err) {
-			if *dryRun {
+			if dryRun {
 				fmt.Printf("would push object %s to remote server (new object)\n", id)
 				return nil
 			}
@@ -67,8 +91,8 @@ func runPush(ctx context.Context, b backend.Backend, args []string) error {
 	}
 
 	// Compare timestamps
-	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) || *force {
-		if *dryRun {
+	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) || force {
+		if dryRun {
 			fmt.Printf("would push object %s to remote server (local is newer)\n", id)
 			return nil
 		}
@@ -108,6 +132,14 @@ func runPull(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("pull: remote server not configured (set TOPSAILAI_DATA_SERVER_URL)")
 	}
 
+	return retryTransfer(ctx, func() error {
+		return pullAttempt(ctx, b, remoteBackend, id, *force, *dryRun)
+	})
+}
+
+// pullAttempt takes one pull decision from freshly read state and performs it.
+// A refusal from the destination is returned so the caller can decide again.
+func pullAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.Backend, id models.ObjectID, force, dryRun bool) error {
 	// Get remote object
 	remoteObj, err := remoteBackend.GetObject(ctx, id, false)
 	if err != nil {
@@ -119,7 +151,7 @@ func runPull(ctx context.Context, b backend.Backend, args []string) error {
 	if err != nil {
 		// Object doesn't exist locally, create it
 		if isObjectNotFoundError(err) {
-			if *dryRun {
+			if dryRun {
 				fmt.Printf("would pull object %s from remote server (new object)\n", id)
 				return nil
 			}
@@ -131,8 +163,8 @@ func runPull(ctx context.Context, b backend.Backend, args []string) error {
 	// Compare timestamps. Pull refuses to overwrite a newer local copy, which
 	// mirrors push refusing to overwrite a newer remote copy, so neither
 	// direction can silently discard the newer side.
-	if remoteObj.UpdatedAt.After(localObj.UpdatedAt) || *force {
-		if *dryRun {
+	if remoteObj.UpdatedAt.After(localObj.UpdatedAt) || force {
+		if dryRun {
 			fmt.Printf("would pull object %s from remote server (remote is newer)\n", id)
 			return nil
 		}
@@ -172,6 +204,15 @@ func runSync(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("sync: remote server not configured (set TOPSAILAI_DATA_SERVER_URL)")
 	}
 
+	return retryTransfer(ctx, func() error {
+		return syncAttempt(ctx, b, remoteBackend, id, *force, *dryRun)
+	})
+}
+
+// syncAttempt takes one sync decision from freshly read state and performs it.
+// A refusal from the destination is returned so the caller can decide again,
+// which is what lets two concurrent syncs converge instead of one failing.
+func syncAttempt(ctx context.Context, b backend.Backend, remoteBackend backend.Backend, id models.ObjectID, force, dryRun bool) error {
 	// Get local object
 	localObj, localErr := b.GetObject(ctx, id, false)
 
@@ -186,7 +227,7 @@ func runSync(ctx context.Context, b backend.Backend, args []string) error {
 	if localErr != nil {
 		// Only exists on remote, pull it
 		if isObjectNotFoundError(localErr) {
-			if *dryRun {
+			if dryRun {
 				fmt.Printf("would pull object %s from remote server (new object)\n", id)
 				return nil
 			}
@@ -198,7 +239,7 @@ func runSync(ctx context.Context, b backend.Backend, args []string) error {
 	if remoteErr != nil {
 		// Only exists locally, push it
 		if isObjectNotFoundError(remoteErr) {
-			if *dryRun {
+			if dryRun {
 				fmt.Printf("would push object %s to remote server (new object)\n", id)
 				return nil
 			}
@@ -210,23 +251,23 @@ func runSync(ctx context.Context, b backend.Backend, args []string) error {
 	// Both exist, compare timestamps
 	if localObj.UpdatedAt.After(remoteObj.UpdatedAt) {
 		// Local is newer, push
-		if *dryRun {
+		if dryRun {
 			fmt.Printf("would push object %s to remote server (local is newer)\n", id)
 			return nil
 		}
 		return pushObject(ctx, b, remoteBackend, localObj)
 	} else if remoteObj.UpdatedAt.After(localObj.UpdatedAt) {
 		// Remote is newer, pull
-		if *dryRun {
+		if dryRun {
 			fmt.Printf("would pull object %s from remote server (remote is newer)\n", id)
 			return nil
 		}
 		return pullObject(ctx, b, remoteBackend, remoteObj)
 	} else {
 		// Timestamps are equal
-		if *force {
+		if force {
 			// Force sync: push local to remote
-			if *dryRun {
+			if dryRun {
 				fmt.Printf("would push object %s to remote server (force)\n", id)
 				return nil
 			}
@@ -237,10 +278,48 @@ func runSync(ctx context.Context, b backend.Backend, args []string) error {
 	}
 }
 
+// retryTransfer runs one transfer decision, repeating it with bounded
+// exponential backoff when the destination refuses the write because another
+// writer holds the object or published a newer version. Each attempt re-reads
+// both sides and decides again, so a retry never overwrites a version the
+// caller has not seen.
+func retryTransfer(ctx context.Context, attempt func() error) error {
+	delay := transferRetryBaseDelay
+	var err error
+	for i := 0; i < transferMaxAttempts; i++ {
+		err = attempt()
+		if err == nil || !isRetryableTransferError(err) {
+			return err
+		}
+		if i == transferMaxAttempts-1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(delay):
+		}
+		delay *= 2
+	}
+	return err
+}
+
+// isRetryableTransferError reports whether a refusal means the decision should
+// be taken again from freshly read state. A version conflict and a held object
+// lock both say another writer got there first; every other error is final.
+func isRetryableTransferError(err error) bool {
+	return errors.Is(err, apperrors.ErrVersionConflict) || errors.Is(err, apperrors.ErrObjectLocked)
+}
+
 // pushObject pushes a local object to the remote server. The whole payload
 // archive is transferred, so extra files and subdirectories arrive too. A new
 // remote copy keeps the source classify path and the source UpdatedAt, so the
 // two sides compare equal afterwards and a repeated push is a no-op.
+//
+// An existing remote copy is replaced by one transfer that carries the archive,
+// the description, and the whole tag set under one object custody and one
+// version precondition, so a concurrent writer cannot interleave its payload
+// with this writer's metadata.
 func pushObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
 	// Determine whether the object already exists on the remote before reading
 	// the payload, so a lookup failure costs nothing.
@@ -270,19 +349,15 @@ func pushObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		return nil
 	}
 
-	// Object exists on remote: replace the payload, then publish the metadata.
-	if err := remote.UpdateActualData(ctx, obj.ID, bytes.NewReader(archive)); err != nil {
-		return fmt.Errorf("push: write remote archive: %w", err)
-	}
-	desc := obj.Description
-	if _, err := remote.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{
-		Description: &desc,
-		UpdatedAt:   &obj.UpdatedAt,
+	expected := remoteObj.UpdatedAt
+	if _, err := remote.TransferObject(ctx, obj.ID, manager.TransferObjectOptions{
+		ExpectedUpdatedAt: &expected,
+		Description:       obj.Description,
+		Tags:              obj.Tags,
+		Data:              bytes.NewReader(archive),
+		UpdatedAt:         &obj.UpdatedAt,
 	}); err != nil {
-		return fmt.Errorf("push: update remote description: %w", err)
-	}
-	if err := syncTags(ctx, remote, obj.ID, remoteObj.Tags, obj.Tags); err != nil {
-		return fmt.Errorf("push: sync remote tags: %w", err)
+		return fmt.Errorf("push: transfer remote object: %w", err)
 	}
 	fmt.Printf("pushed object %s to remote server\n", obj.ID)
 	return nil
@@ -298,39 +373,15 @@ func readArchiveBytes(ctx context.Context, b backend.Backend, id models.ObjectID
 	return io.ReadAll(rc)
 }
 
-// syncTags reconciles the destination tag set with the desired one. Tags are
-// removed before they are added, so an interrupted reconciliation can leave
-// fewer tags than either side started with; there is no rollback.
-func syncTags(ctx context.Context, remote backend.Backend, id models.ObjectID, current, desired []string) error {
-	desiredSet := make(map[string]bool, len(desired))
-	for _, t := range desired {
-		desiredSet[t] = true
-	}
-	currentSet := make(map[string]bool, len(current))
-	for _, t := range current {
-		currentSet[t] = true
-	}
-	for _, t := range current {
-		if !desiredSet[t] {
-			if err := remote.RemoveTag(ctx, id, t); err != nil {
-				return err
-			}
-		}
-	}
-	for _, t := range desired {
-		if !currentSet[t] {
-			if err := remote.AddTag(ctx, id, t); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 // pullObject pulls a remote object to the local store. The whole payload
 // archive is transferred, so extra files and subdirectories arrive too. A new
 // local copy keeps the source classify path and the source UpdatedAt, so the
 // two sides compare equal afterwards and a repeated pull is a no-op.
+//
+// An existing local copy is replaced by one transfer that carries the archive,
+// the description, and the whole tag set under one object custody and one
+// version precondition, so a concurrent writer cannot interleave its payload
+// with this writer's metadata.
 func pullObject(ctx context.Context, local backend.Backend, remote backend.Backend, obj *models.Object) error {
 	// Determine whether the object already exists locally before reading the
 	// payload, so a lookup failure costs nothing.
@@ -360,19 +411,15 @@ func pullObject(ctx context.Context, local backend.Backend, remote backend.Backe
 		return nil
 	}
 
-	// Object exists locally: replace the payload, then publish the metadata.
-	if err := local.UpdateActualData(ctx, obj.ID, bytes.NewReader(archive)); err != nil {
-		return fmt.Errorf("pull: write local archive: %w", err)
-	}
-	desc := obj.Description
-	if _, err := local.UpdateObject(ctx, obj.ID, manager.UpdateObjectOptions{
-		Description: &desc,
-		UpdatedAt:   &obj.UpdatedAt,
+	expected := localObj.UpdatedAt
+	if _, err := local.TransferObject(ctx, obj.ID, manager.TransferObjectOptions{
+		ExpectedUpdatedAt: &expected,
+		Description:       obj.Description,
+		Tags:              obj.Tags,
+		Data:              bytes.NewReader(archive),
+		UpdatedAt:         &obj.UpdatedAt,
 	}); err != nil {
-		return fmt.Errorf("pull: update local description: %w", err)
-	}
-	if err := syncTags(ctx, local, obj.ID, localObj.Tags, obj.Tags); err != nil {
-		return fmt.Errorf("pull: sync local tags: %w", err)
+		return fmt.Errorf("pull: transfer local object: %w", err)
 	}
 	fmt.Printf("pulled object %s from remote server\n", obj.ID)
 	return nil

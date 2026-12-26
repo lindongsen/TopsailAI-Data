@@ -168,6 +168,8 @@ func mapHTTPError(status int, code, message string) error {
 		cause = apperrors.ErrObjectExists
 	case "object_locked":
 		cause = apperrors.ErrObjectLocked
+	case "version_conflict":
+		cause = apperrors.ErrVersionConflict
 	case "object_not_active":
 		cause = apperrors.ErrObjectNotActive
 	case "invalid_name":
@@ -268,6 +270,48 @@ func (b *HTTPBackend) UpdateObject(ctx context.Context, id models.ObjectID, opts
 	}
 
 	resp, err := b.doRequest(ctx, http.MethodPut, "/api/v1/objects/"+string(id), bytes.NewReader(jsonData))
+	if err != nil {
+		return nil, err
+	}
+
+	var obj models.Object
+	if err := b.decodeResponse(resp, &obj); err != nil {
+		return nil, err
+	}
+	return &obj, nil
+}
+
+// TransferObject publishes one complete object version on the server: the
+// payload archive, the description, and the whole tag set, under one object
+// custody and one version precondition. The archive travels base64-encoded in
+// the JSON body, the same encoding the create endpoint uses.
+func (b *HTTPBackend) TransferObject(ctx context.Context, id models.ObjectID, opts manager.TransferObjectOptions) (*models.Object, error) {
+	if opts.Data == nil {
+		return nil, fmt.Errorf("%w: transfer requires a payload archive", apperrors.ErrInvalidArgument)
+	}
+	archive, err := io.ReadAll(opts.Data)
+	if err != nil {
+		return nil, err
+	}
+
+	reqBody := map[string]interface{}{
+		"description": opts.Description,
+		"tags":        opts.Tags,
+		"archive":     archive,
+	}
+	if opts.ExpectedUpdatedAt != nil {
+		reqBody["expected_updated_at"] = opts.ExpectedUpdatedAt.Format(time.RFC3339Nano)
+	}
+	if opts.UpdatedAt != nil {
+		reqBody["updated_at"] = opts.UpdatedAt.Format(time.RFC3339Nano)
+	}
+
+	jsonData, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := b.doRequest(ctx, http.MethodPost, "/api/v1/objects/"+string(id)+"/transfer", bytes.NewReader(jsonData))
 	if err != nil {
 		return nil, err
 	}
