@@ -290,10 +290,14 @@ func (r *Repository) dropPayloadLocks(ctx context.Context, env []string, prefix 
 }
 
 // refuseDestructiveSnapshot rejects a candidate tree that would record a
-// threshold-crossing bulk deletion. It runs before commit-tree, so a refusal
-// creates no commit object and never moves HEAD. A deletion that a transfer
-// admission gate reviewed and admitted is recorded instead, because refusing it
-// would leave the space dirty and block every later transfer.
+// threshold-crossing bulk deletion. Git rename detection keeps a move, including
+// one with similar edited content, out of the deletion count. The explicit
+// unlimited rename limit prevents an old Git default or repository configuration
+// from silently degrading a large move into separate additions and deletions.
+// It runs before commit-tree, so a refusal creates no commit object and never
+// moves HEAD. A deletion that a transfer admission gate reviewed and admitted is
+// recorded instead, because refusing it would leave the space dirty and block
+// every later transfer.
 func (r *Repository) refuseDestructiveSnapshot(ctx context.Context, oldTree, newTree string) error {
 	if adapters.TransferDeletionAdmitted(ctx) {
 		return nil
@@ -302,14 +306,17 @@ func (r *Repository) refuseDestructiveSnapshot(ctx context.Context, oldTree, new
 	if err != nil {
 		return fmt.Errorf("count files in previous audit tree: %w", err)
 	}
-	deletedOut, err := runGit(ctx, r.Root, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--diff-filter=D", oldTree, newTree, "--", ".")
+	changesOut, err := runGit(ctx, r.Root, "diff-tree", "-r", "-z", "--no-commit-id", "--name-status", "--diff-filter=DR", "-M", "-l0", oldTree, newTree, "--", ".")
 	if err != nil {
-		return fmt.Errorf("count deleted files in audit candidate: %w", err)
+		return fmt.Errorf("count deleted and renamed files in audit candidate: %w", err)
+	}
+	deleted, renamed, err := countDeletedAndRenamed(changesOut)
+	if err != nil {
+		return fmt.Errorf("parse deleted and renamed files in audit candidate: %w", err)
 	}
 	before := countNULPaths(beforeOut)
-	deleted := countNULPaths(deletedOut)
 	if adapters.BulkDeletion(deleted) {
-		return fmt.Errorf("refuse Git audit snapshot: candidate deletes %d of %d tracked store files", deleted, before)
+		return fmt.Errorf("refuse Git audit snapshot: candidate deletes %d of %d tracked store files (%d renames ignored)", deleted, before, renamed)
 	}
 	return nil
 }
@@ -320,6 +327,40 @@ func countNULPaths(out []byte) int {
 		return 0
 	}
 	return bytes.Count(out, []byte{0})
+}
+
+// countDeletedAndRenamed parses `git --name-status -z` output restricted to
+// deletions and renames. A deletion has one path, while a rename has old and new
+// paths after its R<score> status token.
+func countDeletedAndRenamed(out []byte) (int, int, error) {
+	tokens := bytes.Split(out, []byte{0})
+	deleted := 0
+	renamed := 0
+	for i := 0; i < len(tokens); {
+		if len(tokens[i]) == 0 {
+			i++
+			continue
+		}
+		status := string(tokens[i])
+		i++
+		switch {
+		case status == "D":
+			if i >= len(tokens) || len(tokens[i]) == 0 {
+				return 0, 0, fmt.Errorf("deletion status has no path")
+			}
+			deleted++
+			i++
+		case strings.HasPrefix(status, "R"):
+			if i+1 >= len(tokens) || len(tokens[i]) == 0 || len(tokens[i+1]) == 0 {
+				return 0, 0, fmt.Errorf("rename status %q has incomplete paths", status)
+			}
+			renamed++
+			i += 2
+		default:
+			return 0, 0, fmt.Errorf("unexpected status %q", status)
+		}
+	}
+	return deleted, renamed, nil
 }
 
 // commitTree creates the audit commit object for a tree without moving HEAD.
