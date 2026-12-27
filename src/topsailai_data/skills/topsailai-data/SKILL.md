@@ -528,6 +528,43 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the remote copy is newer. A repeated push on an unchanged object reports `up to date on remote server` and exits zero. |
 | `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the local copy is newer, mirroring `push`. |
 | `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. The newer side always wins; `--force` applies only when both timestamps are equal. |
+| `git` | `git <commit|log|status|diff|show|tree|cat> ...` | Commit and query the local store's existing Git audit repository. It never initializes a repository and does not operate on a server target. Structured queries accept `--format yaml|json` and `--json`. |
+
+### Local Git history
+
+The `git` group operates only on the local store's existing audit repository.
+Enable `TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT` once to initialize a standalone
+store, or place the store inside an existing repository. A query or explicit
+commit never creates a repository by itself.
+
+```text
+bin/topsailai-data git commit -m "Record reorganized notes"
+bin/topsailai-data git log --limit 20 --json
+bin/topsailai-data git status --json
+bin/topsailai-data git diff HEAD~1 HEAD --json
+bin/topsailai-data git show HEAD --json
+bin/topsailai-data git tree HEAD object --json
+bin/topsailai-data git cat HEAD object/2026/1227/notes/note.md
+bin/topsailai-data git cat HEAD --object note
+bin/topsailai-data git cat HEAD attachment.bin --object note --out ./attachment.bin
+```
+
+- `commit` requires `-m/--message`. It uses the automatic audit's private index,
+  staged-store refusal, bulk-deletion guard, and compare-and-swap publication.
+  A pure rename is detected as a rename rather than a deletion. A clean store
+  reports `nothing to commit` and exits successfully.
+- `log` returns hash, short hash, author, email, commit time, parents, subject,
+  and body. `--path` restricts history to one store-relative path.
+- `status` returns working-tree entries scoped to the store.
+- `diff` with no revision compares `HEAD` to the working tree; one revision
+  compares it to the working tree; two revisions compare them directly.
+- `show` returns one commit plus its changed files. `tree` lists files recorded
+  at a commit. `cat` returns exact bytes from a commit.
+- `cat --object <id>` resolves the object's payload path from the metadata in
+  that commit, so moves after that commit do not affect the historical read.
+  It defaults to `<id>.md`; pass a second positional file path for another file.
+- Structured commands default to YAML and accept `--format json` or `--json`.
+  Binary `cat` output requires `--out`.
 
 ### Command examples
 

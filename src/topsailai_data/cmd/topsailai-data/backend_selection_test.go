@@ -155,6 +155,7 @@ func TestSelectBackend(t *testing.T) {
 		{name: "push stays local", target: "server", args: []string{"push", "demo"}, serverURL: "http://127.0.0.1:8080", want: local},
 		{name: "pull stays local", target: "server", args: []string{"pull", "demo"}, serverURL: "http://127.0.0.1:8080", want: local},
 		{name: "sync stays local", target: "server", args: []string{"sync", "demo"}, serverURL: "http://127.0.0.1:8080", want: local},
+		{name: "git stays local", target: "server", args: []string{"git", "status"}, serverURL: "http://127.0.0.1:8080", want: local},
 		{name: "no arguments keeps local", target: "local", args: nil, serverURL: "http://127.0.0.1:8080", want: local},
 	}
 

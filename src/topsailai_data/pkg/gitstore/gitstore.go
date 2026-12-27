@@ -127,6 +127,45 @@ func (r *Repository) Snapshot(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
+	_, err := r.snapshot(ctx, "")
+	return err
+}
+
+// CommitResult describes the outcome of an explicit commit. Created is false
+// when the store already matches HEAD, so the caller can report "nothing to
+// commit" instead of a new hash.
+type CommitResult struct {
+	Hash    string `json:"hash" yaml:"hash"`
+	Created bool   `json:"created" yaml:"created"`
+	Message string `json:"message" yaml:"message"`
+}
+
+// Commit records pending store changes in one commit with an explicit message.
+// It reuses the audit snapshot machinery, so the staged-change refusal, the
+// deletion ceiling, the private index, and the compare-and-swap publish all
+// apply unchanged; only the commit message differs.
+func (r *Repository) Commit(ctx context.Context, message string) (CommitResult, error) {
+	if r == nil {
+		return CommitResult{}, fmt.Errorf("store Git repository is unavailable")
+	}
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return CommitResult{}, fmt.Errorf("commit message is required")
+	}
+	hash, err := r.snapshot(ctx, message)
+	if err != nil {
+		return CommitResult{}, err
+	}
+	if hash == "" {
+		return CommitResult{Created: false, Message: message}, nil
+	}
+	return CommitResult{Hash: hash, Created: true, Message: message}, nil
+}
+
+// snapshot builds the store tree and publishes one commit. An empty message
+// uses the default audit message. It returns the new commit hash, or an empty
+// string when the store already matches HEAD.
+func (r *Repository) snapshot(ctx context.Context, message string) (string, error) {
 	lockValue, _ := repositoryLocks.LoadOrStore(r.TopLevel, &sync.Mutex{})
 	lock := lockValue.(*sync.Mutex)
 	lock.Lock()
@@ -134,19 +173,19 @@ func (r *Repository) Snapshot(ctx context.Context) error {
 
 	pathspec := snapshotPathspec()
 	if err := r.refuseStagedStoreChanges(ctx, pathspec); err != nil {
-		return err
+		return "", err
 	}
 	oldCommit, unborn, err := r.headCommit(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	prefix, err := r.showPrefix(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	indexPath, tree, err := r.buildSnapshotTree(ctx, pathspec, unborn, prefix)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer os.RemoveAll(filepath.Dir(indexPath))
 
@@ -154,25 +193,28 @@ func (r *Repository) Snapshot(ctx context.Context) error {
 	if !unborn {
 		oldTree, err = r.treeOf(ctx, oldCommit)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 	if tree == oldTree {
-		return nil
+		return "", nil
 	}
 	if !unborn {
 		if err := r.refuseDestructiveSnapshot(ctx, oldTree, tree); err != nil {
-			return err
+			return "", err
 		}
 	}
-	newCommit, err := r.commitTree(ctx, tree, oldCommit, unborn)
+	newCommit, err := r.commitTree(ctx, tree, oldCommit, unborn, message)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := r.publishCommit(ctx, newCommit, oldCommit, unborn); err != nil {
-		return err
+		return "", err
 	}
-	return r.syncSharedIndex(ctx, pathspec, oldTree, tree, prefix)
+	if err := r.syncSharedIndex(ctx, pathspec, oldTree, tree, prefix); err != nil {
+		return "", err
+	}
+	return newCommit, nil
 }
 
 // SnapshotBestEffort logs a Git audit failure without changing the outcome of
@@ -364,8 +406,11 @@ func countDeletedAndRenamed(out []byte) (int, int, error) {
 }
 
 // commitTree creates the audit commit object for a tree without moving HEAD.
-func (r *Repository) commitTree(ctx context.Context, tree, parent string, unborn bool) (string, error) {
-	message := "topsailai-data: snapshot " + time.Now().Format("20060102150405")
+// An empty message uses the default audit message.
+func (r *Repository) commitTree(ctx context.Context, tree, parent string, unborn bool, message string) (string, error) {
+	if message == "" {
+		message = "topsailai-data: snapshot " + time.Now().Format("20060102150405")
+	}
 	args := []string{"-c", "user.name=topsailai-data", "-c", "user.email=topsailai-data@localhost", "commit-tree", tree}
 	if !unborn {
 		args = append(args, "-p", parent)

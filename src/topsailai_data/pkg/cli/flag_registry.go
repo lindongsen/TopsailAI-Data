@@ -60,6 +60,14 @@ var commandFlagDeclarers = map[string][]flagDeclarer{
 	"file overwrite-lines": {func(fs *pflag.FlagSet) { declareFileOverwriteLinesFlags(fs) }},
 	"file insert":          {func(fs *pflag.FlagSet) { declareFileInsertFlags(fs) }},
 	"file delete":          {func(fs *pflag.FlagSet) { declareFileDeleteFlags(fs) }},
+
+	"git commit": {func(fs *pflag.FlagSet) { declareGitCommitFlags(fs) }},
+	"git log":    {func(fs *pflag.FlagSet) { declareGitLogFlags(fs) }},
+	"git status": {func(fs *pflag.FlagSet) { declareGitStatusFlags(fs) }},
+	"git diff":   {func(fs *pflag.FlagSet) { declareGitDiffFlags(fs) }},
+	"git show":   {func(fs *pflag.FlagSet) { declareGitShowFlags(fs) }},
+	"git tree":   {func(fs *pflag.FlagSet) { declareGitTreeFlags(fs) }},
+	"git cat":    {func(fs *pflag.FlagSet) { declareGitCatFlags(fs) }},
 }
 
 // globalFlagDeclarers declares the options accepted before or after the command
