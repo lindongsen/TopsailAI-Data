@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/topsailai/topsailai_data/pkg/gitstore"
+	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
 )
 
@@ -80,6 +82,99 @@ func TestDeferredAuditForcedFlushCommitsPendingLocalChanges(t *testing.T) {
 	if !auditHeadExists(t, root) {
 		t.Fatal("forced flush did not commit pending local changes")
 	}
+}
+
+// TestDeferredAuditRecordsAdmittedTransferDeletion proves a transfer that
+// passed the admission gate records its bulk deletion in the audit snapshot
+// instead of leaving the store dirty.
+func TestDeferredAuditRecordsAdmittedTransferDeletion(t *testing.T) {
+	root := newAuditStore(t)
+	repository, err := gitstore.Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(root, "object", "demo")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(payload, fmt.Sprintf("file-%02d", i))
+		if err := os.WriteFile(name, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repository.Snapshot(context.Background()); err != nil {
+		t.Fatalf("initial snapshot: %v", err)
+	}
+	before := auditGit(t, root, "rev-parse", "HEAD")
+
+	audited := &auditedBackend{Backend: &transferAuditBackend{payload: payload}, repository: repository, deferred: true}
+	if _, err := audited.TransferObject(context.Background(), "demo", manager.TransferObjectOptions{}); err != nil {
+		t.Fatalf("transfer: %v", err)
+	}
+	audited.flushBestEffort(context.Background(), false)
+
+	after := auditGit(t, root, "rev-parse", "HEAD")
+	if after == before {
+		t.Fatal("admitted transfer deletion did not move HEAD")
+	}
+	show := auditGit(t, root, "show", "--format=", "--name-status", "HEAD")
+	if !strings.Contains(show, "D\tobject/demo/file-00") {
+		t.Fatalf("admitted transfer deletion missing from snapshot: %s", show)
+	}
+}
+
+// TestDeferredAuditStillRefusesUnadmittedBulkDeletion proves a deletion that no
+// admission gate reviewed is still refused by the audit ceiling.
+func TestDeferredAuditStillRefusesUnadmittedBulkDeletion(t *testing.T) {
+	root := newAuditStore(t)
+	repository, err := gitstore.Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(root, "object", "demo")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(payload, fmt.Sprintf("file-%02d", i))
+		if err := os.WriteFile(name, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repository.Snapshot(context.Background()); err != nil {
+		t.Fatalf("initial snapshot: %v", err)
+	}
+	before := auditGit(t, root, "rev-parse", "HEAD")
+	for i := 0; i < 20; i++ {
+		if err := os.Remove(filepath.Join(payload, fmt.Sprintf("file-%02d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audited := &auditedBackend{repository: repository, deferred: true}
+	if err := audited.snapshot(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	audited.flushBestEffort(context.Background(), false)
+	if after := auditGit(t, root, "rev-parse", "HEAD"); after != before {
+		t.Fatalf("unadmitted bulk deletion moved HEAD from %s to %s", before, after)
+	}
+}
+
+// transferAuditBackend removes half of one payload to simulate an admitted
+// whole-object transfer.
+type transferAuditBackend struct {
+	Backend
+	payload string
+}
+
+func (b *transferAuditBackend) TransferObject(context.Context, models.ObjectID, manager.TransferObjectOptions) (*models.Object, error) {
+	for i := 0; i < 20; i++ {
+		if err := os.Remove(filepath.Join(b.payload, fmt.Sprintf("file-%02d", i))); err != nil {
+			return nil, err
+		}
+	}
+	return &models.Object{ID: "demo"}, nil
 }
 
 func TestAuditedBackendPreservesQuietReadSeam(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"sync"
 
+	"github.com/topsailai/topsailai_data/pkg/adapters"
 	"github.com/topsailai/topsailai_data/pkg/gitstore"
 	"github.com/topsailai/topsailai_data/pkg/manager"
 	"github.com/topsailai/topsailai_data/pkg/models"
@@ -18,6 +19,9 @@ type auditedBackend struct {
 	deferred   bool
 	mu         sync.Mutex
 	dirty      bool
+	// admitted records that a transfer admission gate admitted the deletion
+	// performed since the last flush, so the deferred snapshot may record it.
+	admitted bool
 }
 
 // NewAuditedBackend wraps a backend with a snapshot after every successful
@@ -56,6 +60,9 @@ func (b *auditedBackend) snapshot(ctx context.Context, err error) error {
 	}
 	b.mu.Lock()
 	b.dirty = true
+	if adapters.TransferDeletionAdmitted(ctx) {
+		b.admitted = true
+	}
 	b.mu.Unlock()
 	return nil
 }
@@ -63,8 +70,13 @@ func (b *auditedBackend) snapshot(ctx context.Context, err error) error {
 func (b *auditedBackend) flushBestEffort(ctx context.Context, force bool) {
 	b.mu.Lock()
 	dirty := b.dirty
+	admitted := b.admitted
 	b.dirty = false
+	b.admitted = false
 	b.mu.Unlock()
+	if admitted {
+		ctx = adapters.WithAdmittedTransferDeletion(ctx)
+	}
 	if dirty || force {
 		b.repository.SnapshotBestEffort(ctx)
 	}
@@ -82,10 +94,13 @@ func (b *auditedBackend) UpdateObject(ctx context.Context, id models.ObjectID, o
 	return object, b.snapshot(ctx, err)
 }
 
-// TransferObject publishes one complete object version and records the successful mutation.
+// TransferObject publishes one complete object version and records the
+// successful mutation. A successful transfer means the admission gate reviewed
+// the payload diff and admitted the deletion, so the audit snapshot may record
+// it instead of refusing it and leaving the store dirty.
 func (b *auditedBackend) TransferObject(ctx context.Context, id models.ObjectID, opts manager.TransferObjectOptions) (*models.Object, error) {
 	object, err := b.Backend.TransferObject(ctx, id, opts)
-	return object, b.snapshot(ctx, err)
+	return object, b.snapshot(adapters.WithAdmittedTransferDeletion(ctx), err)
 }
 
 // DeleteObject deletes an object and records the successful mutation.

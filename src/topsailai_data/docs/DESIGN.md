@@ -345,6 +345,13 @@ compare-and-swap, so a concurrent commit is never discarded. The shared index is
 then synced for the committed paths only, so a path another process staged
 during the window keeps its staged entry.
 
+A snapshot also refuses a candidate tree that deletes at least 10 tracked
+files, so an automatic commit never records a bulk deletion no operator
+reviewed. A deletion that a transfer admission gate reviewed and admitted is
+the exception: the transfer carries that admission through the context, so the
+snapshot records the deletion instead of refusing it. Without the exception the
+refusal would leave the space dirty and block every later transfer.
+
 Successful mutations request a best-effort commit. Initialization errors stop
 opening the store, but a later commit failure is logged rather than changing the
 result of a durable object operation. The implementation has no push path.
