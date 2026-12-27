@@ -535,6 +535,66 @@ func auditHeadExistsForGitstore(t *testing.T, root string) bool {
 	return err == nil
 }
 
+// TestSnapshotTreatsEditedMovesAsRenames proves a folder move with small content
+// edits is not counted as bulk deletion, even when repository configuration
+// would otherwise disable rename detection for this many paths.
+func TestSnapshotTreatsEditedMovesAsRenames(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(root, "object", "demo", "pending")
+	done := filepath.Join(root, "object", "demo", "done")
+	if err := os.MkdirAll(pending, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		name := filepath.Join(pending, fmt.Sprintf("entry-%02d.md", i))
+		content := fmt.Sprintf("entry %02d\nshared content for rename similarity\n", i)
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatalf("initial snapshot: %v", err)
+	}
+	before := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
+	runTestGit(t, root, "config", "diff.renameLimit", "1")
+	if err := os.MkdirAll(done, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		oldName := filepath.Join(pending, fmt.Sprintf("entry-%02d.md", i))
+		newName := filepath.Join(done, fmt.Sprintf("entry-%02d.md", i))
+		content, err := os.ReadFile(oldName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content = append(content, []byte("Evidence: verified\n")...)
+		if err := os.WriteFile(newName, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(oldName); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatalf("renamed snapshot: %v", err)
+	}
+	after := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
+	if after == before {
+		t.Fatal("renamed snapshot did not move HEAD")
+	}
+	show := runTestGit(t, root, "show", "--format=", "--name-status", "-M", "-l0", "HEAD")
+	if renamed := strings.Count(show, "R0"); renamed != 12 {
+		t.Fatalf("renamed files = %d, want 12:\n%s", renamed, show)
+	}
+	if strings.Contains(show, "D\t") {
+		t.Fatalf("renamed snapshot recorded a deletion:\n%s", show)
+	}
+}
+
 // TestSnapshotRefusesDestructiveBulkDeletion proves an audit snapshot does not
 // legitimize a threshold-crossing deletion by moving HEAD.
 func TestSnapshotRefusesDestructiveBulkDeletion(t *testing.T) {
@@ -563,8 +623,9 @@ func TestSnapshotRefusesDestructiveBulkDeletion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := repo.Snapshot(context.Background()); err == nil || !strings.Contains(err.Error(), "candidate deletes 20 of") {
-		t.Fatalf("Snapshot error = %v, want bulk deletion refusal", err)
+	err = repo.Snapshot(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "candidate deletes 20 of") || !strings.Contains(err.Error(), "0 renames ignored") {
+		t.Fatalf("Snapshot error = %v, want bulk deletion refusal with rename count", err)
 	}
 	after := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
 	if after != before {

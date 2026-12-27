@@ -111,7 +111,7 @@ A volume absent from this index does not exist.
 - With automatic Git auditing enabled, an object-scoped dirty local Git path blocks a pull while unrelated changes elsewhere in the containing repository do not. Any dirty path in a dedicated server-space repository blocks a push.
 - Every transfer plan and successful transfer reports added, renamed, modified, deleted, and signed byte change; dry-run prints the same plan and writes nothing.
 - A greater-than-3-MiB object succeeds over an HTTP transfer lasting longer than 30 seconds under the default timeout.
-- An automatic audit snapshot refuses a candidate commit that deletes at least 10 tracked files; HEAD remains unchanged and the deletion remains visible for recovery. A deletion that a transfer admission gate reviewed and admitted is recorded instead, so an admitted transfer never leaves the destination dirty and never blocks the next transfer.
+- An automatic audit snapshot refuses a candidate commit that deletes at least 10 tracked files; HEAD remains unchanged and the deletion remains visible for recovery. Git-detected renames, including moves with similar edited content, are reported separately and do not count as deletions. A deletion that a transfer admission gate reviewed and admitted is recorded instead, so an admitted transfer never leaves the destination dirty and never blocks the next transfer.
 
 ### Non-goals
 

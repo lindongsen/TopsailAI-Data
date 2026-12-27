@@ -347,10 +347,16 @@ during the window keeps its staged entry.
 
 A snapshot also refuses a candidate tree that deletes at least 10 tracked
 files, so an automatic commit never records a bulk deletion no operator
-reviewed. A deletion that a transfer admission gate reviewed and admitted is
-the exception: the transfer carries that admission through the context, so the
-snapshot records the deletion instead of refusing it. Without the exception the
-refusal would leave the space dirty and block every later transfer.
+reviewed. Before counting, it compares the previous and candidate trees with
+Git rename detection (`-M -l0`). Moves with sufficiently similar edited content
+are therefore counted as renames rather than deletions, and the explicit rename
+limit prevents an old Git default or repository setting from silently degrading
+a large move into additions and deletions. The refusal reports both the real
+deletion count and the ignored rename count. A deletion that a transfer admission
+gate reviewed and admitted is the exception: the transfer carries that admission
+through the context, so the snapshot records the deletion instead of refusing
+it. Without the exception the refusal would leave the space dirty and block
+every later transfer.
 
 Successful mutations request a best-effort commit. Initialization errors stop
 opening the store, but a later commit failure is logged rather than changing the
