@@ -124,12 +124,18 @@ A volume absent from this index does not exist.
 ### User-visible requirement
 
 - Automatic audit commits are a switch, `TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT`,
-  and it is off by default. While it is off a store keeps no repository, installs
-  no `.gitignore`, and creates no commit.
+  and it is off by default. While it is off a standalone store keeps no
+  repository, installs no `.gitignore`, and creates no commit.
 - When the switch is on, every local store keeps a local Git history for
   after-the-fact diff, audit, and rollback. A store already inside a Git
   repository reuses that repository; otherwise the store initializes its own
   repository.
+- The local-only `git` command group exposes an explicit `commit` plus read-only
+  `log`, `status`, `diff`, `show`, `tree`, and `cat` queries. Queries and the
+  explicit commit never initialize a repository; they require the store to
+  already belong to one.
+- `git cat` can address a store-relative file or an object's file as recorded at
+  a named commit. Structured queries support YAML and JSON, including `--json`.
 - Every server space keeps an independent repository rooted at
   `spaces/<user-id>` so one caller's history cannot include another caller's
   data.
@@ -156,6 +162,14 @@ A volume absent from this index does not exist.
   directory and passes the same target through `git -C`.
 - Permission recovery restores metadata records, tags, and metadata lock files
   to mode `0600` after a checkout.
+- An explicit commit uses the same staged-change, bulk-deletion, private-index,
+  and compare-and-swap guards as an automatic snapshot; rename detection keeps
+  a pure move from counting as a deletion.
+- `git log` reports hash, time, author, and message; `git status`, `git diff`,
+  `git show`, and `git tree` report store-relative paths; `git cat` returns the
+  exact historical file bytes and refuses binary stdout unless `--out` is used.
+- Every structured git query returns valid JSON with `--json`, including empty
+  results, and a clean explicit commit reports that there is nothing to commit.
 
 ### Non-goals
 

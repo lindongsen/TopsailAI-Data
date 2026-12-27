@@ -55,15 +55,16 @@ const (
 )
 
 // localOnlyCommands must always run against the local store even when -t server
-// is requested. "serve" exposes the local store, and push, pull, and sync treat
-// the local store as one side of the transfer while reaching the peer through
-// TOPSAILAI_DATA_SERVER_URL themselves. Routing them through the HTTP backend
-// would make them compare the remote store with itself.
+// is requested. "serve" exposes the local store; push, pull, and sync treat the
+// local store as one transfer side; and git inspects or commits the local Git
+// repository. Routing them through the HTTP backend would target the wrong
+// resource or make a transfer compare the remote store with itself.
 var localOnlyCommands = map[string]bool{
 	"serve": true,
 	"push":  true,
 	"pull":  true,
 	"sync":  true,
+	"git":   true,
 }
 
 // forceSuccessfulAudit reports whether a successful store command should check
@@ -150,6 +151,7 @@ var cloudOnlyLocalCommands = map[string]string{
 	"push":  `cloud-only mode disables the local store; "push" transfers from the local store to the server and is unavailable`,
 	"pull":  `cloud-only mode disables the local store; "pull" transfers from the server to the local store and is unavailable`,
 	"sync":  `cloud-only mode disables the local store; "sync" transfers between the local store and the server and is unavailable`,
+	"git":   `cloud-only mode disables the local store; "git" inspects or commits the local store repository and is unavailable`,
 }
 
 // selectBackend applies the backend selection rule: -t server operates on the

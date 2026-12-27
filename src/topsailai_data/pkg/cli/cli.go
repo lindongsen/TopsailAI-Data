@@ -58,10 +58,11 @@ func Run(ctx context.Context, b backend.Backend, args []string) error {
 	commands := registeredCommands()
 	for _, cmd := range commands {
 		if cmd.Name == name {
-			// The "file" group owns its own -h handling, because each of its
-			// subcommands has different flags. Intercepting -h here would print
-			// the group usage for "file read -h" and hide read's own flags.
-			if cmd.Name != "file" {
+			// The "file" and "git" groups own their own -h handling, because each
+			// of their subcommands has different flags. Intercepting -h here
+			// would print the group usage for "file read -h" and hide read's
+			// own flags.
+			if cmd.Name != "file" && cmd.Name != "git" {
 				for _, a := range args[1:] {
 					if a == "-h" || a == "--help" {
 						printCommandUsage(os.Stdout, cmd)
@@ -243,6 +244,26 @@ func registeredCommands() []Command {
 			"  topsailai-data decrypt secret.enc --key-file key | wc -c",
 		}, Run: runDecrypt},
 		{Name: "file", Usage: "file <subcommand> [arguments] (read, read-lines, read-around, read-context, read-files, write, append, exists, mkdirs, list-dirs, list, size, mv, overwrite-lines, insert, delete)", Run: runFile},
+		{Name: "git", Group: "local", Usage: "git <subcommand> [arguments] (commit, log, status, diff, show, tree, cat)", Details: []string{
+			"Operate on the store's local Git audit repository.",
+			"",
+			"Subcommands:",
+			"  commit -m <message>            commit pending store changes",
+			"  log [--limit n] [--path p]     commit history, newest first",
+			"  status                         store-scoped working-tree status",
+			"  diff [<from>] [<to>] [--path p]  changes between revisions or the working tree",
+			"  show <rev>                     one commit and the files it changed",
+			"  tree <rev> [path]              files recorded in a commit",
+			"  cat <rev> <path> [--object <id>] [--out <path|->]  one file at a commit",
+			"",
+			"The git group never creates a repository: enable",
+			"TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT or run the store inside an existing",
+			"Git repository. Every path is relative to the store root and every query",
+			"is store-scoped, even when the store sits inside a containing repository.",
+			"",
+			"Output follows the CLI convention: --format yaml|json (default yaml), and",
+			"--json as the structured switch that wins over --format.",
+		}, Run: runGit},
 		{Name: "serve", Group: "server", Usage: "serve [--addr host:port] [--token <token>] [--max-body <MB>]", Details: []string{
 			"Start the HTTP server that exposes the local store to remote clients.",
 			"",
@@ -385,7 +406,9 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "                               and are refused.")
 	fmt.Fprintln(w)
 
-	// Separate commands into regular and server groups
+	// Separate commands into regular and server groups. A command in the
+	// "local" group is listed with the regular commands because it is not a
+	// server command, but its help states that the target flag has no effect.
 	commands := registeredCommands()
 	var regular, server []Command
 	for _, cmd := range commands {
@@ -501,7 +524,7 @@ func PrintCommandUsage(w io.Writer, cmd Command) {
 		fmt.Fprintln(w, para)
 	}
 	fmt.Fprintln(w)
-	if cmd.Group == "server" {
+	if cmd.Group == "server" || cmd.Group == "local" {
 		fmt.Fprintln(w, "This command always uses the local store; -t/--target has no effect.")
 		return
 	}

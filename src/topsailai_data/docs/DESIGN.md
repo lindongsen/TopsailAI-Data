@@ -352,6 +352,26 @@ the exception: the transfer carries that admission through the context, so the
 snapshot records the deletion instead of refusing it. Without the exception the
 refusal would leave the space dirty and block every later transfer.
 
+The local-only `git` command group exposes that repository without bypassing
+these rules. `git commit -m <message>` calls the same private-index snapshot
+path as automatic auditing, including the staged-store refusal, bulk-deletion
+ceiling, and compare-and-swap publication. Rename detection (`-M`) is applied to
+the deletion check, so moving files or folders does not count as deleting them.
+A clean store prints a successful nothing-to-commit result. The command never
+initializes a repository; the store must already belong to one.
+
+The read-only commands are `git log`, `git status`, `git diff`, `git show`,
+`git tree`, and `git cat`. All path-bearing results are scoped to and relative
+to the store root, including when the store is a subtree of a larger repository.
+Log records contain the full and short hash, author name and email, RFC3339
+commit time, parents, subject, and body. Diff and show records include status,
+rename source, and text line counts. Tree records include path, mode, object
+type, hash, and size. `git cat` reads exact bytes from one commit; with
+`--object <id>` it first reads that commit's Hash metadata record to resolve the
+object's historical payload path. Binary stdout is refused and requires
+`--out`. Structured commands default to YAML and accept either `--format json`
+or `--json`.
+
 Successful mutations request a best-effort commit. Initialization errors stop
 opening the store, but a later commit failure is logged rather than changing the
 result of a durable object operation. The implementation has no push path.
