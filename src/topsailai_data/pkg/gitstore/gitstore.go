@@ -291,8 +291,13 @@ func (r *Repository) dropPayloadLocks(ctx context.Context, env []string, prefix 
 
 // refuseDestructiveSnapshot rejects a candidate tree that would record a
 // threshold-crossing bulk deletion. It runs before commit-tree, so a refusal
-// creates no commit object and never moves HEAD.
+// creates no commit object and never moves HEAD. A deletion that a transfer
+// admission gate reviewed and admitted is recorded instead, because refusing it
+// would leave the space dirty and block every later transfer.
 func (r *Repository) refuseDestructiveSnapshot(ctx context.Context, oldTree, newTree string) error {
+	if adapters.TransferDeletionAdmitted(ctx) {
+		return nil
+	}
 	beforeOut, err := runGit(ctx, r.Root, "ls-tree", "-r", "-z", "--name-only", oldTree, "--", ".")
 	if err != nil {
 		return fmt.Errorf("count files in previous audit tree: %w", err)

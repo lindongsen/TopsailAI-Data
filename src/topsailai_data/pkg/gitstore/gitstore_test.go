@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/topsailai/topsailai_data/pkg/adapters"
 )
 
 func TestEnsureInitializesFreshStoreAndInstallsRules(t *testing.T) {
@@ -567,6 +569,49 @@ func TestSnapshotRefusesDestructiveBulkDeletion(t *testing.T) {
 	after := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
 	if after != before {
 		t.Fatalf("HEAD moved from %s to %s", before, after)
+	}
+}
+
+// TestSnapshotRecordsAdmittedTransferDeletion proves a deletion that a transfer
+// admission gate admitted is recorded instead of refused, so the store does not
+// stay dirty and block every later transfer.
+func TestSnapshotRecordsAdmittedTransferDeletion(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(root, "object", "demo")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(payload, fmt.Sprintf("file-%02d", i))
+		if err := os.WriteFile(name, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatalf("initial snapshot: %v", err)
+	}
+	before := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
+	for i := 0; i < 20; i++ {
+		name := filepath.Join(payload, fmt.Sprintf("file-%02d", i))
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := adapters.WithAdmittedTransferDeletion(context.Background())
+	if err := repo.Snapshot(ctx); err != nil {
+		t.Fatalf("admitted deletion snapshot: %v", err)
+	}
+	after := strings.TrimSpace(runTestGit(t, root, "rev-parse", "HEAD"))
+	if after == before {
+		t.Fatal("admitted deletion did not move HEAD")
+	}
+	show := runTestGit(t, root, "show", "--format=", "--name-status", "HEAD")
+	if !strings.Contains(show, "D\tobject/demo/file-00") {
+		t.Fatalf("admitted deletion missing from snapshot: %s", show)
 	}
 }
 
