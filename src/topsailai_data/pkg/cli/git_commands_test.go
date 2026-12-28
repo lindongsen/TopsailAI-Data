@@ -245,3 +245,112 @@ func TestGitHelpListsQueries(t *testing.T) {
 		t.Fatalf("log help = %q, %v", out, err)
 	}
 }
+
+func TestGitCommitPathIncludesOnlyNamedPath(t *testing.T) {
+	b, root, ctx := setupGitCommand(t)
+	selected := filepath.Join(root, "object", "selected.md")
+	pending := filepath.Join(root, "object", "pending.md")
+	for name, content := range map[string]string{selected: "base selected\n", pending: "base pending\n"} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runGitCaptured(t, ctx, b, "commit", "-m", "base"); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{selected: "changed selected\n", pending: "changed pending\n"} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runGitCaptured(t, ctx, b, "commit", "-m", "selected", "--path", "object/selected.md", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result gitstore.CommitResult
+	if err := json.Unmarshal([]byte(out), &result); err != nil || !result.Created {
+		t.Fatalf("commit = %q, %#v, %v", out, result, err)
+	}
+	show, err := runGitCaptured(t, ctx, b, "show", result.Hash, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail gitstore.CommitDetail
+	if err := json.Unmarshal([]byte(show), &detail); err != nil || len(detail.Files) != 1 || detail.Files[0].Path != "object/selected.md" {
+		t.Fatalf("show = %q, %#v, %v", show, detail, err)
+	}
+	status, err := runGitCaptured(t, ctx, b, "status", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []gitstore.StatusEntry
+	if err := json.Unmarshal([]byte(status), &entries); err != nil || len(entries) != 1 || entries[0].Path != "object/pending.md" {
+		t.Fatalf("status = %q, %#v, %v", status, entries, err)
+	}
+	out, err = runGitCaptured(t, ctx, b, "commit", "-m", "selected again", "--path", "object/selected.md")
+	if err != nil || !strings.Contains(out, "nothing to commit") {
+		t.Fatalf("clean selected output = %q, %v", out, err)
+	}
+}
+
+func TestGitCommitObjectIncludesOnlyNamedObject(t *testing.T) {
+	b, root, ctx := setupGitCommand(t)
+	for _, id := range []string{"selected", "pending"} {
+		body := []byte("# " + id + "\n")
+		archive := new(bytes.Buffer)
+		tw := tar.NewWriter(archive)
+		if err := tw.WriteHeader(&tar.Header{Name: id + ".md", Mode: 0o600, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.CreateObject(ctx, id, manager.CreateObjectOptions{Description: id, Data: bytes.NewReader(archive.Bytes())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runGitCaptured(t, ctx, b, "commit", "-m", "selected object", "--object", "selected", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result gitstore.CommitResult
+	if err := json.Unmarshal([]byte(out), &result); err != nil || !result.Created {
+		t.Fatalf("commit = %q, %#v, %v", out, result, err)
+	}
+	show, err := runGitCaptured(t, ctx, b, "show", result.Hash, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail gitstore.CommitDetail
+	if err := json.Unmarshal([]byte(show), &detail); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range detail.Files {
+		if strings.Contains(file.Path, "pending") {
+			t.Fatalf("selected object commit included pending object: %#v", detail.Files)
+		}
+	}
+	if len(detail.Files) < 2 {
+		t.Fatalf("selected object commit files = %#v, want metadata and payload", detail.Files)
+	}
+	status, err := runGitCaptured(t, ctx, b, "status", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(status, "pending") || strings.Contains(status, "selected.md") {
+		t.Fatalf("status after object commit = %q", status)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGitCommitPathRefusesOutsideStore(t *testing.T) {
+	b, _, ctx := setupGitCommand(t)
+	if _, err := runGitCaptured(t, ctx, b, "commit", "-m", "outside", "--path", "../outside"); err == nil || !strings.Contains(err.Error(), "must stay inside the store") {
+		t.Fatalf("outside path error = %v", err)
+	}
+}

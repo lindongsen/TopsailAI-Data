@@ -248,7 +248,7 @@ func registeredCommands() []Command {
 			"Operate on the store's local Git audit repository.",
 			"",
 			"Subcommands:",
-			"  commit -m <message>            commit pending store changes",
+			"  commit -m <message> [--path p] [--object id]  commit selected or all pending changes",
 			"  log [--limit n] [--path p]     commit history, newest first",
 			"  status                         store-scoped working-tree status",
 			"  diff [<from>] [<to>] [--path p]  changes between revisions or the working tree",

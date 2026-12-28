@@ -538,7 +538,8 @@ store, or place the store inside an existing repository. A query or explicit
 commit never creates a repository by itself.
 
 ```text
-bin/topsailai-data git commit -m "Record reorganized notes"
+bin/topsailai-data git commit -m "Record one ledger transition" --object ledger
+bin/topsailai-data git commit -m "Record one file" --path object/ledger/ledger.md
 bin/topsailai-data git log --limit 20 --json
 bin/topsailai-data git status --json
 bin/topsailai-data git diff HEAD~1 HEAD --json
@@ -549,10 +550,14 @@ bin/topsailai-data git cat HEAD --object note
 bin/topsailai-data git cat HEAD attachment.bin --object note --out ./attachment.bin
 ```
 
-- `commit` requires `-m/--message`. It uses the automatic audit's private index,
-  staged-store refusal, bulk-deletion guard, and compare-and-swap publication.
-  A pure rename is detected as a rename rather than a deletion. A clean store
-  reports `nothing to commit` and exits successfully.
+- `commit` requires `-m/--message`. Repeat `--path <store-relative-path>` to
+  commit named paths, or repeat `--object <id>` (comma-separated IDs are also
+  accepted) to commit each object's metadata and payload together. Without a
+  selector it commits the whole store. It uses the automatic audit's private
+  index, selected-path staged-change refusal, bulk-deletion guard, and
+  compare-and-swap publication. Unselected pending changes remain uncommitted.
+  A pure rename is detected as a rename rather than a deletion. A clean
+  selection reports `nothing to commit` and exits successfully.
 - `log` returns hash, short hash, author, email, commit time, parents, subject,
   and body. `--path` restricts history to one store-relative path.
 - `status` returns working-tree entries scoped to the store.

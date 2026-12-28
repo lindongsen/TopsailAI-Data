@@ -354,11 +354,16 @@ refusal would leave the space dirty and block every later transfer.
 
 The local-only `git` command group exposes that repository without bypassing
 these rules. `git commit -m <message>` calls the same private-index snapshot
-path as automatic auditing, including the staged-store refusal, bulk-deletion
-ceiling, and compare-and-swap publication. Rename detection (`-M`) is applied to
-the deletion check, so moving files or folders does not count as deleting them.
-A clean store prints a successful nothing-to-commit result. The command never
-initializes a repository; the store must already belong to one.
+path as automatic auditing. Repeatable `--path <store-relative-path>` selectors
+commit only named paths, while repeatable `--object <id>` selectors resolve and
+commit both the object's metadata directory and current payload directory;
+without selectors the whole store is committed. Only selected staged paths are
+refused, so another session's unrelated pending store changes remain untouched.
+All forms retain the bulk-deletion ceiling and compare-and-swap publication.
+Rename detection (`-M`) is applied to the deletion check, so moving files or
+folders does not count as deleting them. A clean selection prints a successful
+nothing-to-commit result. The command never initializes a repository; the store
+must already belong to one.
 
 The read-only commands are `git log`, `git status`, `git diff`, `git show`,
 `git tree`, and `git cat`. All path-bearing results are scoped to and relative
