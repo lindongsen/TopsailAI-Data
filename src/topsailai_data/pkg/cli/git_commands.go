@@ -57,7 +57,7 @@ func runGit(ctx context.Context, b backend.Backend, args []string) error {
 // gitSubcommands returns the registered "git" subcommands.
 func gitSubcommands() []Command {
 	commands := []Command{
-		{Name: "commit", Usage: "commit -m <message> [--format yaml|json]", Run: runGitCommit},
+		{Name: "commit", Usage: "commit -m <message> [--path p] [--object id] [--format yaml|json]", Run: runGitCommit},
 		{Name: "log", Usage: "log [--limit n] [--path p] [--format yaml|json]", Run: runGitLog},
 		{Name: "status", Usage: "status [--format yaml|json]", Run: runGitStatus},
 		{Name: "diff", Usage: "diff [<from>] [<to>] [--path p] [--format yaml|json]", Run: runGitDiff},
@@ -75,7 +75,7 @@ func gitSubcommands() []Command {
 // git subcommand.
 func gitSubcommandDetails(name string) []string {
 	details := map[string]string{
-		"commit": "Commit pending store changes with an explicit message. Reuses the audit snapshot machinery: staged store changes are refused, a bulk deletion is refused, and HEAD moves by compare-and-swap. When the store already matches HEAD nothing is committed and the command reports that.",
+		"commit": "Commit pending store changes with an explicit message. Repeat --path for store-relative paths or --object for complete objects; without either flag the whole store is selected. Reuses the audit snapshot machinery: staged selected paths are refused, a bulk deletion is refused, and HEAD moves by compare-and-swap. When the selection already matches HEAD nothing is committed and the command reports that.",
 		"log":    "List the store-scoped commit history, newest first. --limit 0 means no limit. --path limits the history to one store-relative path.",
 		"status": "Show the store-scoped working-tree status. Paths are relative to the store root even when the store sits inside a containing repository.",
 		"diff":   "Compare revisions. No argument compares the working tree with HEAD; one argument compares that revision with the working tree; two arguments compare the two revisions. --path limits the diff to one store-relative path.",
@@ -130,17 +130,19 @@ func gitFormat(format string, asJSON bool) (string, error) {
 }
 
 // declareGitCommitFlags declares the flags of "git commit".
-func declareGitCommitFlags(fs *pflag.FlagSet) (message *string, format *string, asJSON *bool) {
+func declareGitCommitFlags(fs *pflag.FlagSet) (message *string, paths *[]string, objects *[]string, format *string, asJSON *bool) {
 	message = fs.StringP("message", "m", "", "commit message (required)")
+	paths = fs.StringArray("path", nil, "store-relative path to commit; repeat to select more paths")
+	objects = fs.StringArray("object", nil, "object to commit; repeat the flag or separate ids with commas")
 	format = fs.String("format", "yaml", "output format: yaml or json")
 	asJSON = fs.Bool("json", false, "print structured output (same as --format json)")
-	return message, format, asJSON
+	return message, paths, objects, format, asJSON
 }
 
 // runGitCommit implements "git commit".
 func runGitCommit(ctx context.Context, b backend.Backend, args []string) error {
 	fs := newFlagSet("git commit")
-	message, format, asJSON := declareGitCommitFlags(fs)
+	message, paths, objects, format, asJSON := declareGitCommitFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -158,7 +160,11 @@ func runGitCommit(ctx context.Context, b backend.Backend, args []string) error {
 	if err != nil {
 		return fmt.Errorf("git commit: %w", err)
 	}
-	result, err := repo.Commit(ctx, *message)
+	selected, err := resolveGitCommitPaths(ctx, b, repo, *paths, objectIDs(*objects))
+	if err != nil {
+		return fmt.Errorf("git commit: %w", err)
+	}
+	result, err := repo.CommitSelected(ctx, gitstore.CommitOptions{Message: *message, Paths: selected})
 	if err != nil {
 		return fmt.Errorf("git commit: %w", err)
 	}
@@ -167,6 +173,37 @@ func runGitCommit(ctx context.Context, b backend.Backend, args []string) error {
 		return nil
 	}
 	return printStructured(outFormat, result)
+}
+
+// resolveGitCommitPaths expands object selectors into their metadata and
+// payload directories. Committing both keeps one object's durable state and
+// actual data in the same audit commit.
+func resolveGitCommitPaths(ctx context.Context, b backend.Backend, repo *gitstore.Repository, paths, objectIDs []string) ([]string, error) {
+	selected := append([]string(nil), paths...)
+	if len(objectIDs) == 0 {
+		return selected, nil
+	}
+	layout, err := local.NewStoreLayout(repo.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, rawID := range objectIDs {
+		id := models.ObjectID(rawID)
+		obj, err := b.GetObject(ctx, id, true)
+		if err != nil {
+			return nil, fmt.Errorf("resolve object %q: %w", id, err)
+		}
+		metaDir, err := layout.ObjectMetaPath(id)
+		if err != nil {
+			return nil, err
+		}
+		metaPath, err := relativeToStore(repo.Root, metaDir)
+		if err != nil {
+			return nil, err
+		}
+		selected = append(selected, metaPath, "object/"+obj.Path)
+	}
+	return selected, nil
 }
 
 // declareGitLogFlags declares the flags of "git log".

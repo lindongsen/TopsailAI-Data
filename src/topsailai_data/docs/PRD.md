@@ -162,9 +162,11 @@ A volume absent from this index does not exist.
   directory and passes the same target through `git -C`.
 - Permission recovery restores metadata records, tags, and metadata lock files
   to mode `0600` after a checkout.
-- An explicit commit uses the same staged-change, bulk-deletion, private-index,
-  and compare-and-swap guards as an automatic snapshot; rename detection keeps
-  a pure move from counting as a deletion.
+- An explicit commit can select repeatable store-relative paths or complete
+  objects; only the selected paths enter the commit and other pending changes
+  remain uncommitted. It uses the same selected-path staged-change,
+  bulk-deletion, private-index, and compare-and-swap guards as an automatic
+  snapshot; rename detection keeps a pure move from counting as a deletion.
 - `git log` reports hash, time, author, and message; `git status`, `git diff`,
   `git show`, and `git tree` report store-relative paths; `git cat` returns the
   exact historical file bytes and refuses binary stdout unless `--out` is used.

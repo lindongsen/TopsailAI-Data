@@ -99,8 +99,12 @@ func Ensure(ctx context.Context, root string, own bool) (*Repository, error) {
 // root, and the exclusions protect runtime paths that an existing repository
 // may have tracked before the managed .gitignore rules were installed.
 func snapshotPathspec() []string {
+	return append([]string{"."}, snapshotExclusions()...)
+}
+
+// snapshotExclusions returns runtime paths that no snapshot may commit.
+func snapshotExclusions() []string {
 	return []string{
-		".",
 		":(exclude,glob)**/.metadata-*.tmp",
 		":(exclude,glob)**/.tags-*.tmp",
 		":(exclude,glob)**/.stat-*.tmp",
@@ -112,6 +116,31 @@ func snapshotPathspec() []string {
 		":(exclude,glob).en[v]",
 		":(exclude,glob).env.*",
 	}
+}
+
+// snapshotPathspecFor returns the positive store paths followed by the runtime
+// exclusions shared by whole-store and subset snapshots. Empty paths select the
+// whole store; every named path is validated before Git sees it.
+func snapshotPathspecFor(paths []string) ([]string, error) {
+	positive := []string{"."}
+	if len(paths) > 0 {
+		positive = make([]string, 0, len(paths))
+		seen := make(map[string]bool, len(paths))
+		for _, requested := range paths {
+			pathspec, err := storePathspec(requested)
+			if err != nil {
+				return nil, err
+			}
+			if pathspec == "." {
+				return nil, fmt.Errorf("a named commit path must not select the whole store")
+			}
+			if !seen[pathspec] {
+				seen[pathspec] = true
+				positive = append(positive, pathspec)
+			}
+		}
+	}
+	return append(positive, snapshotExclusions()...), nil
 }
 
 // Snapshot records pending changes below the store root in one audit commit.
@@ -127,51 +156,24 @@ func (r *Repository) Snapshot(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
-	_, err := r.snapshot(ctx, "")
+	_, err := r.snapshot(ctx, "", nil)
 	return err
-}
-
-// CommitResult describes the outcome of an explicit commit. Created is false
-// when the store already matches HEAD, so the caller can report "nothing to
-// commit" instead of a new hash.
-type CommitResult struct {
-	Hash    string `json:"hash" yaml:"hash"`
-	Created bool   `json:"created" yaml:"created"`
-	Message string `json:"message" yaml:"message"`
-}
-
-// Commit records pending store changes in one commit with an explicit message.
-// It reuses the audit snapshot machinery, so the staged-change refusal, the
-// deletion ceiling, the private index, and the compare-and-swap publish all
-// apply unchanged; only the commit message differs.
-func (r *Repository) Commit(ctx context.Context, message string) (CommitResult, error) {
-	if r == nil {
-		return CommitResult{}, fmt.Errorf("store Git repository is unavailable")
-	}
-	message = strings.TrimSpace(message)
-	if message == "" {
-		return CommitResult{}, fmt.Errorf("commit message is required")
-	}
-	hash, err := r.snapshot(ctx, message)
-	if err != nil {
-		return CommitResult{}, err
-	}
-	if hash == "" {
-		return CommitResult{Created: false, Message: message}, nil
-	}
-	return CommitResult{Hash: hash, Created: true, Message: message}, nil
 }
 
 // snapshot builds the store tree and publishes one commit. An empty message
 // uses the default audit message. It returns the new commit hash, or an empty
 // string when the store already matches HEAD.
-func (r *Repository) snapshot(ctx context.Context, message string) (string, error) {
+func (r *Repository) snapshot(ctx context.Context, message string, paths []string) (string, error) {
 	lockValue, _ := repositoryLocks.LoadOrStore(r.TopLevel, &sync.Mutex{})
 	lock := lockValue.(*sync.Mutex)
 	lock.Lock()
 	defer lock.Unlock()
 
-	pathspec := snapshotPathspec()
+	pathspec, err := snapshotPathspecFor(paths)
+	if err != nil {
+		return "", err
+	}
+	positivePathspec := pathspec[:len(pathspec)-len(snapshotExclusions())]
 	if err := r.refuseStagedStoreChanges(ctx, pathspec); err != nil {
 		return "", err
 	}
@@ -211,7 +213,7 @@ func (r *Repository) snapshot(ctx context.Context, message string) (string, erro
 	if err := r.publishCommit(ctx, newCommit, oldCommit, unborn); err != nil {
 		return "", err
 	}
-	if err := r.syncSharedIndex(ctx, pathspec, oldTree, tree, prefix); err != nil {
+	if err := r.syncSharedIndex(ctx, positivePathspec, oldTree, tree, prefix); err != nil {
 		return "", err
 	}
 	return newCommit, nil
@@ -448,13 +450,15 @@ func (r *Repository) syncSharedIndex(ctx context.Context, pathspec []string, old
 
 	oldEntries := map[string]indexEntry{}
 	if oldTree != "" {
-		out, err := runGit(ctx, r.Root, "ls-tree", "-r", "-z", oldTree, "--", ".")
+		args := append([]string{"ls-tree", "-r", "-z", oldTree, "--"}, pathspec...)
+		out, err := runGit(ctx, r.Root, args...)
 		if err != nil {
 			return fmt.Errorf("read previous audit tree: %w", err)
 		}
 		oldEntries = parseLsTree(out)
 	}
-	newOut, err := runGit(ctx, r.Root, "ls-tree", "-r", "-z", newTree, "--", ".")
+	newArgs := append([]string{"ls-tree", "-r", "-z", newTree, "--"}, pathspec...)
+	newOut, err := runGit(ctx, r.Root, newArgs...)
 	if err != nil {
 		return fmt.Errorf("read new audit tree: %w", err)
 	}
