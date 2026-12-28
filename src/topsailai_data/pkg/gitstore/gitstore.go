@@ -95,11 +95,11 @@ func Ensure(ctx context.Context, root string, own bool) (*Repository, error) {
 }
 
 // snapshotPathspec returns the store-scoped pathspec used for both the staged
-// change check and staging. The leading "." keeps every path below the store
+// change check and staging. The trailing "." keeps every path below the store
 // root, and the exclusions protect runtime paths that an existing repository
 // may have tracked before the managed .gitignore rules were installed.
 func snapshotPathspec() []string {
-	return append([]string{"."}, snapshotExclusions()...)
+	return append(snapshotExclusions(), ".")
 }
 
 // snapshotExclusions returns runtime paths that no snapshot may commit.
@@ -118,8 +118,10 @@ func snapshotExclusions() []string {
 	}
 }
 
-// snapshotPathspecFor returns the positive store paths followed by the runtime
-// exclusions shared by whole-store and subset snapshots. Empty paths select the
+// snapshotPathspecFor returns the runtime exclusions followed by the positive
+// store paths. Git drops a nested untracked positive path when exclude
+// pathspecs follow it, so the exclusions must come first; the same list still
+// protects runtime paths from a whole-store snapshot. Empty paths select the
 // whole store; every named path is validated before Git sees it.
 func snapshotPathspecFor(paths []string) ([]string, error) {
 	positive := []string{"."}
@@ -140,7 +142,45 @@ func snapshotPathspecFor(paths []string) ([]string, error) {
 			}
 		}
 	}
-	return append(positive, snapshotExclusions()...), nil
+	return append(snapshotExclusions(), positive...), nil
+}
+
+// validateSelectedPaths refuses a named path that exists neither in the working
+// tree nor in HEAD, so a typo reports the store-relative path instead of a Git
+// pathspec error that repeats the store directory.
+func (r *Repository) validateSelectedPaths(ctx context.Context, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	_, unborn, err := r.headCommit(ctx)
+	if err != nil {
+		return err
+	}
+	for _, requested := range paths {
+		clean, err := validateStorePath(requested)
+		if err != nil {
+			return err
+		}
+		if clean == "" {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(r.Root, filepath.FromSlash(clean))); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect selected path %q: %w", clean, err)
+		}
+		if unborn {
+			return fmt.Errorf("path %q does not exist in the store", clean)
+		}
+		out, err := runGit(ctx, r.Root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "./"+clean)
+		if err != nil {
+			return fmt.Errorf("inspect selected path %q in HEAD: %w", clean, err)
+		}
+		if len(bytes.Trim(out, "\x00")) == 0 {
+			return fmt.Errorf("path %q does not exist in the store", clean)
+		}
+	}
+	return nil
 }
 
 // Snapshot records pending changes below the store root in one audit commit.
@@ -169,11 +209,14 @@ func (r *Repository) snapshot(ctx context.Context, message string, paths []strin
 	lock.Lock()
 	defer lock.Unlock()
 
+	if err := r.validateSelectedPaths(ctx, paths); err != nil {
+		return "", err
+	}
 	pathspec, err := snapshotPathspecFor(paths)
 	if err != nil {
 		return "", err
 	}
-	positivePathspec := pathspec[:len(pathspec)-len(snapshotExclusions())]
+	positivePathspec := pathspec[len(snapshotExclusions()):]
 	if err := r.refuseStagedStoreChanges(ctx, pathspec); err != nil {
 		return "", err
 	}

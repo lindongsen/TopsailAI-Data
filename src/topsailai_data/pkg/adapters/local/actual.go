@@ -312,7 +312,7 @@ func (a *actualDataAdapter) removeReplacedPayload(dir string) {
 		slog.Warn("failed to remove replaced object payload", "path", a.relPath(dir), "error", a.sanitize(err))
 		return
 	}
-	slog.Info("removed replaced object payload", "path", a.relPath(dir))
+	slog.Debug("removed replaced object payload", "path", a.relPath(dir))
 }
 
 // rejectArchiveSourceOverlap rejects file-backed archive sources that are part

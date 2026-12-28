@@ -115,3 +115,126 @@ func TestCommitSelectedRefusesDestructiveBulkDeletion(t *testing.T) {
 		t.Fatalf("HEAD moved from %s to %s", before, after)
 	}
 }
+
+func TestCommitSelectedStagesUntrackedNamedPath(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(root, "object", "base.md")
+	if err := os.WriteFile(base, []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	untracked := filepath.Join(root, "object", "untracked.md")
+	if err := os.WriteFile(untracked, []byte("untracked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := repo.CommitSelected(context.Background(), CommitOptions{Message: "untracked", Paths: []string{"object/untracked.md"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Created {
+		t.Fatal("untracked selected commit was not created")
+	}
+	show := runTestGit(t, root, "show", "--format=", "--name-only", "HEAD")
+	if !strings.Contains(show, "object/untracked.md") {
+		t.Fatalf("untracked selected commit paths = %q", show)
+	}
+	if got := runTestGit(t, root, "status", "--porcelain", "--", "object"); strings.Contains(got, "object/untracked.md") {
+		t.Fatalf("status after untracked selected commit = %q", got)
+	}
+}
+
+func TestCommitSelectedStagesUntrackedAndModifiedPathsTogether(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(root, "object", "tracked.md")
+	if err := os.WriteFile(tracked, []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tracked, []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	untracked := filepath.Join(root, "object", "untracked.md")
+	if err := os.WriteFile(untracked, []byte("untracked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := repo.CommitSelected(context.Background(), CommitOptions{
+		Message: "mixed",
+		Paths:   []string{"object/untracked.md", "object/tracked.md"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Created {
+		t.Fatal("mixed selected commit was not created")
+	}
+	show := runTestGit(t, root, "show", "--format=", "--name-only", "HEAD")
+	if !strings.Contains(show, "object/untracked.md") || !strings.Contains(show, "object/tracked.md") {
+		t.Fatalf("mixed selected commit paths = %q", show)
+	}
+}
+
+func TestCommitSelectedStagesUntrackedNamedDirectory(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(root, "object", "base.md")
+	if err := os.WriteFile(base, []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "object", "fresh")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := repo.CommitSelected(context.Background(), CommitOptions{Message: "directory", Paths: []string{"object/fresh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Created {
+		t.Fatal("untracked directory commit was not created")
+	}
+	show := runTestGit(t, root, "show", "--format=", "--name-only", "HEAD")
+	if !strings.Contains(show, "object/fresh/a.md") {
+		t.Fatalf("untracked directory commit paths = %q", show)
+	}
+}
+
+func TestCommitSelectedReportsMissingNamedPath(t *testing.T) {
+	root := newStoreRoot(t)
+	repo, err := Ensure(context.Background(), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "object", "base.md"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.CommitSelected(context.Background(), CommitOptions{Message: "typo", Paths: []string{"object/nope.md"}})
+	if err == nil || !strings.Contains(err.Error(), `path "object/nope.md" does not exist in the store`) {
+		t.Fatalf("missing path error = %v", err)
+	}
+	if strings.Contains(err.Error(), "store/store") {
+		t.Fatalf("missing path error repeats the store directory: %v", err)
+	}
+}

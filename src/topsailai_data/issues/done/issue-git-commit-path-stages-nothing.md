@@ -31,3 +31,16 @@ Candidate fix: emit the exclusions before the positive paths, or drop the exclud
 magic when the caller named explicit paths.
 
 Observed on the 0.1.5-0.dev20261228220225.5f47390 dev build, local store.
+
+Status: resolved. `snapshotPathspec` and `snapshotPathspecFor` now emit the
+runtime exclusions before the positive paths, so `git add -A` stages an
+untracked named file, an untracked named directory, and a mixed
+untracked-plus-modified selection. A named path that exists neither in the
+working tree nor in `HEAD` is refused with `path "<clean>" does not exist in the
+store` instead of a Git pathspec error that repeats the store directory. A clean
+selection with other pending store changes now reports how many remain
+uncommitted. `TestCommitSelectedStagesUntrackedNamedPath`,
+`TestCommitSelectedStagesUntrackedAndModifiedPathsTogether`,
+`TestCommitSelectedStagesUntrackedNamedDirectory`,
+`TestCommitSelectedReportsMissingNamedPath`, and
+`TestGitCommitPathStagesUntrackedFile` cover the fix.

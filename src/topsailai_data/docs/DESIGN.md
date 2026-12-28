@@ -368,7 +368,12 @@ refused, so another session's unrelated pending store changes remain untouched.
 All forms retain the bulk-deletion ceiling and compare-and-swap publication.
 Rename detection (`-M`) is applied to the deletion check, so moving files or
 folders does not count as deleting them. A clean selection prints a successful
-nothing-to-commit result. The command never initializes a repository; the store
+nothing-to-commit result; when other store changes are still pending it names
+how many remain uncommitted. A selected path must exist in the working tree or
+in `HEAD`, so a typo is refused with the store-relative path instead of a Git
+pathspec error. The runtime exclusions are emitted before the positive paths,
+because Git drops a nested untracked positive path when exclude pathspecs
+follow it. The command never initializes a repository; the store
 must already belong to one.
 
 The read-only commands are `git log`, `git status`, `git diff`, `git show`,

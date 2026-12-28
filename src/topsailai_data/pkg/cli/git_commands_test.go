@@ -354,3 +354,56 @@ func TestGitCommitPathRefusesOutsideStore(t *testing.T) {
 		t.Fatalf("outside path error = %v", err)
 	}
 }
+
+func TestGitCommitPathStagesUntrackedFile(t *testing.T) {
+	b, root, ctx := setupGitCommand(t)
+	if err := os.WriteFile(filepath.Join(root, "object", "base.md"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGitCaptured(t, ctx, b, "commit", "-m", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "object", "untracked.md"), []byte("untracked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runGitCaptured(t, ctx, b, "commit", "-m", "untracked", "--path", "object/untracked.md", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result gitstore.CommitResult
+	if err := json.Unmarshal([]byte(out), &result); err != nil || !result.Created {
+		t.Fatalf("commit = %q, %#v, %v", out, result, err)
+	}
+	show, err := runGitCaptured(t, ctx, b, "show", result.Hash, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail gitstore.CommitDetail
+	if err := json.Unmarshal([]byte(show), &detail); err != nil || len(detail.Files) != 1 || detail.Files[0].Path != "object/untracked.md" {
+		t.Fatalf("show = %q, %#v, %v", show, detail, err)
+	}
+}
+
+func TestGitCommitPathReportsPendingChangesWhenSelectionIsClean(t *testing.T) {
+	b, root, ctx := setupGitCommand(t)
+	selected := filepath.Join(root, "object", "selected.md")
+	pending := filepath.Join(root, "object", "pending.md")
+	for name, content := range map[string]string{selected: "base selected\n", pending: "base pending\n"} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runGitCaptured(t, ctx, b, "commit", "-m", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pending, []byte("changed pending\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runGitCaptured(t, ctx, b, "commit", "-m", "selected", "--path", "object/selected.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "nothing to commit for the selected paths") || !strings.Contains(out, "1 other pending change") {
+		t.Fatalf("output = %q", out)
+	}
+}

@@ -557,7 +557,10 @@ bin/topsailai-data git cat HEAD attachment.bin --object note --out ./attachment.
   index, selected-path staged-change refusal, bulk-deletion guard, and
   compare-and-swap publication. Unselected pending changes remain uncommitted.
   A pure rename is detected as a rename rather than a deletion. A clean
-  selection reports `nothing to commit` and exits successfully.
+  selection reports `nothing to commit` and exits successfully; when other store
+  changes are still pending it names how many remain uncommitted. A selected
+  path must exist in the working tree or in `HEAD`, so a typo is refused with
+  the store-relative path.
 - `log` returns hash, short hash, author, email, commit time, parents, subject,
   and body. `--path` restricts history to one store-relative path.
 - `status` returns working-tree entries scoped to the store.

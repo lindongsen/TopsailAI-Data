@@ -169,6 +169,12 @@ func runGitCommit(ctx context.Context, b backend.Backend, args []string) error {
 		return fmt.Errorf("git commit: %w", err)
 	}
 	if !result.Created && outFormat == "yaml" && !*asJSON && *format == "yaml" {
+		if len(selected) > 0 {
+			if pending, err := repo.Status(ctx); err == nil && len(pending) > 0 {
+				fmt.Fprintf(os.Stdout, "nothing to commit for the selected paths; %d other pending change(s) remain uncommitted\n", len(pending))
+				return nil
+			}
+		}
 		fmt.Fprintln(os.Stdout, "nothing to commit; the store already matches HEAD")
 		return nil
 	}
