@@ -193,12 +193,21 @@ check-version:
 	@test -n "$(COMMIT_TIME)" || { echo "error: cannot read the commit time of HEAD"; exit 1; }
 	@test -n "$(SHORT_COMMIT)" || { echo "error: cannot read the commit of HEAD"; exit 1; }
 
+# Base images for the container build. The Dockerfile declares the same
+# defaults; they are forwarded here so a host behind a registry mirror can
+# build without reaching Docker Hub. Override with
+# BUILDER_IMAGE=<golang-image> RUNTIME_IMAGE=<alpine-image>.
+BUILDER_IMAGE ?= golang:1.25.14-alpine
+RUNTIME_IMAGE ?= alpine:3.20
+
 # Build the server container image from docker/Dockerfile. This is a
 # development build: it carries the immutable development tag and does not move
 # `latest`. Only `make release` produces a release version.
 .PHONY: image
 image: check-version
 	docker build $(DOCKER_BUILD_FLAGS) -f docker/Dockerfile -t $(IMAGE_NAME):$(IMAGE_TAG) \
+		--build-arg BUILDER_IMAGE=$(BUILDER_IMAGE) \
+		--build-arg RUNTIME_IMAGE=$(RUNTIME_IMAGE) \
 		--build-arg VERSION=$(VERSION) \
 		--build-arg COMMIT=$(COMMIT) \
 		--build-arg TREE_STATE=$(TREE_STATE) \
