@@ -12,9 +12,9 @@ author: DawsonLin
 
 This document describes the three ways a topsailai-data store can be deployed
 and states which one to choose. It covers the deployment decision only: the
-authoritative list of every setting is `docs/Environment_Variables.md`, the
-command surface is `skills/topsailai-data/SKILL.md`, and operating the server is
-`skills/topsailai-data-server/SKILL.md`.
+authoritative list of every setting is `docs/Environment_Variables.md` and the
+command surface is `skills/topsailai-data/SKILL.md`. The deployment is
+local-only, so no host runs the server.
 
 A store is either **local** (a directory on the machine running the command) or
 **remote** (an HTTP server started with `serve`). The three modes below are the
@@ -197,9 +197,8 @@ sides except an explicit transfer, and the two copies will drift.
   that sets `TOPSAILAI_DATA_CLOUD_ONLY` in a dotenv file beside the binary
   therefore keeps the mode from any working directory, unless a dotenv file in
   that working directory defines the key and wins.
-- Container deployment: mount a volume at `/data`, because the image sets
-  `TOPSAILAI_DATA_ROOT=/data`; the process runs as uid/gid `10001`; the image
-  listens on `0.0.0.0:8080`. See `skills/topsailai-data-server/SKILL.md`.
+- Container deployment: the deployment is local-only, so no host runs the server
+  container. A client only needs the container's address and token.
 - The upstart job in `deploy/upstart/topsailai-data.conf` ships as a documented
   example and is not installed as a live job; copy it and edit the two
   deployment values it marks.

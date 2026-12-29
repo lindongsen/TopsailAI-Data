@@ -524,7 +524,7 @@ Every command that reads or writes the store accepts `-t/--target local|server`
 | `encrypt` | `encrypt <output.enc> [--from <file\|->] [--text <text>] [--object <id>] [--cipher xchacha20-poly1305\|aes-256-gcm] [--key-file <path>] [--force]` | Encrypt one file or literal text into a standalone binary `.enc` file. Without `--object` the output is a local path and no store is initialized; with `--object` it is a file path inside that object and must end with `.enc`. Existing targets are refused unless `--force` is supplied. The object's Markdown, metadata, tags, and lifecycle are unchanged. The passphrase is read from the controlling terminal without echo or from an owner-only (`0600`) key file; it is never accepted in an argument or environment variable and never logged. Use `--from -` for sensitive text so it does not appear in process arguments; empty redirected stdin is refused, while `--text ""` explicitly encrypts empty content. |
 | `decrypt` | `decrypt <input.enc> [--object <id>] [--out <local-path\|->] [--key-file <path>]` | Decrypt one `.enc` file, local or inside an object. Without `--out`, or with `--out -`, verified text plaintext goes to stdout; binary plaintext requires `--out`. Stdout receives nothing until the complete container is verified. A local output is written through a temporary file so a failure leaves an existing destination untouched. Local-path-only operation initializes no store. A wrong passphrase and modified ciphertext return the same error. |
 | `file` | `file <subcommand> [arguments] --object <id>` | Read, inspect, and edit files inside one data object. Every subcommand requires `--object <id>`. See the file command group section. |
-| `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server. Server-side operation; see the `topsailai-data-server` skill for its flags, authentication, spaces, and deployment. |
+| `serve` | `serve [--addr host:port] [--token <token>] [--max-body <MB>]` | Start the HTTP server. Server-side operation; the deployment is local-only, so no host runs it. |
 | `push` | `push <id> [--force] [--dry-run]` | Push a local object to the remote server configured by `TOPSAILAI_DATA_SERVER_URL`. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the remote copy is newer. A repeated push on an unchanged object reports `up to date on remote server` and exits zero. |
 | `pull` | `pull <id> [--force] [--dry-run]` | Pull an object from the remote server into the local store. Creates it locally when missing, updates it in place when present. Transfers the whole payload archive, the description, the tags, and the classify path. Fails when the local copy is newer, mirroring `push`. |
 | `sync` | `sync <id> [--force] [--dry-run]` | Two-way sync of one object with the remote server, choosing the direction by the newer `UpdatedAt` timestamp. The newer side always wins; `--force` applies only when both timestamps are equal. |
@@ -1515,7 +1515,7 @@ source declares it, the built-in default is used as the third location.
 | `TOPSAILAI_DATA_SERVER_USER_ID` | no | unset | Space id sent as the `X-External-User-Id` header by remote clients. Required when the server runs in multi-space mode; without it the server rejects data requests with `400`. |
 
 `TOPSAILAI_DATA_SERVER_ADDR` and `TOPSAILAI_DATA_SERVER_MAX_BODY_BYTES` are
-**server** settings and are documented in the `topsailai-data-server` skill.
+**server** settings; the deployment is local-only, so no host runs `serve`.
 
 Variables prefixed with `TOPSAILAI_DATA_ADAPTER_` are passed to adapter factories as adapter-specific settings.
 
@@ -1537,12 +1537,11 @@ TOPSAILAI_DATA_CEASED_RETENTION_DAYS=30
 
 The same binary can act as a server or as a client of another store.
 
-### The server is documented separately
+### The server is not deployed
 
 Starting, configuring, deploying, and operating the server is **not** covered
-here. The `topsailai-data-server` skill owns that subject: the `serve` flags,
-the fail-closed token, the space header, the body limit, the container image,
-health checks, and the operational failure table.
+here. The deployment is local-only, so no host runs `serve`; the server skill
+was removed with the server deployment.
 
 This skill covers the **client** side only: how to point the CLI at a server
 that is already running, and how to move objects between the local store and
@@ -1928,10 +1927,10 @@ therefore cannot be used to preview a push that the real command would refuse.
 
 ### Container deployment
 
-Container deployment of the server is documented in the `topsailai-data-server`
-skill. A client only needs the container's address and token, which are set
-through `TOPSAILAI_DATA_SERVER_URL` and `TOPSAILAI_DATA_SERVER_TOKEN` exactly as
-for any other remote server.
+The deployment is local-only, so no host runs the server container. A client
+only needs the container's address and token, which are set through
+`TOPSAILAI_DATA_SERVER_URL` and `TOPSAILAI_DATA_SERVER_TOKEN` exactly as for any
+other remote server.
 
 ## Notes and common pitfalls
 

@@ -177,41 +177,22 @@ func TestClientPackageShipsOnlyTheClientSkill(t *testing.T) {
 	}
 }
 
-// TestServerPackageShipsOnlyTheServerSkill asserts that the server skill has a
-// package of its own and that the package installs no executable.
+// TestServerSkillIsNotPackaged asserts that the removed server skill stays
+// removed: no package stanza declares it and its source folder is gone.
 //
-// A server package that also installed the binary would conflict with the client
-// package over one file, and dpkg would refuse the second install or silently
-// overwrite the first. The dependency on the client package is asserted too,
-// because the server skill documents a subcommand only that binary provides.
-func TestServerPackageShipsOnlyTheServerSkill(t *testing.T) {
+// The deployment is local-only, so no host runs `serve` and the server skill is
+// dead weight in every image. A stanza left behind would keep shipping the
+// folder, and a folder left behind would keep the document readable.
+func TestServerSkillIsNotPackaged(t *testing.T) {
 	prefixes := installPrefixes(t)
 
-	serverDestinations, ok := prefixes["topsailai-data-server"]
-	if !ok {
-		t.Fatalf("build/build.yaml declares no topsailai-data-server stanza")
+	if _, ok := prefixes["topsailai-data-server"]; ok {
+		t.Fatalf("build/build.yaml still declares a topsailai-data-server stanza")
 	}
 
-	serverSkill := false
-	for _, destination := range serverDestinations {
-		if strings.Contains(destination, "/bin/") {
-			t.Fatalf("the server package installs an executable at %s, which conflicts with the client package",
-				destination)
-		}
-		if strings.HasSuffix(destination, "/skills/topsailai-data-server") {
-			serverSkill = true
-		}
-	}
-	if !serverSkill {
-		t.Fatalf("the server package does not ship the server skill; it ships %v", serverDestinations)
-	}
-
-	// The dependency is what makes the server skill usable: without the client
-	// package there is no binary to run `serve` with.
-	content := readFile(t, "build/build.yaml")
-	dependsPattern := regexp.MustCompile(`depends:\s*'topsailai-data'`)
-	if !dependsPattern.MatchString(content) {
-		t.Fatalf("the server package does not depend on topsailai-data:\n%s", content)
+	serverSkillDir := filepath.Join(projectRoot(t), "skills", "topsailai-data-server")
+	if _, err := os.Stat(serverSkillDir); err == nil {
+		t.Fatalf("the server skill folder still exists at %s", serverSkillDir)
 	}
 }
 

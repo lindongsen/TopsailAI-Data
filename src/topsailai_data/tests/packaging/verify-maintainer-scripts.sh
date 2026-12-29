@@ -84,11 +84,9 @@ sys.stdout.write(Template(text).safe_substitute(params))
 PY
 }
 
-# The client package owns the binary, so it repoints the skill's bin link. The
-# server package installs no executable and must not touch that link.
+# The client package owns the binary, so it repoints the skill's bin link.
 case "$(basename "$deb_file")" in
-    topsailai-data-server-*) skill_name=topsailai-data-server; link_bin=no ;;
-    topsailai-data-*)        skill_name=topsailai-data;        link_bin=yes ;;
+    topsailai-data-*) skill_name=topsailai-data; link_bin=yes ;;
     *) fail "unrecognised package name [$(basename "$deb_file")]" ;;
 esac
 
@@ -125,18 +123,13 @@ pass "the skill link points at the packaged skill"
 [ -d "$work/root/topsailai/bin" ] || fail "the postinst did not create the binary directory"
 pass "the postinst created the binary directory"
 
-# Only the package that owns the binary repoints the skill's bin link.
+# The client package owns the binary and repoints the skill's bin link.
 skill_bin="$work/root/topsailai/skills/$skill_name/bin/topsailai-data"
-if [ "$link_bin" = "yes" ]; then
-    [ -L "$skill_bin" ] || fail "the client postinst did not repoint the skill bin link"
-    bin_target=$(readlink "$skill_bin")
-    [ "$bin_target" = "$work/root/topsailai/bin/topsailai-data" ] \
-        || fail "the skill bin link points at [$bin_target], expected the installed binary"
-    pass "the client postinst repointed the skill bin link at the installed binary"
-else
-    [ -e "$skill_bin" ] && fail "the server postinst touched the skill bin link, which the client package owns"
-    pass "the server postinst left the skill bin link alone"
-fi
+[ -L "$skill_bin" ] || fail "the client postinst did not repoint the skill bin link"
+bin_target=$(readlink "$skill_bin")
+[ "$bin_target" = "$work/root/topsailai/bin/topsailai-data" ] \
+    || fail "the skill bin link points at [$bin_target], expected the installed binary"
+pass "the client postinst repointed the skill bin link at the installed binary"
 
 # --- Run the postinst again, as an upgrade does ------------------------------
 #

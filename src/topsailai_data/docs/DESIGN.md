@@ -760,8 +760,7 @@ project/
 │   └── objectfs/
 ├── skills/
 │   ├── README.md
-│   ├── topsailai-data/
-│   └── topsailai-data-server/
+│   └── topsailai-data/
 └── tests/bdd/
 ```
 

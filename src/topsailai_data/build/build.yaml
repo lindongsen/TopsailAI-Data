@@ -19,21 +19,13 @@
 # legacy bare-timestamp scheme, which is kept for unrelated projects, so the
 # scheme must be declared here rather than assumed.
 #
-# Two packages are produced from one binary:
+# One package is produced from one binary:
 #
-#   topsailai-data         the client. Carries the binary, the client skill and
-#                          the PATH entry. This is what every host installs.
-#   topsailai-data-server  the server skill only. It carries no file that the
-#                          client package already owns, so the two packages
-#                          never conflict, and it depends on the client package
-#                          for the binary that `serve` runs.
+#   topsailai-data  the client. Carries the binary, the client skill and the
+#                   PATH entry. This is what every host installs.
 #
-# The split exists because the binary is one artifact serving both roles, while
-# the skills are role-specific documentation. Shipping the server skill to every
-# client host is dead weight: a client-only host never runs `serve`. Splitting
-# the *skill* rather than the *binary* keeps one binary, one version and one
-# upgrade path, and costs one extra stanza because the packager iterates every
-# stanza in this file.
+# The server skill was removed: the deployment is local-only, so no host runs
+# `serve` and the server skill was dead weight in every image.
 #
 # The install prefix is declared once, as a YAML anchor, so the binary path, the
 # PATH entry and the postinst cannot drift apart. It is `/topsailai/bin` because
@@ -53,7 +45,7 @@ topsailai-data:
     # The compiled Go binary. bin/ is gitignored in this repository, so the
     # binary must be built before packaging.
     'bin/topsailai-data': '/topsailai/bin/topsailai-data'
-    # The client skill only. The server skill is a separate package.
+    # The client skill. The server skill was removed with the server deployment.
     'skills/topsailai-data': '/topsailai/skills/topsailai-data'
     # The folder index for the skills directory.
     'skills/README.md': '/topsailai/skills/README.md'
@@ -81,28 +73,3 @@ topsailai-data:
     params:
       lib_home: '/topsailai'
       skill_name: 'topsailai-data'
-
-topsailai-data-server:
-  version_scheme: 'semver-dev'
-  non-src:
-    # The server skill only. The binary belongs to the client package, so this
-    # package installs no executable and cannot conflict with it.
-    'skills/topsailai-data-server': '/topsailai/skills/topsailai-data-server'
-  control:
-    template: 'build/template/control'
-    params:
-      # The server skill documents `serve`, which only the client package's
-      # binary provides, so the dependency is real rather than cosmetic.
-      depends: 'topsailai-data'
-  postinst:
-    template: 'build/template/postinst'
-    params:
-      lib_home: '/topsailai'
-      bin_dir: '/topsailai/bin'
-      skill_name: 'topsailai-data-server'
-      link_bin: 'no'
-  prerm:
-    template: 'build/template/prerm'
-    params:
-      lib_home: '/topsailai'
-      skill_name: 'topsailai-data-server'
