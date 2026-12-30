@@ -145,6 +145,10 @@ A volume absent from this index does not exist.
 - Successful mutations create best-effort snapshots. Git audit failure is
   logged but cannot turn a completed durable object write into a failed write.
 - Store repositories are local-only and the product never pushes them.
+- The author name recorded by an audit commit is configurable,
+  `TOPSAILAI_DATA_GIT_AUDIT_AUTHOR_NAME`, so one host can label its own audit
+  history. It defaults to `topsailai-data`, and a blank value keeps that
+  default.
 
 ### Acceptance criteria
 

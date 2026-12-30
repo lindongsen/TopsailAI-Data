@@ -161,7 +161,7 @@ func TestRunCloudOnlyNeverOpensLocalStore(t *testing.T) {
 			t.Fatal("cloud-only mode must not initialize a manager")
 			return nil, nil
 		},
-		ensureGit: func(context.Context, string, bool) (*gitstore.Repository, error) {
+		ensureGit: func(context.Context, string, bool, string) (*gitstore.Repository, error) {
 			t.Fatal("cloud-only mode must not initialize a Git audit repository")
 			return nil, nil
 		},
@@ -270,7 +270,7 @@ func TestRunRoutesCloudOnlyConfig(t *testing.T) {
 			t.Fatal("run() must not initialize a manager in cloud-only mode")
 			return nil, nil
 		},
-		ensureGit: func(context.Context, string, bool) (*gitstore.Repository, error) {
+		ensureGit: func(context.Context, string, bool, string) (*gitstore.Repository, error) {
 			t.Fatal("run() must not initialize a Git audit repository in cloud-only mode")
 			return nil, nil
 		},
@@ -304,7 +304,7 @@ func TestRunCloudOnlyFromEnvRoutesToCloudOnly(t *testing.T) {
 			t.Fatal("run() must not initialize a manager in cloud-only mode")
 			return nil, nil
 		},
-		ensureGit: func(context.Context, string, bool) (*gitstore.Repository, error) {
+		ensureGit: func(context.Context, string, bool, string) (*gitstore.Repository, error) {
 			t.Fatal("run() must not initialize a Git audit repository in cloud-only mode")
 			return nil, nil
 		},

@@ -109,12 +109,17 @@ func printGitUsage(w io.Writer) {
 
 // openStoreRepository resolves the store's audit repository without creating
 // one. A git command needs the local store, so a backend without a root is
-// refused instead of silently doing nothing.
+// refused instead of silently doing nothing. The configured audit author name
+// labels an explicit commit made through the returned repository.
 func openStoreRepository(ctx context.Context, b backend.Backend) (*gitstore.Repository, error) {
 	if b == nil || b.Root() == "" {
 		return nil, fmt.Errorf("git commands require the local store")
 	}
-	return gitstore.Open(ctx, b.Root())
+	author := ""
+	if cfg := b.Config(); cfg != nil {
+		author = cfg.GitAuditAuthorName
+	}
+	return gitstore.OpenWithAuthor(ctx, b.Root(), author)
 }
 
 // gitFormat resolves the output format from --format and --json. --json wins

@@ -190,7 +190,7 @@ func TestRunSkipsGitAuditWhenAutoCommitIsOff(t *testing.T) {
 		},
 		newManager: manager.New,
 		newBackend: backend.NewLocalBackend,
-		ensureGit: func(context.Context, string, bool) (*gitstore.Repository, error) {
+		ensureGit: func(context.Context, string, bool, string) (*gitstore.Repository, error) {
 			calls++
 			return nil, errors.New("must not be called")
 		},
@@ -222,7 +222,7 @@ func TestRunEnablesGitAuditWhenAutoCommitIsOn(t *testing.T) {
 		},
 		newManager: manager.New,
 		newBackend: backend.NewLocalBackend,
-		ensureGit: func(context.Context, string, bool) (*gitstore.Repository, error) {
+		ensureGit: func(context.Context, string, bool, string) (*gitstore.Repository, error) {
 			calls++
 			return nil, nil
 		},

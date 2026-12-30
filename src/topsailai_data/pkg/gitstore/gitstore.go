@@ -46,15 +46,34 @@ var repositoryLocks sync.Map
 
 // Repository identifies the Git repository used to audit one store. Root is
 // the store boundary; TopLevel may be an existing repository above that root.
+// AuthorName is the author name recorded by every audit commit this repository
+// creates; an empty value selects DefaultAuthorName.
 type Repository struct {
-	Root     string
-	TopLevel string
+	Root       string
+	TopLevel   string
+	AuthorName string
 }
+
+// DefaultAuthorName is the audit commit author name used when the repository
+// carries no configured name.
+const DefaultAuthorName = "topsailai-data"
+
+// DefaultAuthorEmail is the audit commit author email. It is not configurable:
+// the audit history is local-only and never pushed, so the address only has to
+// be a stable placeholder for the product.
+const DefaultAuthorEmail = "topsailai-data@localhost"
 
 // Ensure prepares local Git auditing for a store. A client store reuses a
 // containing repository. A server space passes own=true and always owns a
 // repository rooted at the space directory.
 func Ensure(ctx context.Context, root string, own bool) (*Repository, error) {
+	return EnsureWithAuthor(ctx, root, own, "")
+}
+
+// EnsureWithAuthor prepares local Git auditing like Ensure and records author
+// as the author name of every audit commit the repository creates. An empty
+// author keeps DefaultAuthorName.
+func EnsureWithAuthor(ctx context.Context, root string, own bool, author string) (*Repository, error) {
 	resolved, err := resolveRoot(root)
 	if err != nil {
 		return nil, err
@@ -91,7 +110,7 @@ func Ensure(ctx context.Context, root string, own bool) (*Repository, error) {
 	if err := RepairMetadataPermissions(resolved); err != nil {
 		return nil, err
 	}
-	return &Repository{Root: resolved, TopLevel: topLevel}, nil
+	return &Repository{Root: resolved, TopLevel: topLevel, AuthorName: author}, nil
 }
 
 // snapshotPathspec returns the store-scoped pathspec used for both the staged
@@ -451,12 +470,13 @@ func countDeletedAndRenamed(out []byte) (int, int, error) {
 }
 
 // commitTree creates the audit commit object for a tree without moving HEAD.
-// An empty message uses the default audit message.
+// An empty message uses the default audit message. The author name comes from
+// the repository configuration, so one host can label its own audit history.
 func (r *Repository) commitTree(ctx context.Context, tree, parent string, unborn bool, message string) (string, error) {
 	if message == "" {
 		message = "topsailai-data: snapshot " + time.Now().Format("20060102150405")
 	}
-	args := []string{"-c", "user.name=topsailai-data", "-c", "user.email=topsailai-data@localhost", "commit-tree", tree}
+	args := []string{"-c", "user.name=" + r.authorName(), "-c", "user.email=" + DefaultAuthorEmail, "commit-tree", tree}
 	if !unborn {
 		args = append(args, "-p", parent)
 	}
@@ -466,6 +486,15 @@ func (r *Repository) commitTree(ctx context.Context, tree, parent string, unborn
 		return "", fmt.Errorf("commit store audit snapshot: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// authorName returns the configured audit author name, or the default when the
+// repository carries none.
+func (r *Repository) authorName() string {
+	if r == nil || strings.TrimSpace(r.AuthorName) == "" {
+		return DefaultAuthorName
+	}
+	return strings.TrimSpace(r.AuthorName)
 }
 
 // publishCommit moves HEAD to the new commit only when it still points at the

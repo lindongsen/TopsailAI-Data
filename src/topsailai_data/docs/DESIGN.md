@@ -308,6 +308,12 @@ With the switch on, `pkg/gitstore` resolves symlinks and asks Git for the
 containing repository. A client store reuses that repository and initializes one
 at the store root only when no containing repository exists. The server forces a
 separate repository at every `spaces/<user-id>` root.
+Every audit commit records the author name from
+`TOPSAILAI_DATA_GIT_AUDIT_AUTHOR_NAME`, which defaults to `topsailai-data` and
+falls back to that default when the value is blank, because Git refuses an empty
+author name. The author email stays `topsailai-data@localhost`: the audit
+history is local-only and never pushed, so the address is a stable placeholder
+rather than an operator identity.
 
 Every Git subprocess sets the store as its process working directory and also
 passes `git -C <store>`. Both the staged-change check and the commit are

@@ -33,7 +33,7 @@ type dependencies struct {
 	newManager       func(*config.Config) (*manager.Manager, error)
 	newBackend       func(*manager.Manager) backend.Backend
 	newRemoteBackend func(string, string, string, *config.Config) backend.Backend
-	ensureGit        func(context.Context, string, bool) (*gitstore.Repository, error)
+	ensureGit        func(context.Context, string, bool, string) (*gitstore.Repository, error)
 	runCLI           func(context.Context, backend.Backend, []string) error
 }
 
@@ -43,7 +43,7 @@ func realDependencies() dependencies {
 		newManager:       manager.New,
 		newBackend:       backend.NewLocalBackend,
 		newRemoteBackend: backend.NewHTTPBackendWithConfig,
-		ensureGit:        gitstore.Ensure,
+		ensureGit:        gitstore.EnsureWithAuthor,
 		runCLI:           cli.Run,
 	}
 }
@@ -320,7 +320,7 @@ func run(args []string, deps dependencies) int {
 	// is never initialized as a repository and no audit wrapper is installed,
 	// so a command cannot create a commit or a .gitignore on its own.
 	if cfg.GitAuditAutoCommit && deps.ensureGit != nil && (flags.target == targetLocal || (len(args) > 0 && localOnlyCommands[args[0]])) {
-		repository, gitErr := deps.ensureGit(ctx, mgr.Root(), false)
+		repository, gitErr := deps.ensureGit(ctx, mgr.Root(), false, cfg.GitAuditAuthorName)
 		if gitErr != nil {
 			fmt.Fprintf(os.Stderr, "error: initialize store Git audit: %v\n", gitErr)
 			return 1

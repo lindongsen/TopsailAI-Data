@@ -403,6 +403,41 @@ func TestSnapshotCommitsUnbornRepository(t *testing.T) {
 	}
 }
 
+// TestSnapshotRecordsConfiguredAuditAuthorName proves the audit commit carries
+// the configured author name, and that an unset name keeps the default so the
+// existing audit history stays unchanged.
+func TestSnapshotRecordsConfiguredAuditAuthorName(t *testing.T) {
+	cases := []struct {
+		name   string
+		author string
+		want   string
+	}{
+		{name: "configured", author: "DawsonLin--topsailai-data", want: "DawsonLin--topsailai-data"},
+		{name: "unset", author: "", want: DefaultAuthorName},
+		{name: "blank", author: "   ", want: DefaultAuthorName},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newStoreRoot(t)
+			repo, err := EnsureWithAuthor(context.Background(), root, false, tc.author)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "object", "first.md"), []byte("first\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.Snapshot(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.TrimSpace(runTestGit(t, root, "log", "--format=%an%x09%ae", "-1", "HEAD"))
+			want := tc.want + "\t" + DefaultAuthorEmail
+			if got != want {
+				t.Fatalf("audit author = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestSnapshotLeavesSharedIndexCleanForCommittedPaths(t *testing.T) {
 	parent := t.TempDir()
 	runTestGit(t, parent, "init", "--quiet")

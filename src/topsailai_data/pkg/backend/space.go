@@ -102,7 +102,7 @@ func (f *SpaceFactory) Resolve(spaceID string) (Backend, error) {
 	// create a commit or a .gitignore inside the space.
 	var spaceBackend Backend = NewLocalBackend(mgr)
 	if spaceCfg.GitAuditAutoCommit {
-		repository, gitErr := gitstore.Ensure(context.Background(), mgr.Root(), true)
+		repository, gitErr := gitstore.EnsureWithAuthor(context.Background(), mgr.Root(), true, spaceCfg.GitAuditAuthorName)
 		if gitErr != nil {
 			_ = mgr.Close()
 			return nil, fmt.Errorf("initialize space %q Git audit: %w", spaceID, gitErr)

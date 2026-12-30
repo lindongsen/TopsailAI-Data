@@ -22,6 +22,11 @@ const (
 
 	// DefaultStatFlush is the default object-stat flush mode.
 	DefaultStatFlush = "sync"
+
+	// DefaultGitAuditAuthorName is the author name recorded by a store Git
+	// audit commit when TOPSAILAI_DATA_GIT_AUDIT_AUTHOR_NAME is not set.
+	DefaultGitAuditAuthorName = "topsailai-data"
+
 	// DefaultFileMaxBytes is the default message size limit for file reads.
 	DefaultFileMaxBytes = 30000
 
@@ -79,6 +84,11 @@ type Config struct {
 	// or foreign work, so operators opt in explicitly.
 	GitAuditAutoCommit bool
 
+	// GitAuditAuthorName is the author name recorded by a store Git audit
+	// commit. It lets one host label its own audit history, for example with
+	// the operator or machine name, without changing the audit rules.
+	GitAuditAuthorName string
+
 	// FileMaxBytes is the message size limit applied when reading a file whose
 	// extension is not whitelisted.
 	FileMaxBytes int
@@ -127,6 +137,7 @@ func LoadWithOverrides(o Overrides) (*Config, error) {
 		LogLevel:              DefaultLogLevel,
 		TrackStat:             true,
 		StatFlush:             DefaultStatFlush,
+		GitAuditAuthorName:    DefaultGitAuditAuthorName,
 		FileMaxBytes:          DefaultFileMaxBytes,
 		SearchContentMaxBytes: DefaultSearchContentMaxBytes,
 		HTTPTimeout:           DefaultHTTPTimeout,
@@ -182,6 +193,9 @@ func LoadWithOverrides(o Overrides) (*Config, error) {
 	}
 	if v := os.Getenv(EnvPrefix + "GIT_AUDIT_AUTO_COMMIT"); v != "" {
 		cfg.GitAuditAutoCommit = parseBool(v)
+	}
+	if v := os.Getenv(EnvPrefix + "GIT_AUDIT_AUTHOR_NAME"); v != "" {
+		cfg.GitAuditAuthorName = strings.TrimSpace(v)
 	}
 	if v := os.Getenv(EnvPrefix + "FILE_MAX_BYTES"); v != "" {
 		limit, err := strconv.Atoi(strings.TrimSpace(v))
@@ -262,6 +276,9 @@ func (c *Config) validateAdapters() error {
 	}
 	if c.StatFlush != "sync" && c.StatFlush != "async" {
 		return fmt.Errorf("%sSTAT_FLUSH must be sync or async", EnvPrefix)
+	}
+	if c.GitAuditAuthorName == "" {
+		c.GitAuditAuthorName = DefaultGitAuditAuthorName
 	}
 	if c.FileMaxBytes == 0 {
 		c.FileMaxBytes = DefaultFileMaxBytes

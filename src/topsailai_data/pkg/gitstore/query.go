@@ -77,8 +77,15 @@ type DiffOptions struct {
 // Open resolves the Git repository that already contains a store without
 // creating one, installing rules, or repairing permissions. It refuses when no
 // repository exists, so a query or an explicit commit never initializes a
-// repository on its own.
+// repository on its own. The author name labels an explicit commit made
+// through this handle; an empty name keeps the default.
 func Open(ctx context.Context, root string) (*Repository, error) {
+	return OpenWithAuthor(ctx, root, "")
+}
+
+// OpenWithAuthor behaves like Open and records author as the author name of an
+// explicit commit made through the returned repository.
+func OpenWithAuthor(ctx context.Context, root, author string) (*Repository, error) {
 	resolved, err := resolveRoot(root)
 	if err != nil {
 		return nil, err
@@ -87,7 +94,7 @@ func Open(ctx context.Context, root string) (*Repository, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store has no Git repository; enable TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT or run the store inside a Git repository")
 	}
-	return &Repository{Root: resolved, TopLevel: topLevel}, nil
+	return &Repository{Root: resolved, TopLevel: topLevel, AuthorName: author}, nil
 }
 
 // ResolveCommit returns the full commit hash a revision names.
