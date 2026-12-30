@@ -66,6 +66,12 @@ LABEL org.opencontainers.image.title="topsailai-data" \
       org.opencontainers.image.source="https://github.com/lindongsen/TopsailAI-Data" \
       org.opencontainers.image.licenses="MIT"
 
+# Git is a runtime dependency of the local Git audit mode
+# (TOPSAILAI_DATA_GIT_AUDIT_AUTO_COMMIT): the store shells out to `git init`,
+# `git add`, `git write-tree` and `git commit-tree`. Without it the audit
+# snapshot fails and the store silently loses its audit trail.
+RUN apk add --no-cache git
+
 # Run as an unprivileged user; the data directory must be writable by it.
 RUN addgroup -g 10001 -S app \
     && adduser -u 10001 -S app -G app \
